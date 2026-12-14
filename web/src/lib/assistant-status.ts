@@ -23,6 +23,8 @@ export function assistantStatusNotice(reason: string | undefined): AssistantStat
             return { text: "请先配置模型的 API Key", actionLabel: "去配置", action: "model-settings" };
         case "model_limits_invalid":
             return { text: "模型的上下文窗口或输出上限配置无效，请重新保存", actionLabel: "去配置", action: "model-settings" };
+        case "model_tool_parameter_mode_invalid":
+            return { text: "工具参数模式配置无效，请重新保存该文本模型的设置", actionLabel: "去配置", action: "model-settings" };
         // 模型已经配好，是本机运行时没能初始化：重试或重启，而不是去改配置。
         case "model_runtime_init_failed":
             return { text: `${ASSISTANT}的模型没有初始化成功，请重试；仍不行请重启应用`, actionLabel: "重试", action: "retry" };

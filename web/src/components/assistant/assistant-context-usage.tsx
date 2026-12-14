@@ -2,7 +2,7 @@ import { Popover } from "antd";
 import { useRef, useState } from "react";
 import { resolveAssistantModel } from "@/lib/assistant-model";
 import { textModelLimits } from "@/lib/model-capabilities";
-import { decodeChannelModel, useConfigStore } from "@/stores/use-config-store";
+import { decodeChannelModel, useEffectiveConfig } from "@/stores/use-config-store";
 import type { AssistantContextUsage } from "@/services/api/agent-assistant";
 import "./assistant-context-usage.css";
 
@@ -12,7 +12,7 @@ function formatTokens(value: number) {
 }
 
 export function AssistantContextUsageIndicator({ usage, busy }: { usage?: AssistantContextUsage | null; busy: boolean }) {
-    const config = useConfigStore(state => state.config);
+    const config = useEffectiveConfig();
     const [open, setOpen] = useState(false);
     const pointerFocus = useRef(false);
     const [supportsHover] = useState(() => globalThis.matchMedia?.("(hover: hover)").matches ?? true);

@@ -271,6 +271,9 @@
 .creation-chat .canvas-assistant-composer-tools .ant-btn.canvas-assistant-material-labeled { width: auto; padding: 0 var(--space-2); gap: 4px; font-size: 12px; font-weight: 500; }
 .creation-chat .canvas-assistant-composer-tools .ant-btn .ant-btn-icon { color: var(--user-ink-muted); }
 .creation-chat .canvas-assistant-model.ant-select { flex: 0 1 200px; width: 200px; max-width: min(200px, 100%); min-width: 80px; height: var(--footer-chip-h); padding-inline: var(--space-2); border: 0; border-radius: var(--r-full); color: var(--user-ink); background: var(--footer-chip-bg); font-size: 12px; font-weight: 500; cursor: pointer; transition: background var(--motion-dur-fast) ease; }
+@media (min-width: 761px) {
+    .creation-chat .canvas-assistant-model.ant-select:not(.creation-media-model) { flex-basis: auto; width: max-content; min-width: 200px; max-width: min(340px, 100%); }
+}
 .creation-chat .canvas-assistant-model.ant-select:not(.ant-select-disabled):hover, .creation-chat .canvas-assistant-model.ant-select-open { background: var(--footer-chip-bg-hover); }
 .creation-chat .canvas-assistant-model.ant-select-focused { outline: none; }
 .creation-chat .canvas-assistant-model.ant-select-disabled { opacity: .42; cursor: not-allowed; }

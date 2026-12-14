@@ -1,4 +1,4 @@
-import { assistantModelOptions } from '@/lib/assistant-model';
+import { assistantModelOptions, resolveAssistantModel } from '@/lib/assistant-model';
 import { modelLogoIcon } from '@/lib/model-logo-inference';
 import { decodeChannelModel, modelDisplayName, type AiConfig } from '@/stores/use-config-store';
 import { DEFAULT_NAMES } from "@/constants/default-names";
@@ -48,6 +48,12 @@ export function channelModelOptions(config: AiConfig, values: string[]): Channel
     return [...groups.values()].filter(group => group.options.length);
 }
 
-export function assistantPickerOptions(config: AiConfig): ChannelModelOptionGroup[] {
-    return channelModelOptions(config, assistantModelOptions(config));
+export function assistantPickerOptions(config: AiConfig, selected = resolveAssistantModel(config)): ChannelModelOptionGroup[] {
+    const groups = channelModelOptions(config, assistantModelOptions(config));
+    if (selected && !config.assistantModel) {
+        // 跟随默认文本模型时仍选中真实的渠道和模型，只有回显需要标注来源。
+        const current = groups.flatMap(group => group.options).find(option => option.value === selected);
+        if (current) current.title = `默认 · ${current.label}`;
+    }
+    return groups;
 }

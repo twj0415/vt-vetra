@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { App, ConfigProvider, theme } from "antd";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { appQueryClient } from "@/lib/query-client";
 import { AssistantModelPicker as CanvasAssistantModelPicker } from "@/components/assistant/assistant-model-picker";
 import { useCanvasAssistant } from "@/pages/canvas/use-canvas-assistant";
 import { commitModelConfig, hydrateModelConfig } from "@/services/model-config-repository";
@@ -24,4 +26,4 @@ function Harness() {
         </main>
     </App></ConfigProvider>;
 }
-createRoot(document.getElementById("root")!).render(<Harness />);
+createRoot(document.getElementById("root")!).render(<QueryClientProvider client={appQueryClient}><Harness /></QueryClientProvider>);

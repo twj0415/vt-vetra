@@ -4,11 +4,8 @@ import { useCallback, useEffect, useRef, useState, useMemo, useSyncExternalStore
 import { ApiError } from "@/services/api/request";
 import { scopedLocalStorage, getActiveUserScope, getActiveUserScopeEpoch, subscribeUserScope } from "@/lib/user-scope";
 import { captureUserScope, userScopeMatches, assertUserScope } from "@/lib/user-scope-guard";
-import { flushModelConfig, getModelConfigPersistenceState } from "@/services/model-config-repository";
-import { workspaceCapabilities } from "@/services/workspace-mode";
 import { useAssistantHostStatus } from "@/hooks/use-assistant-host-status";
 import {
-    ASSISTANT_MODEL_UNSAVED_TEXT,
     ASSISTANT_TURN_INCOMPLETE_TEXT,
     activateAssistantSession,
     agentAssistantFailureText,
@@ -34,7 +31,7 @@ import {
 } from "@/services/api/agent-assistant";
 import { normalizePermissionMode, type AssistantPermissionMode } from "@/constants/assistant";
 import { assistantChangedNodeIds, assistantLifecycleText } from "./canvas-assistant-copy";
-import { isAssistantConnectionFailure, waitForAssistant } from "./assistant-readiness";
+import { isAssistantConnectionFailure, prepareAssistantSend } from "./assistant-readiness";
 import { findRecoveredAssistantTurn, type PendingAssistantRecovery } from "./canvas-assistant-recovery";
 import { getErrorMessage } from "@/lib/errors";
 import { markAssistantQuestionsCancelled, preserveAssistantQuestionCancellations } from "@/lib/assistant-question-answers";
@@ -158,7 +155,7 @@ function readStoredProposals(): Set<string> {
 export function useCanvasAssistant({ canvasId, persistCanvasEdits, onCanvasChanged }: Options) {
     const [open, setOpenState] = useState(() => scopedLocalStorage.getItem(STORAGE_KEYS.assistantOpen) !== "0");
     const [width, setWidthState] = useState(() => clampAssistantWidth(Number(scopedLocalStorage.getItem(STORAGE_KEYS.assistantWidth)) || ASSISTANT_DEFAULT_WIDTH));
-    const { status, setStatus, busy: statusBusy, refresh: refreshHost } = useAssistantHostStatus(open);
+    const { status, setStatus, busy: statusBusy, refresh: refreshHost, notice, selectedModel, modelBlocked } = useAssistantHostStatus(open);
     const [handledProposals, setHandledProposals] = useState<Set<string>>(readStoredProposals);
     const [, forceRender] = useState(0);
 
@@ -372,7 +369,7 @@ export function useCanvasAssistant({ canvasId, persistCanvasEdits, onCanvasChang
             return;
         }
         if (run.recovery) return;
-        if (run.sessionBusy || run.supplementBusy) return;
+        if (modelBlocked || run.sessionBusy || run.supplementBusy) return;
         const permissionMode = normalizePermissionMode(input.permissionMode ?? preferredPermissionMode);
         const controller = new AbortController();
         run.pendingUserText = message;
@@ -397,13 +394,7 @@ export function useCanvasAssistant({ canvasId, persistCanvasEdits, onCanvasChang
             await persistCanvasEdits?.();
             assertUserScope(expectedScope);
             controller.signal.throwIfAborted();
-            if (workspaceCapabilities().local) {
-                await flushModelConfig();
-                const persistence = getModelConfigPersistenceState();
-                if (persistence.dirty || persistence.status === "error") throw new Error(ASSISTANT_MODEL_UNSAVED_TEXT);
-            }
-            controller.signal.throwIfAborted();
-            const ready = await waitForAssistant(controller.signal);
+            const ready = await prepareAssistantSend(controller.signal, selectedModel);
             assertUserScope(expectedScope);
             setStatus(ready);
             if (!run.historyLoaded && !await loadHistory(targetCanvas)) throw new Error("对话还没读回来，请重新读取后再发送");
@@ -535,7 +526,7 @@ export function useCanvasAssistant({ canvasId, persistCanvasEdits, onCanvasChang
                 rerenderIfActive(targetCanvas);
             }).catch(() => { /* 会话列表读取失败不覆盖本轮结果；重新读取入口仍可用。 */ });
         }
-    }, [loadHistory, notifyStream, persistCanvasEdits, rerenderIfActive, runFor, expectedScope, preferredPermissionMode]);
+    }, [loadHistory, notifyStream, persistCanvasEdits, rerenderIfActive, runFor, expectedScope, preferredPermissionMode, selectedModel, modelBlocked]);
 
     // 停止只作用于当前正在查看的画布，不会取消别的画布。
     const stop = useCallback(async () => {
@@ -686,7 +677,9 @@ export function useCanvasAssistant({ canvasId, persistCanvasEdits, onCanvasChang
         setWidth,
         status,
         statusBusy,
-        modelBusy: [...runsRef.current.entries()].some(([key, item]) => key.startsWith(runPrefix) && item.sessionBusy),
+        notice: notice?.starting ? null : notice,
+        modelBlocked,
+        modelBusy: [...runsRef.current.entries()].some(([key, item]) => key.startsWith(runPrefix) && (item.sessionBusy || (item.streaming && !item.dispatched))),
         sessions: run.sessions,
         sessionId: run.sessionId,
         contextUsage: run.contextUsage,

@@ -209,6 +209,21 @@ afterEach(async () => {
     await Promise.all(browser.contexts().map(context => context.close()));
 });
 
+test("canvas sidebar keeps the draft when the model lacks credentials", async () => {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(7000);
+    await page.route("**/api/assistant/status", route => route.fulfill({ json: { code: 0, data: { available: false, reason: "credential_missing" } } }));
+    await page.goto(server.url.toString());
+    await page.getByText("请先配置模型的 API Key", { exact: true }).waitFor();
+    const editor = page.getByRole("textbox", { name: "给助手的消息" });
+    await editor.fill("你好");
+    expect(await page.getByRole("button", { name: "发送", exact: true }).isDisabled()).toBe(true);
+    expect(await page.getByRole("combobox", { name: "助手模型" }).isEnabled()).toBe(true);
+    await editor.press("Enter");
+    expect(await editor.innerText()).toBe("你好");
+    expect(chats).toHaveLength(0);
+});
+
 test("real Sidebar handles file, paste, drop, attachment-only, purpose/range, draft restore and busy supplement", async () => {
     const page = await browser.newPage({ viewport: { width: 390, height: 900 } }); await page.goto(server.url.toString().replace("localhost", "127.0.0.1"));
     await page.waitForFunction(() => !document.querySelector<HTMLButtonElement>('button[aria-label="添加参考素材"]')?.disabled);

@@ -23,6 +23,7 @@ export type AssistantUnavailableReason =
     | "credential_missing"
     | "model_protocol_unsupported"
     | "model_limits_invalid"
+    | "model_tool_parameter_mode_invalid"
     | "model_runtime_init_failed"
     | "host_starting"
     | "host_start_failed"

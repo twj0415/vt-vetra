@@ -20,7 +20,6 @@ import { usePersonalAssetLibrary } from "@/hooks/use-personal-asset-library";
 import { useAssetStore } from "@/stores/use-asset-store";
 import { CanvasAssistantInputAttachments, type CanvasAssistantInputAttachment } from "./canvas-assistant-attachments";
 import { ASSISTANT_CONTINUE_PROMPT } from "./canvas-assistant-copy";
-import { assistantStatusNotice } from "@/lib/assistant-status";
 import { CanvasAssistantComposer } from "./canvas-assistant-composer";
 import { AssistantStatusBanner } from "@/components/assistant/assistant-status-banner";
 import { CanvasAssistantTurnView, CanvasAssistantUserMessage } from "./canvas-assistant-turn";
@@ -209,7 +208,7 @@ export function CanvasAssistantSidebar(props: Props) {
         if (node && followLatestRef.current) node.scrollTop = node.scrollHeight;
     }, [turnCount, live.version, live.streamed, assistant.pendingUserText, live.lifecycleNotice, props.proposalFeedback]);
 
-    const notice = assistant.status && !assistant.status.available && assistant.status.reason !== "host_starting" ? assistantStatusNotice(assistant.status.reason) : null;
+    const notice = assistant.notice;
     // 连接故障期间对话读取多半因同一原因失败：只留输入卡片顶部的状态提示，历史在连接恢复后自动重读。
     const hostDown = assistant.status?.reason === "host_unreachable" || assistant.status?.reason === "host_start_failed";
     const historyError = notice && hostDown ? null : assistant.historyError;
@@ -222,6 +221,7 @@ export function CanvasAssistantSidebar(props: Props) {
 
     const send = useCallback(() => {
         const text = draft;
+        if (!assistant.streaming && assistant.modelBlocked) return;
         if ((!text.trim() && !attachments.length) || readOnly || !draftLoaded || loadedDraftIdentity !== draftIdentity || !userScopeMatches(inputScope.current) || hasPendingAttachments || attachments.some(item => attachmentRangeError(item)) || assistant.awaitingReceipt || assistant.sessionBusy || assistant.supplementBusy || (assistant.streaming && !assistant.canSupplement)) return;
         followLatestRef.current = true;
         setDraft("");
@@ -306,7 +306,7 @@ export function CanvasAssistantSidebar(props: Props) {
                             onRunProposal={onRunProposal}
                             onDismissProposal={assistant.markProposalDismissed}
                             onContinue={!readOnly && !assistant.streaming && !assistant.sessionBusy && turn.turnId === assistant.turns.at(-1)?.turnId ? continueDraft : undefined}
-                            answerDisabled={readOnly || assistant.streaming || assistant.sessionBusy}
+                            answerDisabled={readOnly || assistant.streaming || assistant.sessionBusy || assistant.modelBlocked}
                             onAnswer={handleAnswer}
                             onAnswerGroup={handleAnswerGroup}
                             onCancelQuestions={assistant.cancelQuestions}
@@ -339,7 +339,7 @@ export function CanvasAssistantSidebar(props: Props) {
                     <div className="canvas-assistant-card">
                         <span>{sendError}</span>
                         <div className="canvas-assistant-card-actions">
-                            {assistant.canRetry ? <Button size="small" onClick={assistant.retryLast}>重试</Button> : null}
+                            {assistant.canRetry ? <Button size="small" disabled={assistant.modelBlocked} onClick={assistant.retryLast}>重试</Button> : null}
                             {!assistant.canRetry && !assistant.historyError ? <Button size="small" onClick={() => void assistant.reloadHistory()}>重新读取</Button> : null}
                             <Button size="small" type="text" onClick={assistant.dismissError}>知道了</Button>
                         </div>
@@ -363,6 +363,7 @@ export function CanvasAssistantSidebar(props: Props) {
                 value={inputReady ? draft : ""}
                 onChange={changeDraft}
                 onSend={send}
+                sendDisabled={!assistant.streaming && assistant.modelBlocked}
                 onStop={() => void assistant.stop()}
                 streaming={assistant.streaming}
                 singleAction

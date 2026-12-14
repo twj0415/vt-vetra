@@ -3,7 +3,7 @@ import { Button } from "antd";
 import { ChannelModelSelect } from "@/components/channel-model-select";
 import { useEffect, useRef } from "react";
 
-import { assistantModelOptions, normalizeAssistantModel } from "@/lib/assistant-model";
+import { assistantModelOptions, resolveAssistantModel } from "@/lib/assistant-model";
 import { groupModelsByDisplayName } from "@/lib/model-selection";
 import { assistantPickerOptions, channelModelOptions } from "@/lib/model-picker-options";
 import {
@@ -47,7 +47,7 @@ export function ModelDefaultGrid({ config, onChange, onOpenChannels, modelKeys }
     const rootRef = useRef<HTMLDivElement>(null);
     useEffect(() => (rootRef.current ? watchModelPickerBlockers(rootRef.current) : undefined), []);
     const buildStartedAt = performance.now();
-    const assistantModel = normalizeAssistantModel(config, config.assistantModel);
+    const assistantModel = resolveAssistantModel(config);
     const assistantOptions = assistantModelOptions(config);
     return (
         <div ref={rootRef} className="model-default-settings">
@@ -58,10 +58,10 @@ export function ModelDefaultGrid({ config, onChange, onOpenChannels, modelKeys }
                 const groups = !isAssistant && row.capability === "video"
                     ? groupModelsByDisplayName(config, models)
                     : models.map((model) => ({ key: model, models: [model] }));
-                const options = isAssistant ? assistantPickerOptions(config) : channelModelOptions(config, groups.map(group => group.models.includes(selected) ? selected : group.models[0]));
+                const options = isAssistant ? assistantPickerOptions(config, selected) : channelModelOptions(config, groups.map(group => group.models.includes(selected) ? selected : group.models[0]));
                 const leaves = options.flatMap(group => group.options);
                 const unavailable = isAssistant ? Boolean(config.assistantModel && !selected) : Boolean(selected && !leaves.some(option => option.value === selected));
-                const value = unavailable ? undefined : isAssistant && !config.assistantModel ? "" : leaves.some(option => option.value === selected) ? selected : undefined;
+                const value = !unavailable && selected ? selected : undefined;
                 const Icon = row.icon;
                 const snapshot: ModelPickerSnapshot = { pickerId: row.id, title: row.title, optionCount: leaves.length, hasValue: value !== undefined && value !== "", unavailable, disabled: !models.length, buildMs: performance.now() - buildStartedAt };
                 return (

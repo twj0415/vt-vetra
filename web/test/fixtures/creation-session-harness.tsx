@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { useAssistantSession } from "@/pages/create/use-assistant-session";
-import { hydrateModelConfig } from "@/services/model-config-repository";
+import { setupAssistantModel } from "./assistant-model-config";
 
-await hydrateModelConfig();
+await setupAssistantModel();
 
 function Harness() {
     const [id, setId] = useState("creation-A");

@@ -8,7 +8,6 @@ import { CreationChatHeader } from "@/components/creation/creation-chat-header";
 import { AssistantStatusBanner } from "@/components/assistant/assistant-status-banner";
 import { ASSISTANT_ATTACHMENT_LIMIT, assistantAttachmentFileAccept } from "@/lib/assistant-attachment-files";
 import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
-import { assistantStatusNotice } from "@/lib/assistant-status";
 import { CreationFileDropZone } from "./creation-file-drop-zone";
 import { creationUploadTypes } from "./creation-upload";
 import { AIMessageMarkdown } from "@/components/ai/ai-message-markdown";
@@ -19,6 +18,7 @@ import { creationConversationsApi, type CreationConversationRecord } from "@/ser
 import { AgentChatNotAdmittedError, type AssistantGenerationPreferences, type AssistantTurn, type CreationQuestion, type CreationQuestionAnswer } from "@/services/api/agent-assistant";
 import { CreationQuestionCard } from "@/components/assistant/assistant-question-card";
 import { useAssistantHostStatus } from "@/hooks/use-assistant-host-status";
+import { ASSISTANT_MODEL_CHANGED_TEXT } from "../canvas/assistant-readiness";
 import { captureUserScope, userScopeMatches } from "@/lib/user-scope-guard";
 import { explainGenerationError } from "@/lib/generation-error";
 import { useUserStore } from "@/stores/use-user-store";
@@ -123,7 +123,8 @@ export default function CreatePage() {
     const trackListWrite = async <T,>(write: () => Promise<T>) => { listWrites.current += 1; try { return await write(); } finally { listWrites.current += 1; } };
     const [historyOpen, setHistoryOpen] = useState(false);
     const [creating, setCreating] = useState(false);
-    const starting = useRef(false), pendingFirstSend = useRef<string | null>(null);
+    const starting = useRef(false);
+    const pendingFirstSend = useRef<{ id: string; model: string } | null>(null);
     // 生成卡首次出现时的 key：提交中用请求 ID，读回 run 后沿用，避免卡片重挂、图片重新加载。
     const runKeys = useRef(new Map<string, string>());
     const [edit, setEdit] = useState<{ record: CreationConversationRecord; title: string; location: "header" | "history" } | null>(null);
@@ -136,8 +137,7 @@ export default function CreatePage() {
     const [historyTab, setHistoryTab] = useState<"active" | "archived">("active");
     const viewedKey = useRef("");
     useEffect(() => { setEdit(null); setDeleting(null); setDeleteError(""); setDeleteBusy(false); setArchiveBusy(""); setArchiveError(""); viewedKey.current = ""; }, [accountId]);
-    const { status: host, busy: hostBusy, refresh: checkHost } = useAssistantHostStatus();
-    const hostNotice = host && !host.available ? assistantStatusNotice(host.reason) : null;
+    const { status: host, busy: hostBusy, refresh: checkHost, notice: hostNotice, selectedModel, modelBlocked } = useAssistantHostStatus();
     // 连接层故障时历史、技能、灵感多半因同一原因失败：只保留助手状态提示，恢复后再自动重读。
     const hostDown = Boolean(host && !host.available && (host.reason === "host_unreachable" || host.reason === "host_start_failed"));
     const hostNoticeText = useRef<string | undefined>(undefined);
@@ -211,7 +211,7 @@ export default function CreatePage() {
         return creativeCopy.textSuggestions;
     }, [mode, uploadTypes.length]);
     // 刚从首页带着首条消息创建的对话没有历史可读，读取期间不置灰输入区，避免进入对话时闪一下。
-    const firstSendLoading = Boolean(scope && pendingFirstSend.current === scope.id);
+    const firstSendLoading = Boolean(scope && pendingFirstSend.current?.id === scope.id);
     const uploadDisabled = !input.ready || creating || (textMode && ((chat.loading && !firstSendLoading) || chat.supplementBusy));
     const personalAssets = usePersonalAssetLibrary();
     const references = useCreationReferences(input, accountId, selectedId, chat.turns, drafts, personalAssets);
@@ -431,6 +431,8 @@ export default function CreatePage() {
     const hasPendingReceipt = Boolean(pendingGeneration && drafts.some(detail => generationSlots.current.get(detail.run.id)?.requestId === pendingGeneration.requestId
         || (pendingGenerationTurn && isTurnOrigin(pendingGenerationTurn, detail.run.originTurnId))));
     const sendBusy = creating || textPreparing || mediaSending || Boolean(pendingTurn) || Boolean(input.submission) || (textMode && chat.connection === "sending") || (!textMode && Boolean(pendingGeneration && !pendingGenerationInTurn && !hasPendingReceipt));
+    const sendDisabled = inspiration.busy || mediaSending || (!chat.busy && modelBlocked)
+        || (!textMode && Boolean(input.pendingGeneration || chat.loading || chat.busy || chat.error || hostNotice));
     // 文字等待受理、图片 / 视频准备期间都只锁发送按钮：输入框和模式保持可用，可以先写下一条，
     // 等待期间新输入的内容由 clearSubmitted / restoreUnsent 保住。只有新对话创建、内容正在搬过去时才锁输入。
     const inputDisabled = uploadDisabled || inspiration.busy || creating;
@@ -585,6 +587,7 @@ export default function CreatePage() {
         if (!textMode && (chat.loading || chat.busy || chat.error)) return;
         // 首条消息随新对话带过来的待确认内容：已经离开输入框，直接按它发送。
         const carried = input.submission;
+        if (!chat.busy && modelBlocked) return;
         if (carried && (chat.busy || pendingTurn)) return;
         if (!input.ready || input.uploads.length || starting.current || (!carried && !input.text.trim() && !input.attachments.length)) return;
         setFeedback(null);
@@ -602,7 +605,7 @@ export default function CreatePage() {
                 if (record.runtimeKind !== "durable") throw new Error("创作会话尚未就绪，请重试");
                 await input.transferTo(record.id);
                 if (!userScopeMatches(expected) || selectedRef.current) return;
-                pendingFirstSend.current = record.id;
+                pendingFirstSend.current = { id: record.id, model: selectedModel };
                 // 记录、进入中的 id、解锁在同一批提交，布局和首条消息一起切到对话页；URL 随后跟上。
                 setRecords(value => [record, ...value]); setEnteringId(record.id); starting.current = false; setCreating(false);
                 setSearch({ conversation: record.id }); follow.current = true;
@@ -665,12 +668,20 @@ export default function CreatePage() {
         }
     };
     useEffect(() => {
-        if (!scope || pendingFirstSend.current !== scope.id || !input.ready || chat.loading || chat.busy) return;
+        const pending = pendingFirstSend.current;
+        if (!scope || pending?.id !== scope.id || !input.ready || chat.loading || chat.busy) return;
+        // 创建对话和读取历史期间，其他窗口可能更改了模型。恢复草稿，等用户确认后再发。
+        if (modelBlocked || pending.model !== selectedModel) {
+            pendingFirstSend.current = null;
+            if (input.submission) void input.restoreSubmission(input.submission.requestId).catch(report);
+            if (!modelBlocked) report(new Error(ASSISTANT_MODEL_CHANGED_TEXT));
+            return;
+        }
         // 对话没读回来时首条消息先放回输入框；读取恢复后仍按原流程自动发送。
         if (chat.error) { if (input.submission) void input.restoreSubmission(input.submission.requestId).catch(report); return; }
         pendingFirstSend.current = null;
         void send();
-    }, [scope?.id, input.ready, chat.loading, chat.busy, chat.error, textMode, input.submission?.requestId]);
+    }, [scope?.id, input.ready, chat.loading, chat.busy, chat.error, textMode, input.submission?.requestId, modelBlocked, selectedModel]);
     const settings = () => navigate(ROUTES.settings);
     // Reconcile when the session changes (history, connection, busy). Go submits
     // a prepared request itself, so only a receipt we still wait on needs a
@@ -1184,7 +1195,7 @@ export default function CreatePage() {
                         <Button type="text" className="creation-prompt-icon creation-prompt-undo" aria-label="撤回优化" disabled={promptOptimizing || inputDisabled} onClick={() => { const previous = promptUndo.before; setPromptUndo(null); references.onChange(previous); }} icon={<Undo2 size={14} aria-hidden />} />
                     </span></Tooltip> : null}
                 </div> : null} onSend={() => void send()} onStop={() => { if (!mediaSubmitting.current) void chat.stop().catch(report); }} streaming={chat.busy && !mediaSending}
-                disabled={inputDisabled} sendDisabled={inspiration.busy || mediaSending || (!textMode && Boolean(input.pendingGeneration || chat.loading || chat.busy || chat.error || hostNotice))} inputBusy={input.uploads.length > 0 || inspiration.busy} references={references.references} onSelectReference={references.onSelectReference} selectedCount={0} selectionAttached={false} onDetachSelection={() => {}} hasAttachments={input.attachments.length > 0} onFiles={addFiles}
+                disabled={inputDisabled} sendDisabled={sendDisabled} inputBusy={input.uploads.length > 0 || inspiration.busy} references={references.references} onSelectReference={references.onSelectReference} selectedCount={0} selectionAttached={false} onDetachSelection={() => {}} hasAttachments={input.attachments.length > 0} onFiles={addFiles}
                 fileAccept={assistantAttachmentFileAccept(uploadTypes)} fileUploadDisabled={!uploadTypes.length}
                 headerContent={hostNotice ? <AssistantStatusBanner notice={hostNotice} busy={hostBusy} onAction={() => {
                     if (hostNotice.action === "model-settings") { navigate(settingsPath("channels")); return; }

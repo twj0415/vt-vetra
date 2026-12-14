@@ -28,7 +28,6 @@ export function ChannelModelSelect({ groups, value, onChange, popupClassName = "
     const [open, setOpen] = useState(false);
     const health = useModelCallHealth(open);
     const options = useMemo<TreeOption[]>(() => groups.map(group => {
-        // “默认”分组没有自己的渠道，状态跟随它指向的实际模型。
         const groupHealth = group.channelId ? health.forChannel(group.channelId) : undefined;
         return {
             value: group.key, displayTitle: group.label, searchLabel: group.label, icon: group.icon,
@@ -50,7 +49,7 @@ export function ChannelModelSelect({ groups, value, onChange, popupClassName = "
     const selectedGroup = options.find(group => group.children?.some(option => option.model === value));
     const selectedLeaf = selectedGroup?.children?.find(option => option.model === value);
     const selectedGroupValue = selectedGroup?.value;
-    const path = useMemo(() => selectedGroupValue ? [selectedGroupValue, value!] : undefined, [selectedGroupValue, value]);
+    const path = useMemo(() => selectedGroupValue ? [selectedGroupValue, value!] : [], [selectedGroupValue, value]);
     return <Cascader<TreeOption>
         {...props}
         multiple={false}

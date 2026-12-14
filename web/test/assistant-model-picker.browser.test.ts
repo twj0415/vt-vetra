@@ -71,7 +71,7 @@ test("picker keyboard selection persists, respects busy and fits both themes at 
     await page.goto(server.url.toString());
     const picker = page.getByRole("combobox", { name: "助手模型" });
     await picker.focus(); await picker.press("ArrowDown");
-    expect(await page.locator('.ant-cascader-menu').last().locator('.ant-cascader-menu-item-content').allTextContents()).toEqual(ids);
+    expect(await page.locator('.ant-cascader-menu').last().locator('.channel-model-select-name').allTextContents()).toEqual(ids);
     await picker.press("ArrowUp"); await picker.press("Enter");
     await page.waitForTimeout(100);
     expect(saved.assistantModel).toBe("custom::gpt-6-astra");
@@ -87,20 +87,25 @@ test("picker keyboard selection persists, respects busy and fits both themes at 
 test("models-only local default appears as a real selectable model", async () => {
     saved = { ...defaultConfig, assistantModel: "", textModel: "newapi-local::deepseek-v4-flash:free", channels: [createModelChannel({ id: "newapi-local", models: ["deepseek-v4-flash:free"], apiFormat: "openai" })] };
     const page = await browser.newPage({ viewport: { width: 390, height: 700 } });
+    page.setDefaultTimeout(5000);
     await page.goto(server.url.toString());
     const picker = page.getByRole("combobox", { name: "助手模型" });
+    const selection = page.locator(".canvas-assistant-model .ant-select-content");
+    expect(await selection.textContent()).toContain("默认 · deepseek-v4-flash:free");
+    expect(writes).toBe(0);
     await picker.click();
     expect(await picker.isDisabled()).toBe(false);
-    const focusedStyle = await page.locator(".canvas-assistant-model .ant-select-selector").evaluate(element => {
+    const focusedStyle = await page.locator(".canvas-assistant-model.ant-select-focused").evaluate(element => {
         const style = getComputedStyle(element);
         return { outlineStyle: style.outlineStyle, borderColor: style.borderTopColor, boxShadow: style.boxShadow };
     });
     expect(focusedStyle).toEqual({ outlineStyle: "none", borderColor: "rgba(0, 0, 0, 0)", boxShadow: "none" });
     expect(await page.locator('.ant-cascader-menu').first().getByText('默认', { exact: true }).count()).toBe(0);
+    expect(await page.locator('.ant-cascader-menu').last().locator('[aria-checked="true"]').innerText()).toContain('deepseek-v4-flash:free');
     await page.locator('.ant-cascader-menu').last().getByText('deepseek-v4-flash:free', { exact: true }).click();
     await page.waitForTimeout(100);
     await page.reload();
-    expect(await page.getByRole("combobox", { name: "助手模型" }).getAttribute("title")).toContain("deepseek-v4-flash:free");
+    expect(await selection.getAttribute("title")).toBe("deepseek-v4-flash:free · 新渠道");
     expect(saved.assistantModel).toBe("newapi-local::deepseek-v4-flash:free");
     expect(saved.textModel).toBe("newapi-local::deepseek-v4-flash:free");
     await page.close();

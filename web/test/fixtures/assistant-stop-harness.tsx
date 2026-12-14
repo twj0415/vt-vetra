@@ -1,9 +1,9 @@
 import { createRoot } from "react-dom/client";
 import { useCanvasAssistant, useCanvasAssistantStream } from "@/pages/canvas/use-canvas-assistant";
 import { setActiveUserScope } from "@/lib/user-scope";
-import { hydrateModelConfig } from "@/services/model-config-repository";
+import { setupAssistantModel } from "./assistant-model-config";
 
-await hydrateModelConfig();
+await setupAssistantModel();
 if (location.search.includes("scope-test")) { document.cookie = "test-user=A"; setActiveUserScope("user-A"); }
 
 

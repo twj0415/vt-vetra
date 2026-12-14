@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { nanoid } from "nanoid";
-import { ASSISTANT_MODEL_UNSAVED_TEXT, ASSISTANT_TURN_INCOMPLETE_TEXT, agentAssistantFailureText, steerAgentChat } from "@/services/api/agent-assistant";
+import { ASSISTANT_TURN_INCOMPLETE_TEXT, agentAssistantFailureText, steerAgentChat } from "@/services/api/agent-assistant";
 import { AgentChatNotAdmittedError, cancelAgentChat, cancelAssistantQuestions, createAssistantSession, getAssistantHistory, streamAgentChat, type AgentChatRequest, type AssistantBusinessScope, type AssistantHistory, type AssistantLoadedSkill, type AssistantTurn } from "@/services/api/agent-assistant";
 import { markAssistantQuestionsCancelled, preserveAssistantQuestionCancellations } from "@/lib/assistant-question-answers";
-import { flushModelConfig, getModelConfigPersistenceState } from "@/services/model-config-repository";
+import { resolveAssistantModel } from "@/lib/assistant-model";
+import { useEffectiveConfig } from "@/stores/use-config-store";
+import { flushModelConfig } from "@/services/model-config-repository";
 import { workspaceCapabilities } from "@/services/workspace-mode";
-import { isAssistantConnectionFailure, waitForAssistant } from "../canvas/assistant-readiness";
+import { isAssistantConnectionFailure, prepareAssistantSend, waitForAssistant } from "../canvas/assistant-readiness";
 import { assistantLifecycleText } from "../canvas/canvas-assistant-copy";
 import { updateCreationActivity, type CreationActivity } from "./creation-activity";
 import { getErrorMessage } from "@/lib/errors";
@@ -18,6 +20,8 @@ const UNCONFIRMED_READ_LIMIT = 5;
 
 // Pi owns the transcript. This hook holds only the current observer projection.
 export function useAssistantSession(scope: AssistantBusinessScope | null) {
+    const config = useEffectiveConfig();
+    const selectedModel = useMemo(() => resolveAssistantModel(config), [config]);
     const key = scope ? `${scope.kind}:${scope.id}` : "";
     const [turns, setTurns] = useState<AssistantTurn[]>([]);
     const [pendingTurn, setPendingTurn] = useState<AssistantTurn | null>(null);
@@ -255,12 +259,7 @@ export function useAssistantSession(scope: AssistantBusinessScope | null) {
             if (!admitted) { admitted = true; setConnection("connected"); onAdmitted?.(currentId); }
         };
         try {
-            if (workspaceCapabilities().local) {
-                await flushModelConfig();
-                const persistence = getModelConfigPersistenceState();
-                if (persistence.dirty || persistence.status === "error") throw new Error(ASSISTANT_MODEL_UNSAVED_TEXT);
-            }
-            await waitForAssistant(controller.signal);
+            await prepareAssistantSend(controller.signal, selectedModel);
             if (generation !== epoch.current) return;
             const activeSessionId = sessionId || await createAssistantSession(target);
             if (generation !== epoch.current) return;

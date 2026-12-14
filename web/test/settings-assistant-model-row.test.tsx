@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { ModelDefaultGrid } from "@/pages/settings/model-default-grid";
@@ -19,8 +20,14 @@ function configWithTextChannel(overrides: Partial<AiConfig> = {}): AiConfig {
     return normalizeConfigSnapshot({ config: { ...defaultConfig, channels, textModel: "a::chat-1", ...overrides } }).config;
 }
 
+function renderGrid(config: AiConfig) {
+    return renderToStaticMarkup(<QueryClientProvider client={new QueryClient()}>
+        <ModelDefaultGrid config={config} onChange={() => {}} />
+    </QueryClientProvider>);
+}
+
 function assistantSelection(config: AiConfig) {
-    const markup = renderToStaticMarkup(<ModelDefaultGrid config={config} onChange={() => {}} />);
+    const markup = renderGrid(config);
     const start = markup.indexOf('id="default-assistant-title"');
     const end = markup.indexOf('id="default-audio-title"');
     expect(start).toBeGreaterThan(-1);
@@ -30,7 +37,7 @@ function assistantSelection(config: AiConfig) {
 
 describe("模型配置页的助手模型一行", () => {
     test("排在默认文本模型之后、默认音频模型之前", () => {
-        const markup = renderToStaticMarkup(<ModelDefaultGrid config={configWithTextChannel()} onChange={() => {}} />);
+        const markup = renderGrid(configWithTextChannel());
         const textIndex = markup.indexOf("默认文本模型");
         const assistantIndex = markup.indexOf("助手模型");
         const audioIndex = markup.indexOf("默认音频模型");
@@ -40,23 +47,23 @@ describe("模型配置页的助手模型一行", () => {
     });
 
     test("默认显示实际模型，并提供可访问的助手模型选择框", () => {
-        const markup = renderToStaticMarkup(<ModelDefaultGrid config={configWithTextChannel()} onChange={() => {}} />);
+        const markup = renderGrid(configWithTextChannel());
         expect(markup).toContain("默认 · chat-1 · 本地渠道");
         expect(markup).toContain('aria-label="助手模型"');
         expect(markup).toContain("chat-1");
     });
 
-    test("选中态跟着 assistantModel 走：为空选中跟随项，有值选中对应模型", () => {
+    test("助手模型为空时显示生效的默认文本模型，手动选择优先", () => {
         expect(assistantSelection(configWithTextChannel())).toBe("默认 · chat-1 · 本地渠道");
         expect(assistantSelection(configWithTextChannel({ assistantModel: "a::chat-2" }))).toBe("chat-2 · 本地渠道");
         // 失效的显式选择不能悄悄改用默认模型。
         expect(assistantSelection(configWithTextChannel({ assistantModel: "gone::chat-1" }))).toBeUndefined();
-        const unavailable = renderToStaticMarkup(<ModelDefaultGrid config={configWithTextChannel({ assistantModel: "gone::chat-1" })} onChange={() => {}} />);
+        const unavailable = renderGrid(configWithTextChannel({ assistantModel: "gone::chat-1" }));
         expect(unavailable).toContain("已选模型不可用，请重新选择");
     });
 
     test("首次没有模型时五行统一显示空态，不显示默认模型不可用", () => {
-        const markup = renderToStaticMarkup(<ModelDefaultGrid config={defaultConfig} onChange={() => {}} />);
+        const markup = renderGrid(defaultConfig);
         expect(assistantSelection(defaultConfig)).toBeUndefined();
         expect(markup.match(/暂无可用模型/g)).toHaveLength(5);
         expect(markup).not.toContain("跟随默认文本模型");
@@ -65,7 +72,7 @@ describe("模型配置页的助手模型一行", () => {
 
     test("有模型但未选默认值时提示选择，显式助手选择仍正常显示", () => {
         const config = { ...configWithTextChannel(), textModel: "", assistantModel: "" };
-        const markup = renderToStaticMarkup(<ModelDefaultGrid config={config} onChange={() => {}} />);
+        const markup = renderGrid(config);
         expect(assistantSelection(config)).toBeUndefined();
         expect(markup).toContain("请选择模型");
         expect(assistantSelection({ ...config, assistantModel: "a::chat-2" })).toBe("chat-2 · 本地渠道");

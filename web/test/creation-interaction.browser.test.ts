@@ -6,7 +6,7 @@ import { productCss } from "./fixtures/product-css";
 setDefaultTimeout(30000);
 
 let browser: Browser, server: ReturnType<typeof Bun.serve>;
-let hostStatus: { available: boolean; reason?: string } = { available: true };
+let hostStatus: { available: boolean; reason?: string; model?: { channelId: string; id: string } } = { available: true };
 let hostRestarts = 0;
 beforeEach(() => { hostStatus = { available: true }; hostRestarts = 0; });
 let directBodies: any[] = [], directHold: Promise<void> | undefined, directTaskInitialStatus: "queued" | "running" = "running";
@@ -279,6 +279,12 @@ for (const dark of [false, true]) test(`assistant onboarding: empty models lead 
         expect(await notice.getByRole("button", { name: "重试", exact: true }).count()).toBe(0);
         expect(await page.getByRole("combobox", { name: "助手模型" }).isDisabled()).toBe(true);
         expect(await page.locator(".canvas-assistant-model").textContent()).toContain("暂无可用模型");
+        const editor = page.getByRole("textbox", { name: "给助手的消息" });
+        await editor.fill("你好");
+        expect(await page.getByRole("button", { name: "发送", exact: true }).isDisabled()).toBe(true);
+        await editor.press("Enter");
+        expect(await editor.innerText()).toBe("你好");
+        expect(chatBodies).toHaveLength(0);
         expect(await page.locator("body").textContent()).not.toContain("默认文本模型不可用");
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
         mkdirSync(import.meta.dir + "/../../.local/cache/creation-interaction", { recursive: true });
@@ -287,6 +293,108 @@ for (const dark of [false, true]) test(`assistant onboarding: empty models lead 
         await page.waitForFunction(() => document.querySelector("[data-creation-route]")?.textContent === "/settings?section=channels");
         expect(hostRestarts).toBe(0);
         expect(pageErrors.get(page)).toEqual([]);
+    } finally { await page.close(); }
+});
+
+test("assistant onboarding: a missing selection keeps the first draft at home even with a ready host", async () => {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(7000);
+    try {
+        await page.goto(server.url + "?home");
+        const editor = page.getByRole("textbox", { name: "给助手的消息" });
+        const send = page.getByRole("button", { name: "发送", exact: true });
+        await editor.fill("你好");
+        await page.evaluate(() => {
+            const fixture = (window as any).creationPreferenceFixture;
+            fixture.updateConfig("assistantModel", "");
+            fixture.updateConfig("textModel", "");
+        });
+        const picker = page.locator(".canvas-assistant-model");
+        await picker.getByText("请选择模型", { exact: true }).waitFor();
+        expect(await send.isDisabled()).toBe(true);
+        await editor.press("Enter");
+        expect(await editor.innerText()).toBe("你好");
+        expect(await page.locator(".creation-chat-user").count()).toBe(0);
+        expect(createCount).toBe(0);
+        expect(chatBodies).toHaveLength(0);
+        await page.evaluate(() => (window as any).creationPreferenceFixture.updateConfig("textModel", "studio::chat-alternate"));
+        await picker.getByText("默认 · chat-alternate · 创作渠道", { exact: true }).waitFor();
+        expect(await send.isEnabled()).toBe(true);
+        expect(await editor.innerText()).toBe("你好");
+        expect(createCount).toBe(0);
+        await page.evaluate(() => (window as any).creationPreferenceFixture.updateConfig("assistantModel", "gone::chat"));
+        await picker.getByText("已选模型不可用，请重新选择", { exact: true }).waitFor();
+        expect(await send.isDisabled()).toBe(true);
+        await editor.press("Enter");
+        expect(await editor.innerText()).toBe("你好");
+        expect(createCount).toBe(0);
+        expect(chatBodies).toHaveLength(0);
+    } finally { await page.close(); }
+});
+
+test("assistant onboarding: first send uses the visible default without saving an override", async () => {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(7000);
+    try {
+        const model = "global:deepseek-v4.1-flash";
+        const channel = { id: "studio", name: "Workbuddy", apiKey: "fixture", models: [model], modelProfiles: [{ model, capability: "text", protocol: "chat-completion" }] };
+        hostStatus = { available: true, model: { channelId: channel.id, id: model } };
+        await page.addInitScript(config => { (window as any).creationFixtureConfig = config; }, { assistantModel: "", textModel: `studio::${model}`, channels: [channel] });
+        await page.goto(server.url + "?home&dark");
+        const editor = page.getByRole("textbox", { name: "给助手的消息" });
+        await editor.fill("你好");
+        const selected = page.locator(".canvas-assistant-model .ant-select-content");
+        const label = `默认 · ${model} · ${channel.name}`;
+        expect(await selected.textContent()).toBe(label);
+        const request = page.waitForRequest("**/api/assistant/chat");
+        await editor.press("Enter");
+        await request;
+        await page.getByRole("button", { name: "停止回复", exact: true }).waitFor();
+        expect(createCount).toBe(1);
+        expect(chatBodies).toHaveLength(1);
+        expect(chatBodies[0].message).toBe("你好");
+        expect(await page.evaluate(() => (window as any).creationPreferenceFixture.config().assistantModel)).toBe("");
+        finish(0, { userText: "你好", reply: "你好！" });
+        await page.getByText("你好！", { exact: true }).waitFor();
+        expect(await selected.textContent()).toBe(label);
+        mkdirSync(import.meta.dir + "/../../.local/cache/creation-interaction", { recursive: true });
+        await page.screenshot({ path: import.meta.dir + "/../../.local/cache/creation-interaction/assistant-default-dark.png", animations: "disabled" });
+        expect(await selected.evaluate(element => element.scrollWidth - element.clientWidth)).toBe(0);
+    } finally { await page.close(); }
+});
+
+test("assistant onboarding: switching model while creating the conversation restores the original draft", async () => {
+    let releaseCreate!: () => void;
+    createHold = new Promise(resolve => { releaseCreate = resolve; });
+    const page = await browser.newPage();
+    page.setDefaultTimeout(7000);
+    try {
+        await page.goto(server.url + "?home");
+        const editor = page.getByRole("textbox", { name: "给助手的消息" });
+        await editor.fill("请保留首条消息");
+        const creating = page.waitForRequest(request => request.method() === "POST" && request.url().endsWith("/api/creation-conversations"));
+        await editor.press("Enter");
+        await creating;
+        await page.evaluate(() => (window as any).creationPreferenceFixture.updateConfig("assistantModel", "studio::chat-alternate"));
+        releaseCreate();
+        await page.getByText("助手模型已变更，请确认模型后重新发送", { exact: true }).waitFor();
+        await page.waitForFunction(() => document.querySelector('[aria-label="给助手的消息"]')?.textContent === "请保留首条消息");
+        expect(createCount).toBe(1);
+        expect(chatBodies).toHaveLength(0);
+        expect(await page.locator(".creation-chat-user").count()).toBe(0);
+    } finally { releaseCreate(); await page.close(); }
+});
+
+test("assistant onboarding: a different host channel blocks dispatch and restores the draft", async () => {
+    hostStatus = { available: true, model: { channelId: "other", id: "chat" } };
+    const page = await open();
+    try {
+        const editor = page.getByRole("textbox", { name: "给助手的消息" });
+        await editor.fill("先保留这句话");
+        await page.getByRole("button", { name: "发送", exact: true }).click();
+        await page.getByText("助手模型已变更，请确认模型后重新发送", { exact: true }).waitFor();
+        expect(await editor.innerText()).toBe("先保留这句话");
+        expect(chatBodies).toHaveLength(0);
     } finally { await page.close(); }
 });
 
@@ -419,12 +527,18 @@ test("assistant onboarding: changing the model refreshes a stale configuration n
     try {
         const notice = page.locator(".creation-chat-input .assistant-status-banner");
         await notice.getByText("配置模型后即可开始创作", { exact: true }).waitFor();
+        const editor = page.getByRole("textbox", { name: "给助手的消息" });
+        await editor.fill("保留草稿");
+        expect(await page.getByRole("button", { name: "发送", exact: true }).isDisabled()).toBe(true);
         hostStatus = { available: true };
         await page.getByRole("combobox", { name: "助手模型" }).click();
         await page.locator(".ant-cascader-menu").first().getByText("创作渠道", { exact: true }).click();
         await page.locator(".ant-cascader-menu").last().getByText("chat-alternate", { exact: true }).click();
         await notice.waitFor({ state: "hidden" });
         await page.waitForFunction(() => document.querySelector(".canvas-assistant-model")?.textContent?.includes("chat-alternate"));
+        expect(await editor.innerText()).toBe("保留草稿");
+        expect(await page.getByRole("button", { name: "发送", exact: true }).isEnabled()).toBe(true);
+        expect(chatBodies).toHaveLength(0);
         expect(savedModelConfig.assistantModel).toBe("studio::chat-alternate");
     } finally { await page.close(); }
 });

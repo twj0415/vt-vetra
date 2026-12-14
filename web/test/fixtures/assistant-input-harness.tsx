@@ -7,7 +7,7 @@ import { AgentConnectPanel } from "@/pages/agents/agent-connect-panel";
 import { useCanvasAssistant } from "@/pages/canvas/use-canvas-assistant";
 import { CanvasAssistantSidebar } from "@/pages/canvas/canvas-assistant-sidebar";
 import { configureApiRuntime } from "./browser-api-runtime";
-import { hydrateModelConfig } from "@/services/model-config-repository";
+import { setupAssistantModel } from "./assistant-model-config";
 import { resourceFileUrl, resourceStorageKey } from "@/services/api/resources";
 import { useAssetStore } from "@/stores/use-asset-store";
 import { captureUserScope } from "@/lib/user-scope-guard";
@@ -26,7 +26,7 @@ configureApiRuntime(
     bootstrap?.launchToken ?? "synthetic-desktop-preview",
     bootstrap?.uiBootstrapToken,
 );
-await hydrateModelConfig();
+await setupAssistantModel();
 const initialAssetQuery = assetLibraryQueryKey(captureUserScope(), "fixture");
 const changedCanvases: string[] = [], locatedNodes: string[][] = [];
 appQueryClient.setQueryData(initialAssetQuery, { total: 0 });

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { ApiError } from "@/services/api/request";
+import { resolveAssistantModel } from "@/lib/assistant-model";
+import { assistantStatusNotice } from "@/lib/assistant-status";
 import { getActiveUserScope, getActiveUserScopeEpoch, subscribeUserScope } from "@/lib/user-scope";
 import { captureUserScope, userScopeMatches } from "@/lib/user-scope-guard";
 import { getAgentHostStatus, restartAgentHost, type AgentHostStatus } from "@/services/api/agent-assistant";
@@ -17,6 +19,7 @@ type Monitor = {
 /** 两个助手共用连接恢复；只重新读取状态，重启仍须由用户明确触发。 */
 export function useAssistantHostStatus(enabled = true) {
     const config = useEffectiveConfig();
+    const selectedModel = useMemo(() => resolveAssistantModel(config), [config]);
     // 渠道数组在无关配置变化时也可能换成新引用：按内容比较，只有渠道真的变了才重新检查宿主，
     // 避免状态被清空后重查造成提示闪烁。
     const channelsKey = useMemo(() => JSON.stringify(config.channels ?? []), [config.channels]);
@@ -85,5 +88,7 @@ export function useAssistantHostStatus(enabled = true) {
         };
     }, [enabled, accountIdentity, config.assistantModel, config.textModel, channelsKey, refresh]);
 
-    return { status, busy, refresh, setStatus };
+    const notice = status && !status.available ? assistantStatusNotice(status.reason) : null;
+    const modelBlocked = !selectedModel || notice?.action === "model-settings";
+    return { status, busy, refresh, setStatus, notice, selectedModel, modelBlocked };
 }
