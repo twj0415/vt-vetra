@@ -240,16 +240,17 @@ Write-Host 'PASS root-list installation replacement preserves user files'
 
 $restoreNote = Join-Path $install 'fixture-restore-note.txt'
 Set-Content -LiteralPath $restoreNote -Value $id -NoNewline
-$log = Stop-InstallerAt '/S /TEST_STOP_AFTER_BACKUP' '^activate: fixture interruption: backup='
+$null = Stop-InstallerAt '/S /TEST_STOP_AFTER_BACKUP' '^activate: fixture interruption: backup='
 if (Test-Path -LiteralPath $install) { throw 'Program directory still exists after backup.' }
-$backup = [regex]::Match($log.Line, 'backup="([^"]+)"').Groups[1].Value
-if (-not $backup -or -not (Test-Path -LiteralPath (Join-Path $backup 'Vetra.exe'))) { throw 'Previous program files were lost.' }
+# The installer log is encoded in the Windows code page. Read the recovery path from the registry.
+$backup = (Get-ItemProperty -LiteralPath $stateRegistry -Name PendingBackup).PendingBackup
+if (-not $backup -or (Split-Path -Parent $backup) -ne (Split-Path -Parent $install) -or
+    -not (Test-Path -LiteralPath (Join-Path $backup 'Vetra.exe'))) {
+    throw 'Installer did not record a backup containing the previous program files.'
+}
 if ((Split-Path -Leaf $backup) -notlike '.vetra-rollback-*' -or
     (Get-Content -Raw -LiteralPath (Join-Path $backup '.vetra-rollback')) -cne "Vetra rollback v1`r`n") {
     throw 'Interrupted Tauri backup cannot be identified by startup cleanup.'
-}
-if ((Get-ItemProperty -LiteralPath $stateRegistry).PendingBackup -ne $backup) {
-    throw 'Installer moved the previous package without recording its backup.'
 }
 $null = Stop-InstallerAt '/S /TEST_STOP_AFTER_RESTORE' '^recover: fixture interruption: restored='
 if ((Test-Path -LiteralPath $backup) -or

@@ -190,6 +190,51 @@ test("model config repository refreshes revision after conflict and retries the 
     expect(repository.getState()).toMatchObject({ status: "saved", revision: 8, dirty: false });
 });
 
+test("concurrent windows preserve a newly saved key when changing unrelated settings", async () => {
+    const channel = createModelChannel({ id: "vetra", models: ["gpt-image-2.6"] });
+    let stored = { ...defaultConfig, channels: [channel] };
+    let revision = 1;
+    const dependencies = {
+        read: async () => ({ config: structuredClone(stored), revision, health: "ready" as const, source: "local" as const }),
+        write: async (config: AiConfig, expectedRevision: number) => {
+            if (expectedRevision !== revision) throw Object.assign(new Error("conflict"), { status: 409 });
+            stored = structuredClone(config);
+            return { saved: true, revision: ++revision };
+        },
+    };
+    const primary = createModelConfigRepository(dependencies);
+    const canvas = createModelConfigRepository(dependencies);
+    const primarySnapshot = (await primary.hydrate()).config;
+    const canvasSnapshot = (await canvas.hydrate()).config;
+    await primary.commit({ ...primarySnapshot, channels: [{ ...channel, apiKey: "configured" }] });
+    await canvas.commit({ ...canvasSnapshot, channels: [{ ...channel, name: "Renamed" }], canvasImageCount: "2" });
+    expect(stored.channels[0]).toMatchObject({ apiKey: "configured", name: "Renamed" });
+    expect(stored.canvasImageCount).toBe("2");
+    expect(canvas.getState()).toMatchObject({ status: "saved", dirty: false, revision: 3 });
+
+    let refreshed: AiConfig | undefined;
+    primary.subscribeConfig(config => { refreshed = config; });
+    await primary.refresh();
+    expect(refreshed?.channels[0]).toMatchObject({ apiKey: "configured", name: "Renamed" });
+    expect(primary.getState()).toMatchObject({ revision: 3, dirty: false });
+});
+
+test("conflicting edits to the same channel credential keep the saved value", async () => {
+    const channel = createModelChannel({ id: "vetra", apiKey: "old", models: ["image"] });
+    const initial = { ...defaultConfig, channels: [channel] };
+    const remote = { ...initial, channels: [{ ...channel, apiKey: "new" }] };
+    let reads = 0;
+    let writes = 0;
+    const repository = createModelConfigRepository({
+        read: async () => ({ config: reads++ === 0 ? initial : remote, revision: reads, health: "ready", source: "local" }),
+        write: async () => { writes++; throw Object.assign(new Error("conflict"), { status: 409 }); },
+    });
+    await repository.hydrate();
+    await repository.commit({ ...initial, channels: [{ ...channel, apiKey: "" }] });
+    expect(writes).toBe(1);
+    expect(repository.getState()).toMatchObject({ status: "error", dirty: true });
+});
+
 
 
 test("model config repository does not save browser state before canonical hydration", async () => {

@@ -1,6 +1,6 @@
 import type { GenerationTask, GenerationTaskDeliveryProgress } from "@/services/api/task-center";
 import { explainGenerationTaskFailure, generationTaskRetryBlockReason, generationTaskCancellationPending } from "@/lib/generation-task-error";
-import { generationProgressDisplay, generationTaskShowsProgress, generationTaskStageLabel, generationTaskStatusLabel } from "@/lib/generation-task-display";
+import { canRetrieveProviderResult, generationProgressDisplay, generationTaskShowsProgress, generationTaskStageLabel, generationTaskStatusLabel } from "@/lib/generation-task-display";
 import { generationDeliveryProgressView, generationTaskDeliveryOutputs, generationTaskFetchingResult, generationTaskPendingDelivery } from "@/lib/generation-delivery-progress";
 import { generationStateFromTask } from "@/lib/generation-state-view";
 
@@ -52,7 +52,7 @@ export function creationTaskFailure(task: GenerationTask) {
         explanation: failure,
         title: submissionUncertain && failure.category === "submission_uncertain" ? "生成结果待核对" : failure.reason,
         message: (submissionUncertain ? upstreamError : "") + (submissionUncertain
-            ? task.providerRequestId ? "渠道还没返回最终结果，暂勿重新提交。页面会自动核对原任务，也可以点“核对结果”重新读取。" : "渠道没有确认是否收到这次请求，未取得可查询的上游任务编号。暂勿重新提交；请保留这条记录，到渠道后台核对任务记录或账单后再重新发送。"
+            ? canRetrieveProviderResult(task) ? "渠道还没返回最终结果，暂勿重新提交。页面会自动核对原任务，也可以点“重新获取结果”。" : task.providerRequestId ? "原任务协议不支持查询结果，请保留记录并联系渠道核对。" : "渠道没有确认是否收到这次请求，未取得可查询的上游任务编号。暂勿重新提交；请保留这条记录，到渠道后台核对任务记录或账单后再重新发送。"
             : failure.action),
     };
 }

@@ -61,6 +61,6 @@ export function tasksPath(status?: string) {
     return withQuery(ROUTES.tasks, { status });
 }
 
-export function settingsPath(section: SettingsSection = "channels", options: { continueCreation?: boolean; taskId?: string; projectId?: string } = {}) {
-    return withQuery(ROUTES.settings, { section, continue: options.continueCreation ? "1" : undefined, taskId: options.taskId, projectId: options.projectId });
+export function settingsPath(section: SettingsSection = "channels", options: { continueCreation?: boolean; taskId?: string; projectId?: string; channelId?: string } = {}) {
+    return withQuery(ROUTES.settings, { section, continue: options.continueCreation ? "1" : undefined, taskId: options.taskId, projectId: options.projectId, channelId: options.channelId });
 }

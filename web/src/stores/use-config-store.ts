@@ -680,12 +680,23 @@ export function channelHasGenerationCredential(channel: Pick<ModelChannel, "apiK
 }
 
 function isAiConfigReady(config: AiConfig, model: string) {
+    return !generationConfigIssue(config, model);
+}
+
+export type GenerationConfigIssue = { reason: "model_missing" | "base_url_missing" | "api_key_missing" | "workflow_missing"; channelId?: string };
+
+export function generationConfigIssue(config: AiConfig, model: string): GenerationConfigIssue | undefined {
     if (config.taskWorkflowProvider === "runninghub") {
         const key = config.runningHub.apiKey;
-        return Boolean(config.runningHub.enabled && config.runningHub.baseUrl.trim() && key.trim() && config.runningHub.workflowId.trim());
+        return config.runningHub.enabled && config.runningHub.baseUrl.trim() && key.trim() && config.runningHub.workflowId.trim() ? undefined : { reason: "workflow_missing" };
     }
-    const channel = resolveModelChannel(config, model);
-    return Boolean(model.trim() && channel.baseUrl.trim() && channelHasGenerationCredential(channel, model));
+    const normalized = normalizeModelOptionValue(model, config.channels);
+    const decoded = decodeChannelModel(normalized);
+    const channel = decoded && config.channels.find(item => item.id === decoded.channelId);
+    if (!channel || channel.enabled === false) return { reason: "model_missing", ...(channel ? { channelId: channel.id } : {}) };
+    if (!channel.baseUrl.trim()) return { reason: "base_url_missing", channelId: channel.id };
+    if (!channelHasGenerationCredential(channel, normalized)) return { reason: "api_key_missing", channelId: channel.id };
+    return undefined;
 }
 
 export const useConfigStore = create<ConfigStore>()(

@@ -20,13 +20,15 @@ import { getTransportFailureKind } from "@/services/api/request";
 import { recordChannelDelete, recordChannelDeleteConfirmOpen } from "./model-settings-diagnostics";
 import { getErrorMessage } from "@/lib/errors";
 import { DEFAULT_NAMES } from "@/constants/default-names";
+import { mergeModelChannel } from "@/services/model-config-merge";
 
 type ChannelSettingsPaneProps = {
+    requestedChannelId?: string;
     onOpenModels?: () => void;
     onOpenRunningHub?: () => void;
 };
 
-export function ChannelSettingsPane({ onOpenModels, onOpenRunningHub }: ChannelSettingsPaneProps) {
+export function ChannelSettingsPane({ onOpenModels, onOpenRunningHub, requestedChannelId }: ChannelSettingsPaneProps) {
     const { message } = App.useApp();
     const config = useConfigStore((state) => state.config);
     const replaceConfig = useConfigStore((state) => state.replaceConfig);
@@ -37,7 +39,8 @@ export function ChannelSettingsPane({ onOpenModels, onOpenRunningHub }: ChannelS
     const deleting = useRef(new Set<string>());
     const [deleteFailures, setDeleteFailures] = useState<Record<string, string>>({});
     // 左栏选中项：默认跟随第一个渠道，渠道被删除后自动回落到可用的第一个。
-    const [pickedChannelId, setPickedChannelId] = useState("");
+    const [pickedChannelId, setPickedChannelId] = useState(requestedChannelId || "");
+    useEffect(() => { if (requestedChannelId) setPickedChannelId(requestedChannelId); }, [requestedChannelId]);
     useEffect(() => () => requests.current.cancelAll(), []);
     const cancelCatalog = (id: string) => {
         requests.current.cancel(id);
@@ -66,9 +69,12 @@ export function ChannelSettingsPane({ onOpenModels, onOpenRunningHub }: ChannelS
     const saveService = async (channel: ModelChannel) => {
         cancelCatalog(channel.id);
         const latest = useConfigStore.getState().config;
+        const current = latest.channels.find(item => item.id === channel.id);
+        const merged = mergeModelChannel(serviceEditor || undefined, channel, current);
+        if (!merged) throw new Error("此渠道已不存在，请重新添加");
         const channels = latest.channels.some((item) => item.id === channel.id)
-            ? latest.channels.map((item) => item.id === channel.id ? channel : item)
-            : [...latest.channels, channel];
+            ? latest.channels.map((item) => item.id === channel.id ? merged : item)
+            : [...latest.channels, merged];
         updateChannels(channels, latest);
         await flushModelConfig();
         const saved = getModelConfigPersistenceState();

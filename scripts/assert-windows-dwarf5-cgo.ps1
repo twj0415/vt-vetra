@@ -61,19 +61,37 @@ if (-not (Test-Path -LiteralPath $gccPath -PathType Leaf) -or -not (Test-Path -L
     throw "GCC or its companion linker was not found: $gccPath, $ldPath."
 }
 
+if (-not ('Vetra.Build.WindowsErrorMode' -as [type])) {
+    Add-Type -Namespace Vetra.Build -Name WindowsErrorMode -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("kernel32.dll")]
+public static extern uint GetErrorMode();
+[System.Runtime.InteropServices.DllImport("kernel32.dll")]
+public static extern uint SetErrorMode(uint mode);
+'@
+}
 $originalPath = $env:PATH
 $env:PATH = "$preferredRoot;$originalPath"
+$originalMode = [Vetra.Build.WindowsErrorMode]::GetErrorMode()
+# GCC launches cc1 and as. Inherit this mode so a DLL load failure returns without a dialog.
+$null = [Vetra.Build.WindowsErrorMode]::SetErrorMode($originalMode -bor 0x0003)
+$toolchainHint = 'Use a complete MSYS2 UCRT64 installation with GCC and binutils, or set CC to a complete compatible toolchain.'
 try {
+    $gccVersion = ([string]((Invoke-Versioned -FilePath $gccPath -ArgumentList @('-dumpversion')) | Select-Object -First 1)).Trim()
+    if ($LASTEXITCODE -ne 0 -or -not $gccVersion) {
+        throw "Could not start GCC at $gccPath (exit $LASTEXITCODE). $toolchainHint"
+    }
     $compilerMacros = '' | & $gccPath -dM -E -x c -include _mingw.h -
-    if ($LASTEXITCODE -ne 0 -or -not ($compilerMacros -cmatch '^#define _UCRT\b') -or
-        -not ($compilerMacros -cmatch '^#define __x86_64__\b')) {
+    if ($LASTEXITCODE -ne 0) {
+        throw "GCC preprocessing failed at $gccPath (exit $LASTEXITCODE). $toolchainHint"
+    }
+    if (-not ($compilerMacros -cmatch '^#define _UCRT\b') -or -not ($compilerMacros -cmatch '^#define __x86_64__\b')) {
         throw "GCC at $gccPath must target x64 Windows with MinGW-w64 and UCRT."
     }
 
     $ldOutput = Invoke-Versioned -FilePath $ldPath -ArgumentList @('--version')
     $ldFirstLine = ([string]($ldOutput | Select-Object -First 1)).Trim()
     if ($LASTEXITCODE -ne 0 -or $ldFirstLine -notmatch '(\d+)\.(\d+)') {
-        throw "Could not parse binutils version from ld --version: $ldFirstLine"
+        throw "Could not read the binutils version from $ldPath (exit $LASTEXITCODE): $ldFirstLine. $toolchainHint"
     }
     if ([version]$Matches[0] -lt [version]'2.37') {
         throw "ld at $ldPath reports $ldFirstLine. Go Windows CGO requires binutils 2.37 or newer for DWARF 5."
@@ -93,15 +111,16 @@ try {
         $linkHint = if ($preferredRoot -match '[^\x00-\x7F]') {
             ' This GCC is under a non-ASCII path. Install it in an ASCII-only directory and update CC.'
         } else { '' }
-        throw "GCC could not link a test executable (exit $linkExit).$linkHint`n$($linkOutput -join "`n")"
+        throw "GCC could not link a test executable (exit $linkExit).$linkHint $toolchainHint`n$($linkOutput -join "`n")"
     }
 } catch {
     $env:PATH = $originalPath
     throw
+} finally {
+    $null = [Vetra.Build.WindowsErrorMode]::SetErrorMode($originalMode)
 }
 
 $env:CC = if ($gccPath -match '\s') { '"' + $gccPath + '"' } else { $gccPath }
 $env:CGO_ENABLED = "1"
 
-$gccVersion = ([string]((Invoke-Versioned -FilePath $gccPath -ArgumentList @("-dumpversion")) | Select-Object -First 1)).Trim()
 Write-Host "Using DWARF 5 CGO compiler $gccPath (gcc $gccVersion, $ldFirstLine)"

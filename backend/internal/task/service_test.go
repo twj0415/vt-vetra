@@ -1,9 +1,11 @@
 package task
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
+	"infinite-canvas/backend/internal/kernel"
 	"infinite-canvas/backend/internal/model"
 )
 
@@ -21,6 +23,47 @@ func TestNewServiceAdmitsWithoutFacade(t *testing.T) {
 	if err != nil || len(listed) != 1 || listed[0].ID != task.ID {
 		t.Fatalf("list = %#v err=%v", listed, err)
 	}
+}
+
+func TestGetTaskMapsOnlyMissingRowsToNotFound(t *testing.T) {
+	store := newMemStore()
+	svc := domainService(store, nil)
+	created, err := svc.CreateTask("user", imageReq("a cat", "proposal:gp-1:task-read"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := svc.Get("user", created.ID)
+	if err != nil || loaded.ID != created.ID {
+		t.Fatalf("get owned task = %#v, error %v", loaded, err)
+	}
+	for _, id := range []string{"missing", created.ID} {
+		userID := "user"
+		if id == created.ID {
+			userID = "another-user"
+		}
+		var appErr *kernel.AppError
+		if _, err := svc.Get(userID, id); !errors.As(err, &appErr) || appErr.Status != 404 || appErr.Message != "任务不存在或无权访问" {
+			t.Fatalf("task %q for %q error = %v", id, userID, err)
+		}
+	}
+}
+
+func TestGetTaskPreservesStorageErrors(t *testing.T) {
+	readError := errors.New("task store read failed")
+	var store Store = failingTaskReadStore{Store: newMemStore(), err: readError}
+	svc := NewService(store, Dependencies{Present: identityPresent{}})
+	if _, err := svc.Get("user", "task"); !errors.Is(err, readError) {
+		t.Fatalf("storage error = %v", err)
+	}
+}
+
+type failingTaskReadStore struct {
+	Store
+	err error
+}
+
+func (store failingTaskReadStore) TaskForUser(userID, id string) (*model.Task, error) {
+	return nil, store.err
 }
 
 func TestRetryOfRejectsNonStringAndPreservesStringContract(t *testing.T) {

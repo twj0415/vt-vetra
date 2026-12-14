@@ -1,16 +1,16 @@
 import { explainGenerationTaskFailure, generationTaskRetryBlockReason } from "@/lib/generation-task-error";
-import { generationTaskNeedsDeliveryRecovery, generationTaskStageLabel } from "@/lib/generation-task-display";
+import { canRetrieveProviderResult, generationTaskNeedsDeliveryRecovery, generationTaskStageLabel } from "@/lib/generation-task-display";
 import { generationTaskPendingDelivery } from "@/lib/generation-delivery-progress";
 import type { GenerationTask, GenerationTaskLifecycleState } from "@/services/api/task-center";
 
 /** 生成任务的生命周期判断：任务页和画布任务面板共用同一套规则。 */
 export function isTaskFailed(task: GenerationTask) {
-    if (task.state === "awaiting_confirmation" || task.state === "status_unavailable") return false;
+    if (canRetrieveProviderResult(task) || task.state === "awaiting_confirmation" || task.state === "status_unavailable") return false;
     return task.status === "failed" || task.status === "cancelled" || task.state === "retryable_failure" || task.state === "permanent_failure";
 }
 
 export function isTaskAttention(task: GenerationTask) {
-    return isTaskFailed(task) || task.state === "awaiting_confirmation" || task.state === "status_unavailable" || (task.state === "partial_completed" && !generationTaskPendingDelivery(task)) || generationTaskNeedsDeliveryRecovery(task) || task.resultState === "FAILED_PERMANENT";
+    return canRetrieveProviderResult(task) || isTaskFailed(task) || task.state === "awaiting_confirmation" || task.state === "status_unavailable" || (task.state === "partial_completed" && !generationTaskPendingDelivery(task)) || generationTaskNeedsDeliveryRecovery(task) || task.resultState === "FAILED_PERMANENT";
 }
 
 export function isTaskActive(task: GenerationTask) {
@@ -35,6 +35,7 @@ const activeLifecycleStates = new Set<GenerationTaskLifecycleState>([
 ]);
 
 export function taskAttentionReason(task: GenerationTask) {
+    if (canRetrieveProviderResult(task)) return generationTaskStageLabel(task);
     if (task.state === "awaiting_confirmation") return generationTaskStageLabel(task);
     if (task.state === "status_unavailable") return generationTaskStageLabel(task);
     if (task.state === "partial_completed") return generationTaskStageLabel(task);

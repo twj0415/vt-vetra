@@ -51,7 +51,7 @@ Install Bun and the Windows development toolchain, then run `.\desktop\start-dev
 
 ## Contributing and licensing
 
-Bug reports and contributions are welcome. [Open an issue](https://github.com/twj0415/vt-canvas/issues/new/choose) · [Contributing guide (Chinese)](CONTRIBUTING.md) · [Report a vulnerability (Chinese)](SECURITY.md)
+Bug reports and contributions are welcome. [Open an issue](https://github.com/twj0415/vt-vetra/issues/new/choose) · [Contributing guide (Chinese)](CONTRIBUTING.md) · [Report a vulnerability (Chinese)](SECURITY.md)
 
 The MIT License allows you to use, modify, and distribute Vetra-authored and inherited MIT-licensed code, including for commercial purposes. Copies of all or substantial portions of this code must include the original copyright notices and the MIT license text. Keep the full `LICENSE`, which contains the copyright notices for `Vetra contributors`, `basketikun`, and `ddcat and Open AI Canvas contributors`. [MIT License](LICENSE)
 

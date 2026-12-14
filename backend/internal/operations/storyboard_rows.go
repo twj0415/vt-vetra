@@ -37,6 +37,7 @@ func storyboardTargetSchema(field string, itemSchema map[string]any, required []
 		"canvasId":         map[string]any{"type": "string"},
 		"nodeId":           map[string]any{"type": "string"},
 		"expectedRevision": map[string]any{"type": "integer", "description": "读取画布时拿到的 revision，写入做 CAS 校验"},
+		"writeBaselines":   map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}},
 		field:              itemSchema,
 	}
 	encoded, err := json.Marshal(map[string]any{
@@ -91,6 +92,7 @@ func opStoryboardRowsAppend(ctx *Context, params json.RawMessage) (any, error) {
 		CanvasID         string                      `json:"canvasId"`
 		NodeID           string                      `json:"nodeId"`
 		ExpectedRevision int64                       `json:"expectedRevision"`
+		WriteBaselines   map[string]string           `json:"writeBaselines"`
 		Rows             []canvas.StoryboardRowDraft `json:"rows"`
 	}
 	if err := decodeParams(params, &args); err != nil {
@@ -99,7 +101,25 @@ func opStoryboardRowsAppend(ctx *Context, params json.RawMessage) (any, error) {
 	if strings.TrimSpace(args.CanvasID) == "" || strings.TrimSpace(args.NodeID) == "" {
 		return nil, InvalidArg("invalid_params", "canvasId 与 nodeId 必填")
 	}
-	_, created, err := ctx.Domain.AppendUserCanvasStoryboardRows(ctx.UserID, args.CanvasID, args.NodeID, args.Rows, args.ExpectedRevision)
+	writeRevision := args.ExpectedRevision
+	if len(args.WriteBaselines) > 0 {
+		doc, err := readCanvasWriteDocument(ctx, args.CanvasID)
+		if err != nil {
+			return nil, err
+		}
+		if canvasRevision(doc) != args.ExpectedRevision && ctx.WriteBaselineKeys == nil {
+			return nil, Conflict("revision_conflict", "分镜节点已有更新，请重新读取画布", nil)
+		}
+		writeRevision, err = checkCanvasWriteRevision(args.ExpectedRevision, doc, args.WriteBaselines,
+			[]string{"node.identity:" + args.NodeID, "storyboard.order:" + args.NodeID}, map[string]any{"nodeId": args.NodeID})
+		if err != nil {
+			return nil, err
+		}
+	}
+	if len(args.WriteBaselines) > 0 && ctx.WriteBaselineKeys == nil {
+		return nil, Conflict("revision_conflict", "分镜写入缺少原值基线，请重新读取画布", map[string]any{"nodeId": args.NodeID})
+	}
+	_, created, err := ctx.Domain.AppendUserCanvasStoryboardRows(ctx.UserID, args.CanvasID, args.NodeID, args.Rows, writeRevision)
 	if err != nil {
 		return nil, mapDomainError(err)
 	}
@@ -113,6 +133,7 @@ func opStoryboardRowUpdate(ctx *Context, params json.RawMessage) (any, error) {
 		CanvasID         string                      `json:"canvasId"`
 		NodeID           string                      `json:"nodeId"`
 		ExpectedRevision int64                       `json:"expectedRevision"`
+		WriteBaselines   map[string]string           `json:"writeBaselines"`
 		Patches          []canvas.StoryboardRowPatch `json:"patches"`
 	}
 	if err := decodeParams(params, &args); err != nil {
@@ -121,7 +142,32 @@ func opStoryboardRowUpdate(ctx *Context, params json.RawMessage) (any, error) {
 	if strings.TrimSpace(args.CanvasID) == "" || strings.TrimSpace(args.NodeID) == "" {
 		return nil, InvalidArg("invalid_params", "canvasId 与 nodeId 必填")
 	}
-	_, updated, err := ctx.Domain.UpdateUserCanvasStoryboardRows(ctx.UserID, args.CanvasID, args.NodeID, args.Patches, args.ExpectedRevision)
+	writeRevision := args.ExpectedRevision
+	if len(args.WriteBaselines) > 0 {
+		doc, err := readCanvasWriteDocument(ctx, args.CanvasID)
+		if err != nil {
+			return nil, err
+		}
+		if canvasRevision(doc) != args.ExpectedRevision && ctx.WriteBaselineKeys == nil {
+			return nil, Conflict("revision_conflict", "分镜行已有更新，请重新读取画布", nil)
+		}
+		keys, err := storyboardUpdateBaselineKeys(args.NodeID, args.Patches)
+		if err != nil {
+			return nil, AsError(err)
+		}
+		keys = append(keys, "node.identity:"+args.NodeID)
+		for _, patch := range args.Patches {
+			keys = append(keys, "storyboard.exists:"+args.NodeID+":"+patch.RowID)
+		}
+		writeRevision, err = checkCanvasWriteRevision(args.ExpectedRevision, doc, args.WriteBaselines, keys, map[string]any{"nodeId": args.NodeID})
+		if err != nil {
+			return nil, err
+		}
+	}
+	if len(args.WriteBaselines) > 0 && ctx.WriteBaselineKeys == nil {
+		return nil, Conflict("revision_conflict", "分镜写入缺少原值基线，请重新读取画布", map[string]any{"nodeId": args.NodeID})
+	}
+	_, updated, err := ctx.Domain.UpdateUserCanvasStoryboardRows(ctx.UserID, args.CanvasID, args.NodeID, args.Patches, writeRevision)
 	if err != nil {
 		return nil, mapDomainError(err)
 	}
@@ -132,10 +178,11 @@ func opStoryboardRowUpdate(ctx *Context, params json.RawMessage) (any, error) {
 
 func opStoryboardRowRemove(ctx *Context, params json.RawMessage) (any, error) {
 	var args struct {
-		CanvasID         string   `json:"canvasId"`
-		NodeID           string   `json:"nodeId"`
-		ExpectedRevision int64    `json:"expectedRevision"`
-		RowIDs           []string `json:"rowIds"`
+		CanvasID         string            `json:"canvasId"`
+		NodeID           string            `json:"nodeId"`
+		ExpectedRevision int64             `json:"expectedRevision"`
+		WriteBaselines   map[string]string `json:"writeBaselines"`
+		RowIDs           []string          `json:"rowIds"`
 	}
 	if err := decodeParams(params, &args); err != nil {
 		return nil, err
@@ -151,7 +198,27 @@ func opStoryboardRowRemove(ctx *Context, params json.RawMessage) (any, error) {
 	if err := json.Unmarshal(before, &previous); err != nil {
 		return nil, AsError(err)
 	}
-	_, remaining, err := ctx.Domain.RemoveUserCanvasStoryboardRows(ctx.UserID, args.CanvasID, args.NodeID, args.RowIDs, args.ExpectedRevision)
+	writeRevision := args.ExpectedRevision
+	if canvasRevision(previous) != args.ExpectedRevision && len(args.WriteBaselines) > 0 && ctx.WriteBaselineKeys == nil {
+		return nil, Conflict("revision_conflict", "本次读取缺少分镜原值基线，请重新读取画布", map[string]any{"nodeId": args.NodeID})
+	}
+	if len(args.WriteBaselines) > 0 {
+		if canvasRevision(previous) != args.ExpectedRevision && ctx.WriteBaselineKeys == nil {
+			return nil, Conflict("revision_conflict", "分镜行已有更新，请重新读取画布", nil)
+		}
+		keys := []string{"node.identity:" + args.NodeID, "storyboard.order:" + args.NodeID}
+		for _, id := range args.RowIDs {
+			keys = append(keys, "storyboard.exists:"+args.NodeID+":"+id, "storyboard.edges:"+args.NodeID+":"+id)
+		}
+		writeRevision, err = checkCanvasWriteRevision(args.ExpectedRevision, previous, args.WriteBaselines, keys, map[string]any{"nodeId": args.NodeID, "rowIds": args.RowIDs})
+		if err != nil {
+			return nil, err
+		}
+	}
+	if len(args.WriteBaselines) > 0 && ctx.WriteBaselineKeys == nil {
+		return nil, Conflict("revision_conflict", "分镜删除缺少原值基线，请重新读取画布", map[string]any{"nodeId": args.NodeID})
+	}
+	_, remaining, err := ctx.Domain.RemoveUserCanvasStoryboardRows(ctx.UserID, args.CanvasID, args.NodeID, args.RowIDs, writeRevision)
 	if err != nil {
 		return nil, mapDomainError(err)
 	}
@@ -168,6 +235,35 @@ func opStoryboardRowRemove(ctx *Context, params json.RawMessage) (any, error) {
 		deleted, _ := removeCanvasEdges(previous, func(edge map[string]any) bool { id, _ := edge["id"].(string); return !current[id] })
 		return map[string]any{"canvasId": args.CanvasID, "nodeId": args.NodeID, "removed": len(args.RowIDs), "rowCount": remaining, "deletedEdgeIds": deleted}
 	})
+}
+
+func storyboardUpdateBaselineKeys(nodeID string, patches []canvas.StoryboardRowPatch) ([]string, error) {
+	encoded, err := json.Marshal(patches)
+	if err != nil {
+		return nil, err
+	}
+	var rows []map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &rows); err != nil {
+		return nil, err
+	}
+	keys := []string{}
+	for _, row := range rows {
+		rowID, _ := jsonString(row["rowId"])
+		for field, value := range row {
+			if field != "rowId" && string(value) != "null" {
+				keys = append(keys, "storyboard-field:"+nodeID+":"+rowID+":"+field)
+			}
+		}
+	}
+	return keys, nil
+}
+
+func jsonString(raw json.RawMessage) (string, bool) {
+	var value string
+	if len(raw) == 0 || json.Unmarshal(raw, &value) != nil {
+		return "", false
+	}
+	return value, true
 }
 
 // docStoryboardRows 从写入后的画布文档里取目标分镜节点的当前行数，用于回执里的行数投影。

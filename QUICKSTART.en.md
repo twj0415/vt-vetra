@@ -51,9 +51,10 @@ After installing or updating the tools, close the current CMD window and open a 
 In CMD, change to the repository root and run the following command.
 
 ```cmd
+.\desktop\start-dev.cmd -CheckOnly -Verbose
 .\desktop\start-dev.cmd
 ```
 
-Run `.\desktop\start-dev.cmd -CheckOnly` to check the development tools. [Portable toolchain setup (Chinese)](docs/desktop-local-development.md#准备开发环境)
+The first command checks the development tools. The second builds Vetra, prepares the official protocol plugins, and opens the desktop window. Add `-WithMedia` to the second command when you need FFmpeg and FFprobe. [Windows development setup (Chinese)](docs/desktop-local-development.md#准备开发环境)
 
 [Toolchain and local validation (Chinese)](docs/desktop-local-development.md) · [Build and release (Chinese)](docs/desktop-release.md)

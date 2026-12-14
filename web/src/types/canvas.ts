@@ -146,6 +146,8 @@ export type CanvasGenerationBatchItem = {
     id: string;
     rowId: string;
     nodeId: string;
+    /** Stable admission identity reused after reload or a submission timeout. */
+    clientOperationId?: string;
     taskId?: string;
     status: CanvasGenerationBatchItemStatus;
     retryCount: number;
@@ -254,6 +256,7 @@ export type CanvasNodeMetadata = {
     locked?: boolean;
     errorDetails?: string;
     generationErrorCode?: string;
+    generationConfigIssue?: import("@/stores/use-config-store").GenerationConfigIssue;
     outputParameterWarning?: string;
     resourceReloadAvailable?: boolean;
     failedPromptFingerprint?: string;
@@ -408,6 +411,7 @@ export type CanvasNodeMetadata = {
     /** 画布本地归类出的结构化失败（生成、放回、取回等）；读取时优先于 errorDetails 文本。 */
     generationFailure?: import("@/lib/generation-error").TaskFailure;
     taskProviderRequestId?: string;
+    taskCanQueryProviderResult?: boolean;
     taskOfficialStatus?: "pending" | "processing" | "completed" | "failed" | "cancelled";
     taskReceiptRecorded?: boolean;
     taskCreatedAt?: string;

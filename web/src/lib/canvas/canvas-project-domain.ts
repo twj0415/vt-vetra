@@ -201,6 +201,8 @@ function resetGenerationParamsOnModelSwitch(node: CanvasNodeData, patch: Partial
         return patch;
     }
     const reset: Partial<CanvasNodeMetadata> = {};
+    reset.generationConfigIssue = undefined;
+    if (node.metadata?.generationConfigIssue && node.metadata.status === "error" && !node.metadata.taskId && !node.metadata.errorDetails) reset.status = "idle";
     for (const key of NODE_MODEL_GENERATION_PARAMS) {
         reset[key] = undefined;
     }

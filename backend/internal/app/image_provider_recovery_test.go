@@ -78,6 +78,10 @@ func TestFailed302ImageRecoveryKeepsOriginalTaskAndMaterializes(t *testing.T) {
 	if err := db.Create(&task).Error; err != nil {
 		t.Fatal(err)
 	}
+	projected, err := svc.Task(task.UserID, task.ID)
+	if err != nil || !projected.CanQueryProviderResult {
+		t.Fatalf("image recovery capability missing: %v", err)
+	}
 	if _, err := svc.QueryFailedProviderTask(context.Background(), "other-owner", task.ID); err == nil || polls.Load() != 0 {
 		t.Fatal("foreign task was queried")
 	}
@@ -118,7 +122,7 @@ func TestFailed302ImageRecoveryKeepsOriginalTaskAndMaterializes(t *testing.T) {
 }
 
 func TestFailedImageProviderRecoveryRejectsUnsafeOrUnavailableResults(t *testing.T) {
-	for _, scenario := range []string{"missing-id", "unsupported", "mode-mismatch", "terminal", "query-error"} {
+	for _, scenario := range []string{"missing-id", "unsupported", "mode-mismatch", "terminal", "query-error", "wrong-id"} {
 		t.Run(scenario, func(t *testing.T) {
 			allowLoopbackProviderTest(t)
 			var creates, polls atomic.Int32
@@ -133,6 +137,10 @@ func TestFailedImageProviderRecoveryRejectsUnsafeOrUnavailableResults(t *testing
 				if scenario == "query-error" {
 					w.WriteHeader(http.StatusUnauthorized)
 					_, _ = w.Write([]byte(`{"error":"unauthorized"}`))
+					return
+				}
+				if scenario == "wrong-id" {
+					_, _ = w.Write([]byte(`{"status":"FAILED","request_id":"another-task","error":"model failed"}`))
 					return
 				}
 				_, _ = w.Write([]byte(`{"status":"FAILED","error":"model failed"}`))
@@ -155,8 +163,16 @@ func TestFailedImageProviderRecoveryRejectsUnsafeOrUnavailableResults(t *testing
 				t.Fatal(err)
 			}
 			task := model.Task{ID: "failed-layers", UserID: "local", Type: "canvas_image", Status: model.TaskStatusFailed, ProviderRequestID: providerID, InputJSON: string(input)}
+			if scenario == "terminal" || scenario == "wrong-id" {
+				task.Stage = "submission_unknown"
+			}
 			if err := db.Create(&task).Error; err != nil {
 				t.Fatal(err)
+			}
+			projected, err := svc.Task(task.UserID, task.ID)
+			queryable := scenario == "terminal" || scenario == "query-error" || scenario == "wrong-id"
+			if err != nil || projected.CanQueryProviderResult != queryable {
+				t.Fatalf("unexpected recovery capability: %v", err)
 			}
 			result, err := svc.QueryFailedProviderTask(context.Background(), task.UserID, task.ID)
 			if scenario == "terminal" {
@@ -170,7 +186,13 @@ func TestFailedImageProviderRecoveryRejectsUnsafeOrUnavailableResults(t *testing
 			if err != nil || stored.Status != model.TaskStatusFailed || creates.Load() != 0 {
 				t.Fatalf("failed task was resubmitted: %+v creates=%d err=%v", stored, creates.Load(), err)
 			}
-			if scenario != "terminal" && scenario != "query-error" && polls.Load() != 0 {
+			if scenario == "terminal" && stored.Stage != "provider_failed" {
+				t.Fatal("confirmed terminal failure remained uncertain")
+			}
+			if scenario == "wrong-id" && (stored.Stage != "submission_unknown" || polls.Load() != 1) {
+				t.Fatal("another task's result changed the original task")
+			}
+			if !queryable && polls.Load() != 0 {
 				t.Fatal("invalid recovery reached upstream")
 			}
 		})

@@ -52,10 +52,11 @@ function Invoke-Checked([string] $Tool, [string[]] $Arguments) {
 
 $variables = @('CANVAS_BUILD_VERSION', 'VETRA_FULL_MEDIA_RESOURCES', 'VITE_CANVAS_BACKEND_URL',
     'TAURI_CONFIG', 'VETRA_DESKTOP_VERSION', 'VETRA_DESKTOP_BUILD_ID',
-    'VETRA_NODE_RUNTIME', 'GOOS', 'GOARCH', 'CGO_ENABLED', 'CARGO_ENCODED_RUSTFLAGS')
+    'VETRA_NODE_RUNTIME', 'GOOS', 'GOARCH', 'CC', 'CGO_ENABLED', 'Path', 'CARGO_ENCODED_RUSTFLAGS')
 $original = @{}
 foreach ($key in $variables) { $original[$key] = [Environment]::GetEnvironmentVariable($key) }
 try {
+    & (Join-Path $PSScriptRoot 'assert-windows-dwarf5-cgo.ps1')
     $env:CANVAS_BUILD_VERSION = $Version
     $env:VETRA_FULL_MEDIA_RESOURCES = '1'
     $env:VITE_CANVAS_BACKEND_URL = $null
@@ -64,7 +65,6 @@ try {
     $env:VETRA_DESKTOP_BUILD_ID = $buildId
     $env:GOOS = 'windows'
     $env:GOARCH = 'amd64'
-    $env:CGO_ENABLED = '1'
     $config = Get-Content -Raw -LiteralPath (Join-Path $tauri 'tauri.conf.json') | ConvertFrom-Json -AsHashtable
     $config.version = $Version.Substring(1)
     $env:TAURI_CONFIG = $config | ConvertTo-Json -Depth 20 -Compress
@@ -130,11 +130,70 @@ try {
             Set-Content -LiteralPath $rootFiles -Encoding utf8NoBOM
         $uninstallFiles = Join-Path $output 'uninstall-files.nsh'
         $installer = Join-Path $output "vetra-$Version-windows-amd64-tauri-setup.exe"
+        $portable = Join-Path $output "vetra-$Version-windows-amd64-portable.zip"
+        $temporaryPortable = "$portable.$([guid]::NewGuid().ToString('N')).tmp"
         try {
             & (Join-Path $PSScriptRoot 'installers/write-windows-uninstall-files.ps1') -Paths (@($components.path) + 'vetra-components.json') -OutputPath $uninstallFiles
             Invoke-Checked $MakeNsis @('-INPUTCHARSET', 'UTF8', "-DPAYLOAD=$payload", "-DOUTPUT=$installer", "-DROOTFILES=$rootFiles", "-DUNINSTALLFILES=$uninstallFiles", "-DVERSION=$($Version.Substring(1))", (Join-Path $PSScriptRoot 'installers/windows.nsi'))
+
+            Add-Type -AssemblyName System.IO.Compression
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            $archive = [IO.Compression.ZipFile]::Open($temporaryPortable, [IO.Compression.ZipArchiveMode]::Create)
+            try {
+                [void]$archive.CreateEntry('.vetra-portable')
+                foreach ($file in Get-ChildItem -LiteralPath $payload -File -Recurse | Sort-Object FullName) {
+                    $relative = [IO.Path]::GetRelativePath($payload, $file.FullName).Replace('\', '/')
+                    [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+                        $archive, $file.FullName, $relative, [IO.Compression.CompressionLevel]::Optimal)
+                }
+            } finally {
+                $archive.Dispose()
+            }
+
+            $archive = [IO.Compression.ZipFile]::OpenRead($temporaryPortable)
+            try {
+                $marker = $archive.GetEntry('.vetra-portable')
+                if ($null -eq $marker -or $marker.Length -ne 0) { throw 'Portable archive launch marker is invalid.' }
+                $entries = @($archive.Entries | Where-Object FullName -CNE '.vetra-portable' | Sort-Object FullName)
+                $componentManifest = Get-Item -LiteralPath (Join-Path $payload 'vetra-components.json')
+                $expected = @($components) + [ordered]@{
+                    path = 'vetra-components.json'
+                    size = $componentManifest.Length
+                    sha256 = (Get-FileHash -LiteralPath $componentManifest.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+                }
+                $expected = @($expected | Sort-Object { $_.path })
+                if ($entries.Count -ne $expected.Count) { throw 'Portable archive component count differs from the payload manifest.' }
+                for ($index = 0; $index -lt $expected.Count; $index++) {
+                    $entry = $entries[$index]
+                    $component = $expected[$index]
+                    if ($entry.FullName -cne $component.path -or $entry.Length -ne $component.size) {
+                        throw "Portable archive component differs from its manifest: $($component.path)"
+                    }
+                    $hash = [Security.Cryptography.SHA256]::Create()
+                    $source = $entry.Open()
+                    try {
+                        $actualHash = [Convert]::ToHexString($hash.ComputeHash($source)).ToLowerInvariant()
+                    } finally {
+                        $source.Dispose()
+                        $hash.Dispose()
+                    }
+                    if ($actualHash -cne $component.sha256) {
+                        throw "Portable archive SHA-256 differs from its manifest: $($component.path)"
+                    }
+                }
+            } finally {
+                $archive.Dispose()
+            }
+            [IO.File]::Move($temporaryPortable, $portable)
         } finally {
             if (Test-Path -LiteralPath $uninstallFiles) { Remove-Item -LiteralPath $uninstallFiles }
+            if (Test-Path -LiteralPath $temporaryPortable) { Remove-Item -LiteralPath $temporaryPortable }
+        }
+        $utf8NoBom = [Text.UTF8Encoding]::new($false)
+        foreach ($asset in @($installer, $portable)) {
+            $hash = (Get-FileHash -LiteralPath $asset -Algorithm SHA256).Hash.ToLowerInvariant()
+            $checksum = "$hash  $([IO.Path]::GetFileName($asset))`n"
+            [IO.File]::WriteAllText("$asset.sha256", $checksum, $utf8NoBom)
         }
     }
     Write-Output $output

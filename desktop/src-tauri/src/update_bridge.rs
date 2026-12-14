@@ -101,6 +101,7 @@ mod implementation {
         root: PathBuf,
         current: Version,
         instance_id: String,
+        portable: bool,
         transport: Option<Transport>,
         state: Mutex<State>,
         operation: tokio::sync::Mutex<()>,
@@ -124,13 +125,14 @@ mod implementation {
     }
 
     impl Updates {
-        pub(crate) fn new(root: PathBuf) -> Result<Self, Box<dyn std::error::Error>> {
+        pub(crate) fn new(root: PathBuf, portable: bool) -> Result<Self, Box<dyn std::error::Error>> {
             let current = Version::parse(desktop_build().app_version.trim_start_matches('v'))?;
             let transport = match (
+                portable,
                 option_env!("VETRA_TAURI_UPDATE_FEED"),
                 option_env!("VETRA_TAURI_UPDATE_PUBLIC_KEY"),
             ) {
-                (Some(url), Some(key)) => Some(Transport::new(url, key, false)?),
+                (false, Some(url), Some(key)) => Some(Transport::new(url, key, false)?),
                 _ => None,
             };
             let enabled = transport.is_some();
@@ -143,6 +145,7 @@ mod implementation {
                 root,
                 current,
                 instance_id,
+                portable,
                 transport,
                 state: Mutex::new(State {
                     view,
@@ -416,6 +419,9 @@ mod implementation {
             return Ok(updates.state().view.clone());
         }
         if matches!(action, Action::ConfirmStartup) {
+            if updates.portable {
+                return Ok(updates.state().view.clone());
+            }
             // The startup check may already be fetching the feed. Keep the
             // receipt serialized with installation without rejecting startup.
             let _lock = updates.operation.lock().await;

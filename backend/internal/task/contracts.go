@@ -104,6 +104,7 @@ type Summary struct {
 	Provider                  string                        `json:"provider,omitempty"`
 	Model                     string                        `json:"model,omitempty"`
 	ProviderRequestID         string                        `json:"providerRequestId,omitempty"`
+	CanQueryProviderResult    bool                          `json:"canQueryProviderResult"`
 	ProviderCancelStatus      model.ProviderCancelStatus    `json:"providerCancelStatus,omitempty"`
 	ProviderCancelError       string                        `json:"providerCancelError,omitempty"`
 	ProviderCancelAttempts    int                           `json:"providerCancelAttempts,omitempty"`

@@ -165,8 +165,9 @@ beforeAll(async () => {
                 :root {
                     --background: #fff; --foreground: #222; --muted: #f4f4f4; --muted-foreground: #666;
                     --border: #ddd; --card: #fff; --fs-body: 14px; --fs-caption: 12px;
-                    --space-1: 4px; --space-1-half: 6px; --space-2: 8px; --space-4: 16px;
-                    --space-5: 20px; --space-6: 24px; --space-8: 32px;
+                    --space-1: 4px; --space-1-half: 6px; --space-2: 8px; --space-3: 12px; --space-4: 16px;
+                    --space-5: 20px; --space-6: 24px; --space-8: 32px; --space-20: 80px;
+                    --modal-width-wide: 960px;
                     --radius-sm: 6px; --radius-md: 8px; --r-full: 999px;
                     --btn-solid-bg: #18181b; --btn-solid-fg: #fff; --progress-bar-fill: #4b7bec; --destructive: #c13939;
                 }
@@ -216,6 +217,7 @@ test("real Sidebar handles file, paste, drop, attachment-only, purpose/range, dr
     const portrait = row.getByRole("button", { name: "预览 portrait.jpg", exact: true });
     await portrait.locator("img").waitFor();
     expect(await portrait.locator("img").getAttribute("src")).toMatch(/^blob:/);
+    expect(await portrait.locator("img").evaluate(image => getComputedStyle(image).objectFit)).toBe("contain");
     expect(await portrait.locator("..").evaluate(element => [element.offsetWidth, element.offsetHeight])).toEqual([44, 44]);
     await waitForDraft(page, draft => draft.attachments[0]?.name === "portrait.jpg");
     await page.reload();
@@ -514,6 +516,38 @@ test("cross-canvas receipts report every target and one atomic undo refreshes al
     expect(await page.evaluate(() => (window as any).assistantInputFixture.changedCanvases())).toEqual(["input-canvas", "other-canvas", "input-canvas", "other-canvas"]);
     await page.screenshot({ path: scratch + "/vetra-assistant-cross-canvas-undo.png" });
     await page.close();
+}, 15000);
+
+test("sent canvas attachments stay above the message and a stopped write keeps its committed result visible", async () => {
+    turns.push({ turnId: "partial", userText: "把角色放到画布上", selectedNodeIds: [], reply: "", cancelled: true,
+        attachments: [{ resourceId: "existing", kind: "image", name: "角色三视图.png", mimeType: "image/png", bytes: 478 * 1024, purpose: "analysis" }],
+        change: { revisionBefore: 1, revisionAfter: 2, createdNodeIds: ["main-new", "a", "b", "c", "d"], updatedNodeIds: ["existing-node"], createdEdgeIds: [] },
+        toolCalls: [], proposals: [], error: null, createdAt: "2026-10-08",
+        contentParts: [{ type: "tool", id: "failed", toolCallId: "failed", toolName: "canvas.something.new", state: "failed" }],
+    });
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: "reduce" });
+    try {
+        await page.goto(server.url.toString());
+        const group = page.locator(".canvas-assistant-user-group");
+        const thumbnail = group.getByRole("button", { name: "查看附件 角色三视图.png" });
+        await thumbnail.locator("img").waitFor();
+        expect(await thumbnail.locator("img").evaluate(image => getComputedStyle(image).objectFit)).toBe("contain");
+        expect((await thumbnail.boundingBox())!.y).toBeLessThan((await group.getByText("把角色放到画布上").boundingBox())!.y);
+        await thumbnail.click();
+        const dialog = page.getByRole("dialog");
+        await dialog.locator("img[alt='角色三视图.png']").waitFor();
+        await dialog.getByText("478 KB · 仅分析", { exact: true }).waitFor();
+        await dialog.getByRole("button", { name: "关闭", exact: true }).click();
+
+        const result = page.locator(".canvas-assistant-change");
+        await result.getByText("已新建 5 个节点，修改 1 个节点", { exact: true }).waitFor();
+        await result.getByText("本轮已停止", { exact: true }).waitFor();
+        await result.getByRole("button", { name: "在画布上查看" }).click();
+        expect(await result.getByRole("button", { name: "撤销这一轮" }).isVisible()).toBe(true);
+        expect(await page.getByText("未能修改画布", { exact: false }).isVisible()).toBe(false);
+        await result.getByRole("button", { name: "查看处理详情" }).click();
+        await result.getByText("未能修改画布", { exact: false }).waitFor();
+    } finally { await page.close(); }
 }, 15000);
 
 test("assistant selects installed skills through slash and keeps the selected version scoped to its account", async () => {

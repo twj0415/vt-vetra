@@ -9,7 +9,12 @@ import (
 	"infinite-canvas/backend/internal/kernel"
 	"infinite-canvas/backend/internal/model"
 	"infinite-canvas/backend/internal/operations"
+	"infinite-canvas/backend/internal/repository"
 )
+
+func (s *Service) ValidateAgentProjectReferenceWithRepository(repo *repository.Repository, userID, canvasID, kind, id string) error {
+	return s.validateAgentProjectReferenceWithRepository(repo, userID, canvasID, kind, id)
+}
 
 func (s *Service) agentCurrentProject(userID, canvasID string) (*model.CanvasProject, error) {
 	current, err := s.repo.CanvasProjectForUser(userID, canvasID)
@@ -27,19 +32,33 @@ func (s *Service) agentCurrentProject(userID, canvasID string) (*model.CanvasPro
 // Every read resolves current DB membership, including after host recovery.
 // A search result or model-provided ID is never itself an authorization receipt.
 func (s *Service) ValidateAgentProjectReference(userID, canvasID, kind, id string) error {
-	current, err := s.agentCurrentProject(userID, canvasID)
+	return s.validateAgentProjectReferenceWithRepository(s.repo, userID, canvasID, kind, id)
+}
+
+func (s *Service) validateAgentProjectReferenceWithRepository(repo *repository.Repository, userID, canvasID, kind, id string) error {
+	if repo == nil || strings.TrimSpace(userID) == "" || strings.TrimSpace(canvasID) == "" {
+		return kernel.Forbidden("当前画布不存在或不属于当前工作区")
+	}
+	current, err := repo.CanvasProjectForUser(userID, canvasID)
 	if err != nil {
-		return err
+		return kernel.Forbidden("当前画布不存在或不属于当前工作区")
 	}
 	if current.ProjectID == "" {
 		return kernel.Forbidden("当前画布未关联作品，只能使用已引用的资源")
 	}
+	project, err := repo.ProjectForUser(userID, current.ProjectID)
+	if err != nil {
+		return err
+	}
+	if project.Status == model.ProjectStatusArchived {
+		return kernel.Forbidden("当前作品已归档")
+	}
 	switch kind {
 	case "asset":
-		if _, err := s.repo.AssetForUser(userID, id); err != nil {
+		if _, err := repo.AssetForUser(userID, id); err != nil {
 			return kernel.Forbidden("素材不属于当前作品")
 		}
-		linked, err := s.repo.ProjectAssetLinked(current.ProjectID, id)
+		linked, err := repo.ProjectAssetLinked(current.ProjectID, id)
 		if err != nil {
 			return err
 		}
@@ -47,7 +66,7 @@ func (s *Service) ValidateAgentProjectReference(userID, canvasID, kind, id strin
 			return nil
 		}
 	case "canvas":
-		other, err := s.repo.CanvasProjectForUser(userID, id)
+		other, err := repo.CanvasProjectForUser(userID, id)
 		if err == nil && other.ProjectID == current.ProjectID {
 			return nil
 		}

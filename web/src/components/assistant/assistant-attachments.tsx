@@ -1,5 +1,5 @@
 import { Button, InputNumber, Popover, Select, Tooltip } from "antd";
-import { FileText, Film, ImageIcon, Music2, SlidersHorizontal, X } from "lucide-react";
+import { FileText, Film, ImageIcon, Music2, X } from "lucide-react";
 import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { resourceStorageKey } from "@/services/api/resources";
 import { useResourceVideoPlayback } from "@/hooks/use-resource-video-playback";
@@ -68,7 +68,6 @@ export function AssistantCompactAttachment({ name, kind, preview, expanded, feed
         {feedback}
     </div>;
 }
-
 export function AssistantAttachmentOptions({ attachment, onChange }: {
     attachment: AssistantAttachment;
     onChange: (attachment: AssistantAttachment) => void;
@@ -87,47 +86,4 @@ export function AssistantAttachmentOptions({ attachment, onChange }: {
         </div> : null}
         {error ? <span className="assistant-attachment-range-error" role="status">{error}</span> : null}
     </div>;
-}
-
-export function AssistantAttachments({ attachments, onChange, onRemove, variant = "default", showPurpose = true }: {
-    attachments: AssistantAttachment[];
-    onChange?: (index: number, attachment: AssistantAttachment) => void;
-    onRemove?: (index: number) => void;
-    variant?: "default" | "compact";
-    showPurpose?: boolean;
-}) {
-    return <div className={`canvas-assistant-attachments${variant === "compact" ? " assistant-attachments-compact thin-scrollbar" : ""}`}>{attachments.map((attachment, index) => {
-        const error = attachmentRangeError(attachment);
-        const purposeLabel = ASSISTANT_ATTACHMENT_PURPOSES.find(item => item.value === attachment.purpose)?.label || "仅分析";
-        const metadata = <>{attachment.bytes > 0 ? `${(attachment.bytes / 1024).toFixed(0)} KB` : "已保存素材"}{attachment.durationMs ? ` · ${(attachment.durationMs / 1000).toFixed(1)} 秒` : ""}</>;
-        const controls = variant === "compact" && onChange ? <AssistantAttachmentOptions attachment={attachment} onChange={value => onChange(index, value)} /> : null;
-        if (variant === "compact" && !showPurpose) return <AssistantCompactAttachment key={`${attachment.resourceId}:${index}`} name={attachment.name} kind={attachment.kind}
-            preview={<AttachmentPreview attachment={attachment} compact />}
-            expanded={attachment.kind !== "file" ? <AttachmentPreview attachment={attachment} /> : undefined}
-            onRemove={onRemove ? () => onRemove(index) : undefined} />;
-        if (variant === "compact") return <div className={`assistant-attachment-compact${showPurpose ? "" : " assistant-attachment-simple"}`} key={`${attachment.resourceId}:${index}`}>
-            <Popover trigger="click" placement="top" destroyOnHidden content={<div className="assistant-attachment-expanded"><span className="assistant-attachment-expanded-name">{attachment.name}</span><AttachmentPreview attachment={attachment} /></div>}>
-                <button type="button" className="assistant-attachment-thumbnail" aria-label={`预览 ${attachment.name}`}><AttachmentPreview attachment={attachment} compact /></button>
-            </Popover>
-            <div className="assistant-attachment-info"><Tooltip title={attachment.name} trigger={["hover", "focus"]}><span className="assistant-attachment-name" tabIndex={0}>{attachment.name}</span></Tooltip><span className="canvas-assistant-meta">{metadata}</span>
-                {showPurpose ? onChange ? <Popover trigger="click" placement="topLeft" content={controls}><Button type="text" size="small" className="assistant-attachment-purpose" aria-label={`设置 ${attachment.name} 的用途`} icon={<SlidersHorizontal size={11} />}>{purposeLabel}</Button></Popover> : <span className="canvas-assistant-meta">{purposeLabel}{attachment.start !== undefined || attachment.end !== undefined ? ` · ${attachment.start ?? 0} — ${attachment.end ?? "末尾"} 秒` : ""}</span> : null}
-            </div>
-            {onRemove ? <Tooltip title="移除附件"><Button type="text" size="small" className="assistant-attachment-remove" aria-label={`移除 ${attachment.name}`} icon={<X size={13} />} onClick={() => onRemove(index)} /></Tooltip> : null}
-            {error ? <span className="assistant-attachment-error" role="status">{error}</span> : null}
-        </div>;
-        return <div className="canvas-assistant-attachment" key={`${attachment.resourceId}:${index}`}>
-            <div className="canvas-assistant-attachment-heading"><span title={attachment.name}>{attachment.name}</span>
-                {onRemove ? <Button type="text" size="small" aria-label={`移除 ${attachment.name}`} icon={<X size={14} />} onClick={() => onRemove(index)} /> : null}</div>
-            <AttachmentPreview attachment={attachment} />
-            <span className="canvas-assistant-meta">{attachment.bytes > 0 ? `${(attachment.bytes / 1024).toFixed(0)} KB` : "已保存素材"}{attachment.durationMs ? ` · ${(attachment.durationMs / 1000).toFixed(1)} 秒` : ""}</span>
-            {onChange ? <Select size="small" aria-label={`${attachment.name} 的用途`} value={attachment.purpose} options={assistantAttachmentPurposes(attachment.kind)}
-                labelRender={({ value }) => ASSISTANT_ATTACHMENT_PURPOSES.find(item => item.value === value)?.label || value}
-                onChange={purpose => onChange(index, { ...attachment, purpose })} /> : <span className="canvas-assistant-meta">{ASSISTANT_ATTACHMENT_PURPOSES.find(item => item.value === attachment.purpose)?.label || "仅分析"}</span>}
-            {(attachment.kind === "video" || attachment.kind === "audio") && onChange ? <div className="canvas-assistant-attachment-range">
-                <InputNumber size="small" min={0} changeOnBlur={false} aria-label={`${attachment.name} 起始秒`} placeholder="起始秒" value={attachment.start} onChange={start => onChange(index, { ...attachment, start: start ?? undefined })} />
-                <span>—</span><InputNumber size="small" min={0} changeOnBlur={false} aria-label={`${attachment.name} 结束秒`} placeholder="结束秒" value={attachment.end} onChange={end => onChange(index, { ...attachment, end: end ?? undefined })} />
-            </div> : attachment.start !== undefined || attachment.end !== undefined ? <span className="canvas-assistant-meta">{attachment.start ?? 0} — {attachment.end} 秒</span> : null}
-            {error ? <span className="canvas-assistant-meta" role="status">{error}</span> : null}
-        </div>;
-    })}</div>;
 }

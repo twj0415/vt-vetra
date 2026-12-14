@@ -10,7 +10,8 @@ $version = "8.0.1"
 $url = "https://github.com/GyanD/codexffmpeg/releases/download/8.0.1/ffmpeg-8.0.1-essentials_build.zip"
 $sha = "e2aaeaa0fdbc397d4794828086424d4aaa2102cef1fb6874f6ffd29c0b88b673"
 if (Test-Path -LiteralPath $Destination) { throw "Refusing to overwrite media runtime: $Destination" }
-$scratch = Join-Path ([IO.Path]::GetTempPath()) ("vetra-media-" + [guid]::NewGuid().ToString("N"))
+$tempRoot = (Resolve-Path -LiteralPath ([IO.Path]::GetTempPath())).Path
+$scratch = Join-Path $tempRoot ("vetra-media-" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $scratch | Out-Null
 try {
     if (-not $ArchivePath) {
@@ -18,7 +19,8 @@ try {
         Invoke-WebRequest -Uri $url -OutFile $ArchivePath -UseBasicParsing
     }
     if ((Get-FileHash -LiteralPath $ArchivePath -Algorithm SHA256).Hash.ToLowerInvariant() -ne $sha) { throw "FFmpeg archive checksum mismatch" }
-    Expand-Archive -LiteralPath $ArchivePath -DestinationPath (Join-Path $scratch "unpacked")
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [IO.Compression.ZipFile]::ExtractToDirectory($ArchivePath, (Join-Path $scratch "unpacked"))
     $upstream = Join-Path $scratch "unpacked\ffmpeg-8.0.1-essentials_build"
     $stage = Join-Path $scratch "media-runtime"
     New-Item -ItemType Directory -Path $stage | Out-Null
@@ -45,5 +47,8 @@ try {
     Copy-Item -LiteralPath $stage -Destination $Destination -Recurse
     Write-Host "Packaged FFmpeg $version ($((Get-Item -LiteralPath $binary).Length) bytes)"
 } finally {
-    Remove-Item -LiteralPath $scratch -Recurse -Force
+    $resolvedScratch = (Resolve-Path -LiteralPath $scratch).Path
+    if ($resolvedScratch -eq $scratch -and (Split-Path -Parent $resolvedScratch) -eq $tempRoot) {
+        Remove-Item -LiteralPath $resolvedScratch -Recurse -Force
+    }
 }

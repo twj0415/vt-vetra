@@ -10,6 +10,7 @@ import (
 
 	"infinite-canvas/backend/internal/generation"
 	"infinite-canvas/backend/internal/model"
+	"infinite-canvas/backend/internal/protocol"
 	"infinite-canvas/backend/internal/provider/workflow"
 	"infinite-canvas/backend/internal/repository"
 )
@@ -20,6 +21,38 @@ type ProviderTaskQueryResult struct {
 	Task           *model.Task `json:"task"`
 	ProviderStatus string      `json:"providerStatus"`
 	Recovered      bool        `json:"recovered"`
+}
+
+func queryableImageProtocol(input canvasGenerationInput, adapter protocol.Adapter, declarative bool) bool {
+	return input.Mode == "image" && declarative && generation.ProtocolCapabilityMatches(adapter.Metadata(), "image") && strings.TrimSpace(adapter.Metadata().Poll) != ""
+}
+
+// Capability projection uses the archived protocol and original task ID. The
+// recovery endpoint independently validates the current adapter and ownership.
+func (s *Service) canQueryProviderResult(task model.Task) bool {
+	if task.Status != model.TaskStatusFailed || task.Stage == "provider_failed" || strings.TrimSpace(task.ProviderRequestID) == "" {
+		return false
+	}
+	imageTask := task.Type == "canvas_image"
+	if !imageTask && !strings.HasPrefix(task.Type, "canvas_video") && !strings.HasPrefix(task.Type, "video_") {
+		return false
+	}
+	var input canvasGenerationInput
+	if json.Unmarshal([]byte(task.InputJSON), &input) != nil {
+		return false
+	}
+	ctx := ensureOfficialProtocolAdapter(withProtocolRegistry(context.Background(), s.protocolRegistry()), input.Config.InterfaceType)
+	adapter, declarative := declarativeProtocolAdapterForContext(ctx, input.Config.InterfaceType)
+	if imageTask {
+		return queryableImageProtocol(input, adapter, declarative)
+	}
+	workflowVideo, legacyVideo := providerVideoQueryModes(input.Config, declarative)
+	return workflowVideo || legacyVideo || (declarative && strings.TrimSpace(adapter.Metadata().Poll) != "")
+}
+
+func providerVideoQueryModes(config providerConfig, declarative bool) (workflowVideo, legacyVideo bool) {
+	_, official := generation.OfficialDeclarativeVideoInterface(config.InterfaceType)
+	return workflow.IsProviderInterface(config.InterfaceType), !declarative && !official && (strings.TrimSpace(config.InterfaceType) == "" || isArkPlanVideoConfig(config))
 }
 
 func (s *Service) QueryFailedProviderTask(ctx context.Context, userID string, taskID string) (*ProviderTaskQueryResult, error) {
@@ -110,13 +143,11 @@ func (s *Service) queryFailedProviderTask(ctx context.Context, task *model.Task,
 	}
 	ctx = ensureOfficialProtocolAdapter(ctx, config.InterfaceType)
 	adapter, declarative := declarativeProtocolAdapterForContext(ctx, config.InterfaceType)
-	if imageTask && (input.Mode != "image" || !declarative || !generation.ProtocolCapabilityMatches(adapter.Metadata(), "image")) {
+	if imageTask && !queryableImageProtocol(input, adapter, declarative) {
 		return nil, BadAuthRequest("该图片任务的请求协议不支持安全查询上游状态")
 	}
-	workflowVideo := workflow.IsProviderInterface(config.InterfaceType)
-	_, officialVideo := generation.OfficialDeclarativeVideoInterface(config.InterfaceType)
-	legacyVideo := !officialVideo && (strings.TrimSpace(config.InterfaceType) == "" || isArkPlanVideoConfig(config))
-	if !declarative && !workflowVideo && !legacyVideo {
+	workflowVideo, legacyVideo := providerVideoQueryModes(config, declarative)
+	if !imageTask && !workflowVideo && !legacyVideo && (!declarative || strings.TrimSpace(adapter.Metadata().Poll) == "") {
 		return nil, BadAuthRequest("该任务的请求协议不支持安全查询上游状态")
 	}
 	input.Config = config
@@ -162,13 +193,33 @@ func (s *Service) queryFailedProviderTask(ctx context.Context, task *model.Task,
 		// so the UI can offer one safe retry; transport/query errors remain
 		// uncertain and must stay in confirmation mode.
 		status := strings.ToLower(strings.TrimSpace(providerStatus))
-		if status == "failed" || status == "cancelled" || status == "canceled" || status == "expired" {
+		if status == "failed" || status == "cancelled" || status == "canceled" {
+			// A terminal query is durable evidence that the original task ended.
+			// Persist it so reopening a page does not resume endless confirmation.
+			if task.Stage != "provider_failed" {
+				failure := classifyTaskFailure(err)
+				if failure.Uncertain || failure.Category == generation.CategoryUnknown {
+					failure = generation.Failure{Category: generation.CategoryAsyncFailed}
+				}
+				completedAt := time.Now()
+				updated, saveErr := s.repo.UpdateTaskTerminalFailure(task.ID, owner, model.TaskStatusFailed, model.TaskStatusFailed, "provider_failed", failure.UserMessage(), completedAt, failure.ToTaskFailure(), task.FailureDiagnostics)
+				if saveErr != nil {
+					return nil, saveErr
+				}
+				if !updated {
+					return nil, repository.ErrTaskStateConflict
+				}
+				task.Stage, task.Error, task.Failure = "provider_failed", failure.UserMessage(), failure.ToTaskFailure()
+				task.CompletedAt, task.UpdatedAt = &completedAt, completedAt
+			}
+			task.CanQueryProviderResult = s.canQueryProviderResult(*task)
 			return &ProviderTaskQueryResult{Task: taskForOutput(*task), ProviderStatus: status, Recovered: false}, nil
 		}
 		return nil, err
 	}
 	if result == nil {
 		_ = s.log(task.UserID, task.ID, "info", "人工查询完成，上游任务仍在处理", providerStatus)
+		task.CanQueryProviderResult = s.canQueryProviderResult(*task)
 		return &ProviderTaskQueryResult{Task: taskForOutput(*task), ProviderStatus: providerStatus, Recovered: false}, nil
 	}
 

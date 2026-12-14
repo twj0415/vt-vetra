@@ -9,7 +9,7 @@ description: 画布、任务中心和批量生成如何把上游失败变成可�
 
 声明式图片协议接单并返回任务 ID 后，查询遇到 EOF、连接中断、临时网络错误或可重试 HTTP 状态时，在任务截止时间内继续查询同一个上游任务，不重新提交生成请求。明确的鉴权、参数或上游任务失败仍终止；用户取消和任务截止时间保持有效。日志中的“请求报文过大，已省略”仅表示大段请求未写入日志，不代表上游拒绝请求。
 
-已经标记失败的异步图片任务可通过原任务查询接口恢复。拆层弹窗点击“继续获取原任务”后，使用保存的上游任务 ID 查询；成功后保存图层，仍在处理时继续等待。查询错误、上游明确失败或缺少任务 ID 时保留回执并显示错误，不走重新生成或任务重试接口。
+已经标记失败的异步图片任务可通过原任务查询接口恢复。画布、创作和任务中心根据后端返回的 `canQueryProviderResult` 提供取回入口，使用保存的上游任务 ID 查询。拆层弹窗沿用同一个接口。成功后沿既有交付流程保存作品，仍在处理时继续等待。上游确认失败时更新原任务终态，查询失败或缺少任务 ID 时保留回执。取回过程不会重新生成。
 
 错误处理参考 [OpenAI Python SDK](https://github.com/openai/openai-python/blob/main/src/openai/_exceptions.py) 对状态、错误码和请求编号的保留方式、[LiteLLM](https://docs.litellm.ai/docs/exception_mapping) 的供应商错误归类、[Vercel AI SDK](https://github.com/vercel/ai/blob/main/packages/provider/src/errors/api-call-error.ts) 对可重试性的独立表达，以及 Bufflow 对未确认提交和产物交付失败的区分。[TanStack Query](https://tanstack.com/query/latest/docs/framework/react/guides/mutations) 的查询与写入重试边界也适用：重新提交生成可能再次计费，不能照搬查询重试。
 
@@ -32,6 +32,8 @@ description: 画布、任务中心和批量生成如何把上游失败变成可�
 上游返回的 `Duration must be between 1.8s and 30.2s` 属于参数错误，应提示调整参考素材，不能只显示“检查模型和参数”。`Height must be between 300px and 6000px`、宽高比、像素总量分别说明尺寸、宽高比和像素；整次请求过大与单个文件过大也要分开说。确认失败时，若已有可直接给使用者看的中文说明则保留该说明；无法判断的失败仍提示重新提交。不得自动再发一次生成请求。网关在 JSON 后附加的 `(request id: ...)` 不影响正文解析，请求编号单独保留供排查。任务卡片的标题和悬停说明只显示归类后的原因，不把原始 JSON 铺到主文案或 tooltip。
 
 `video_submission_unknown` 表示接单结果待核对。画布、批量作品操作条和错误详情都应引导查看原任务；接单未知、超时和未修改的无效参数不能直接显示“重新生成”。
+
+错误字典中标记为 `rejected` 的结构化错误码可证明当前创建请求被拒绝。例如 HTTP 503 携带 `model_not_found` 且没有上游任务证据时，图片任务保留 `model_missing` 分类。普通 503、回执重放、已有上游任务或先前存在未知提交的情况仍须遵循原任务保护。历史记录中的脱敏错误摘要不用于重新判定提交是否成功。
 
 受管 Gateway 图片接口在模型创建前上传参考图失败时，会返回 HTTP 503、`error.code=image_reference_upload_failed` 和 `error.metadata.submission_state=not_submitted`。后端只在原始地址与最终响应地址均属于受管 Gateway、且操作是图片创建时接受该证明，将尝试记作 `rejected_no_job`，允许用户重试；本次失败不会自动再次提交。自定义地址、重定向到其他服务、普通 400/5xx 或缺少证明继续遵守原任务保护。网关若此前已经有结果未知的尝试，不会出具未提交证明。历史失败记录不凭新规则改写。
 

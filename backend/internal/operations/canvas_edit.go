@@ -8,9 +8,9 @@ import (
 
 func registerCanvasEditOps(r *Registry) {
 	for _, action := range []struct{ id, summary, properties, required string }{
-		{"canvas.node.move", "移动一个节点，保留节点内容、参数和素材", `"nodeId":{"type":"string"},"position":{"type":"object","properties":{"x":{"type":"number"},"y":{"type":"number"}},"required":["x","y"],"additionalProperties":false}`, `"nodeId","position"`},
-		{"canvas.node.delete", "移除一个画布节点及连接；保留素材库原件和任务", `"nodeId":{"type":"string"}`, `"nodeId"`},
-		{"canvas.edge.delete", "移除指定连接，保留两个节点及素材", `"edgeId":{"type":"string"}`, `"edgeId"`},
+		{"canvas.node.move", "移动一个节点，保留节点内容、参数和素材", `"nodeId":{"type":"string"},"position":{"type":"object","properties":{"x":{"type":"number"},"y":{"type":"number"}},"required":["x","y"],"additionalProperties":false},"writeBaselines":{"type":"object","additionalProperties":{"type":"string"}}`, `"nodeId","position"`},
+		{"canvas.node.delete", "移除一个画布节点及连接；保留素材库原件和任务", `"nodeId":{"type":"string"},"writeBaselines":{"type":"object","additionalProperties":{"type":"string"}}`, `"nodeId"`},
+		{"canvas.edge.delete", "移除指定连接，保留两个节点及素材", `"edgeId":{"type":"string"},"writeBaselines":{"type":"object","additionalProperties":{"type":"string"}}`, `"edgeId"`},
 	} {
 		id := action.id
 		r.Register(Op{ReplaySafe: true, AssistantCanvas: true, ID: id, Summary: action.summary, Scope: ScopeCanvas,
@@ -21,10 +21,11 @@ func registerCanvasEditOps(r *Registry) {
 }
 
 type canvasEditParams struct {
-	CanvasID         string `json:"canvasId"`
-	NodeID           string `json:"nodeId"`
-	EdgeID           string `json:"edgeId"`
-	ExpectedRevision *int64 `json:"expectedRevision"`
+	CanvasID         string            `json:"canvasId"`
+	NodeID           string            `json:"nodeId"`
+	EdgeID           string            `json:"edgeId"`
+	ExpectedRevision *int64            `json:"expectedRevision"`
+	WriteBaselines   map[string]string `json:"writeBaselines"`
 	Position         *struct {
 		X *float64 `json:"x"`
 		Y *float64 `json:"y"`
@@ -59,17 +60,59 @@ func editCanvas(ctx *Context, params json.RawMessage, action string) (any, error
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return nil, AsError(err)
 	}
+	writeRevision := canvasRevision(doc)
+	keys, target := canvasEditBaselineKeys(doc, args, action)
+	if writeRevision != *args.ExpectedRevision || len(args.WriteBaselines) > 0 {
+		if ctx.WriteBaselineKeys == nil {
+			return nil, Conflict("revision_conflict", "画布写入缺少对象基线，请重新读取画布", target)
+		}
+		writeRevision, err = checkCanvasWriteRevision(*args.ExpectedRevision, doc, args.WriteBaselines, keys, target)
+		if err != nil {
+			return nil, err
+		}
+	}
 	result, err := applyCanvasEdit(doc, args, action)
 	if err != nil {
 		return nil, err
 	}
-	revision, err := commitCanvasEdit(ctx, args.CanvasID, *args.ExpectedRevision, doc)
+	revision, err := commitCanvasEdit(ctx, args.CanvasID, writeRevision, doc)
 	if err != nil {
 		return nil, err
 	}
 	result["canvasId"] = args.CanvasID
 	result["revision"] = revision
+	if writeRevision != *args.ExpectedRevision {
+		result["previousRevision"] = writeRevision
+	}
 	return result, nil
+}
+
+func canvasEditBaselineKeys(doc map[string]any, args canvasEditParams, action string) ([]string, map[string]any) {
+	keys := []string{}
+	target := map[string]any{"canvasId": args.CanvasID}
+	if action == "canvas.edge.delete" {
+		keys = append(keys, "edge.exists:"+args.EdgeID, "edge:"+args.EdgeID)
+		target["edgeId"] = args.EdgeID
+		return keys, target
+	}
+	target["nodeId"] = args.NodeID
+	if action == "canvas.node.move" {
+		return []string{"node.position:" + args.NodeID}, target
+	}
+	keys = append(keys, "node.exists:"+args.NodeID, "node.edges:"+args.NodeID)
+	return keys, target
+}
+
+func canvasAttachedEdges(doc map[string]any, nodeID string) []map[string]any {
+	connections, _ := doc["connections"].([]any)
+	result := make([]map[string]any, 0)
+	for _, raw := range connections {
+		edge, _ := raw.(map[string]any)
+		if edge["fromNodeId"] == nodeID || edge["toNodeId"] == nodeID {
+			result = append(result, edge)
+		}
+	}
+	return result
 }
 
 func applyCanvasEdit(doc map[string]any, args canvasEditParams, action string) (map[string]any, error) {

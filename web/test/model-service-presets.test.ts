@@ -10,7 +10,7 @@ import { currentModelConnectionReceipt, useModelConnectionTests } from "../src/s
 
 const protocols = [
     ["chat-completion", "text"], ["gemini-generate-content", "text"], ["gemini-image", "image"],
-    ["volcengine-ark-video", "video"], ["newapi", "video"],
+    ["volcengine-ark-video", "video"], ["newapi", "video"], ["minimax-video", "video"],
 ].map(([value, capability]) => ({ value, capability, enabled: true } as ModelProtocolDefinition));
 
 test("BytePlus import selects Ark without changing third-party or saved protocols", () => {
@@ -87,6 +87,29 @@ test("external video protocols require an explicit contract and keep user select
     const configured = { ...channel, modelProfiles: [{ model: "seedance-2.5", capability: "video" as const, protocol: "volcengine-ark-video" }] };
     expect(serviceModelProfile(configured, { id: "seedance-2.5" }, installed).protocol).toBe("volcengine-ark-video");
     expect(serviceModelProfile({ ...channel, baseUrl: "https://api.openai.com/v1" }, { id: "sora-2" }, installed).protocol).toBe("newapi");
+});
+
+test("known model capability corrects a stale incompatible protocol but keeps a compatible one", () => {
+    const channel = createModelChannel({
+        id: "metaso",
+        baseUrl: "https://metaso.cn/api/minimax",
+        models: ["MiniMax-H3"],
+        modelProfiles: [{ model: "MiniMax-H3", capability: "text", protocol: "chat-completion" }],
+    });
+    const corrected = serviceModelProfile(channel, { id: "MiniMax-H3" }, protocols);
+    expect(corrected).toMatchObject({ model: "MiniMax-H3", capability: "video", protocol: undefined });
+
+    const configured = createModelChannel({
+        ...channel,
+        modelProfiles: [{ model: "MiniMax-H3", capability: "video", protocol: "minimax-video" }],
+    });
+    expect(serviceModelProfile(configured, { id: "MiniMax-H3" }, protocols)).toMatchObject({ capability: "video", protocol: "minimax-video" });
+
+    const mismatched = createModelChannel({
+        ...channel,
+        modelProfiles: [{ model: "MiniMax-H3", capability: "text", protocol: "minimax-video" }],
+    });
+    expect(serviceModelProfile(mismatched, { id: "MiniMax-H3" }, protocols)).toMatchObject({ capability: "video", protocol: "minimax-video" });
 });
 
 test("saving a model inherits an enabled channel protocol of the same capability without mutating its draft", () => {

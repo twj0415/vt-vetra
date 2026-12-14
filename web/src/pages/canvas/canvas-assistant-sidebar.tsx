@@ -331,7 +331,7 @@ export function CanvasAssistantSidebar(props: Props) {
                 ]}
 
                 {!assistant.pendingUserText && !assistant.pendingAttachments.length ? assistant.supplements.filter(item => item.status !== "accepted").map((item, index) => <div key={`unconfirmed:${index}`}>
-                    <CanvasAssistantUserMessage text={item.text} skills={item.skills} selectedCount={0} />
+                    <CanvasAssistantUserMessage text={item.text} skills={item.skills} selectedCount={0} attachments={item.attachments} />
                     <p className="canvas-assistant-meta" role="status">{item.status === "sending" ? "正在确认补充要求是否收到…" : "未能确认收到补充要求。请查看最新回复后再决定是否发送。"}</p>
                 </div>) : null}
 

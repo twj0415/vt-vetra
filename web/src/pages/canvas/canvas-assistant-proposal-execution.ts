@@ -88,7 +88,7 @@ export async function executeAssistantProposal({ proposal, turnId, nodes, claims
             notify(ASSISTANT_PROPOSAL_BLOCKED_TEXT.canvas_changed);
             return;
         }
-        await Promise.allSettled(confirmedTargets.map(async (node) => {
+        const outcomes = await Promise.allSettled(confirmedTargets.map(async (node) => {
             if (!node) return;
             await generate(node.id, proposal.kind, node.metadata?.composerContent ?? node.metadata?.prompt ?? "", {
                 confirmedModelKey: modelKey,
@@ -99,15 +99,16 @@ export async function executeAssistantProposal({ proposal, turnId, nodes, claims
                     if (!task.id) return;
                     receivedTask = true;
                     if (task.status !== "queued" && task.status !== "running" && task.status !== "succeeded") return;
-                    const first = started.size === 0;
                     started.add(node.id);
-                    if (first) markHandled(proposal.proposalId);
                 },
             });
         }));
+        if (started.size === targets.length) {
+            markHandled(proposal.proposalId);
+        }
         if (!started.size) {
             notify(`未确认有生成任务开始。请检查节点提示和任务列表，再让${ASSISTANT}重新提出生成方案。`);
-        } else if (started.size < targets.length) {
+        } else if (started.size < targets.length || outcomes.some((outcome) => outcome.status === "rejected")) {
             notify(`仅 ${started.size}/${targets.length} 个节点确认开始生成。请检查其余节点的提示和任务列表，不要重复提交整项提案。`);
         }
     } finally {

@@ -114,6 +114,7 @@ export function inferProtocolCapabilityFromModel(model: string): ProtocolCapabil
         lower.includes("kling") ||
         lower.includes("seedance") ||
         lower.includes("minimax-video") ||
+        /^minimax-h3(?:$|[-_.])/u.test(lower) ||
         lower.includes("hailuo") ||
         lower.includes("pika") ||
         lower.includes("runway") ||

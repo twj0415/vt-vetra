@@ -1,7 +1,7 @@
 import type { ModelChannel, ModelCapability } from "@/stores/use-config-store";
 import { buildApiUrl } from "@/stores/use-config-store";
 import { defaultModelCapabilityConfig } from "@/lib/model-capabilities";
-import { inferProtocolCapabilityFromModel, type ModelProtocolDefinition } from "@/lib/model-protocols";
+import { inferProtocolCapabilityFromModel, modelProtocolCapability, type ModelProtocolDefinition } from "@/lib/model-protocols";
 import { catalogEndpointCapability, type ChannelModelCatalogItem } from "@/lib/channel-model-catalog";
 
 export const MODEL_SERVICE_PRESETS = [
@@ -25,13 +25,20 @@ export function servicePresetFor(channel: ModelChannel): ModelServicePresetId {
 // Endpoint metadata is a hint, only resolve to protocols the host actually offers.
 export function serviceModelProfile(channel: ModelChannel, item: ChannelModelCatalogItem, protocols: ModelProtocolDefinition[], explicitCapability?: ModelCapability): NonNullable<ModelChannel["modelProfiles"]>[number] {
     const existing = channel.modelProfiles?.find((profile) => profile.model === item.id);
+    const fullvideoFull = ["sd-native-full-2.0", "sd-native-full-2.5", "原生不卡人脸-全参2.0", "原生不卡人脸-全参2.5"].includes(item.id);
+    const inferredCapability = inferProtocolCapabilityFromModel(item.id);
+    const modelIdentityCapability = inferredCapability === "text" ? undefined : inferredCapability;
+    const catalogCapability = item.modelType || catalogEndpointCapability(item) || (fullvideoFull ? "video" : undefined);
+    const knownCapability = explicitCapability || catalogCapability || modelIdentityCapability;
+    const capability = knownCapability || existing?.capability || inferredCapability;
     if (existing?.protocol && !explicitCapability) {
         const definition = protocols.find((protocol) => protocol.value === existing.protocol && protocol.enabled !== false);
-        if (definition && definition.authType !== existing.authType) return { ...existing, authType: definition.authType };
-        return existing;
+        const protocolCapability = definition?.capability || modelProtocolCapability(existing.protocol, protocols);
+        if (!knownCapability || !protocolCapability || protocolCapability === capability) {
+            if (definition && definition.authType !== existing.authType) return { ...existing, capability, authType: definition.authType };
+            return existing.capability === capability ? existing : { ...existing, capability };
+        }
     }
-    const fullvideoFull = ["sd-native-full-2.0", "sd-native-full-2.5", "原生不卡人脸-全参2.0", "原生不卡人脸-全参2.5"].includes(item.id);
-    const capability = explicitCapability || existing?.capability || item.modelType || catalogEndpointCapability(item) || (fullvideoFull ? "video" : inferProtocolCapabilityFromModel(item.id));
     const preset = channel.apiFormat === "gemini" ? "gemini" : servicePresetFor(channel);
     const candidates: Record<ModelServicePresetId, Partial<Record<ModelCapability, string>>> = {
         compatible: { text: "chat-completion", image: "openai-image", audio: "openai-audio" },

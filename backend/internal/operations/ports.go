@@ -15,6 +15,8 @@ import (
 // Domain 是一次操作在当前事务里看到的工作区。方法不接受 *gorm.DB：
 // 事务绑定由 DomainBinder 在回执同一条连接上完成。
 type Domain interface {
+	ValidateAgentProjectReference(userID, canvasID, kind, id string) error
+	ValidateAgentAssetReference(userID, canvasID, assetID string) error
 	UserCanvasProject(userID string, id string) (json.RawMessage, error)
 	UserCanvasProjectsPage(userID string, page int, pageSize int, projectID string, search string, sort string) (canvas.CanvasLibraryPage, error)
 	UserAssetsPage(userID string, page int, pageSize int, filter canvas.UserAssetPageFilter) (canvas.UserAssetPage, error)

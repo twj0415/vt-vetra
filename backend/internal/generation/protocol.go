@@ -178,6 +178,9 @@ func QueryProtocolAdapterTask(ctx context.Context, input Input, adapter protocol
 	if err != nil {
 		return nil, "", err
 	}
+	if returnedID := strings.TrimSpace(state.TaskID); returnedID != "" && returnedID != strings.TrimSpace(taskID) {
+		return nil, "", errors.New("查询结果与原任务不一致，已停止取回")
+	}
 	providerStatus := string(state.Status)
 	switch state.Status {
 	case protocol.StatusSucceeded:

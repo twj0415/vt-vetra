@@ -8,6 +8,11 @@ import { generationTaskMetadata, resetGenerationTaskMetadata } from "../src/lib/
 import { buildCanvasTaskBoard } from "../src/lib/canvas/canvas-task-board";
 import { failedImageBatchChildren } from "../src/lib/canvas/canvas-image-batch-retry";
 import { resolveCanvasNodeStateAction } from "../src/lib/canvas/canvas-node-state-action";
+import { canvasGenerationConfigIssueNode, clearCanvasGenerationConfigIssue } from "../src/lib/canvas/canvas-generation-config-issue";
+import { createModelChannel, defaultConfig, generationConfigIssue } from "../src/stores/use-config-store";
+import { CanvasNodeStateCard } from "../src/components/canvas/canvas-node-state-card";
+import { canvasThemes } from "../src/lib/canvas-theme";
+import { settingsPath } from "../src/constants/routes";
 import { CreationTaskStatus } from "../src/pages/create/creation-media-failure";
 import { creationTaskState } from "../src/pages/create/creation-media-state";
 import { CanvasNodeType, type CanvasNodeData } from "../src/types/canvas";
@@ -39,6 +44,18 @@ test("unknown submission overrides a misleading error code; download failure sta
     expect(generationStateFromTask(value, { mediaKind: "image" })?.action).toBe("verify");
     expect(generationFailureState(explainGenerationError({ code: "download_failed" })).kind).toBe("not_retrieved");
     expect(canvasNodeFailureActions(node(value)).canRetry).toBe(false);
+});
+
+test("explicit unavailable model and recoverable provider results share the same state on both surfaces", () => {
+    const rejected = task({ stage: "任务失败", errorCode: "model_missing" });
+    const recoverable = task({ stage: "submission_unknown", errorCode: "submission_uncertain", providerRequestId: "original", canQueryProviderResult: true });
+    for (const [value, action, kind] of [[rejected, "details", "channel"], [recoverable, "retrieve", "not_retrieved"]] as const) {
+        expect(generationStateFromTask(value, { mediaKind: "image" })).toMatchObject({ action, kind });
+        expect(creationTaskState(value, Date.now(), Date.now(), "image")).toMatchObject({ action, kind });
+        expect(canvasNodeStateView(node(value))).toMatchObject({ action, kind });
+    }
+    expect(canvasNodeFailureActions(node(recoverable)).canRetry).toBe(false);
+    expect(generationStateFromTask({ ...recoverable, canQueryProviderResult: false }, { mediaKind: "image" })?.action).toBe("verify");
 });
 
 test("queue has no generated percentage or inferred position", () => {
@@ -130,4 +147,28 @@ test("creation running status shows phase and elapsed time on one line", () => {
 test("unconnected canvas recovery action is labeled details instead of misleading save", () => {
     const action = resolveCanvasNodeStateAction("save", { details: () => {} });
     expect(action?.action).toBe("details");
+});
+
+test("missing channel key is a local node failure with explicit configuration action", () => {
+    const channel = createModelChannel({ id: "vetra", models: ["gpt-image-2.6"] });
+    const config = { ...defaultConfig, channels: [channel] };
+    const issue = generationConfigIssue(config, "vetra::gpt-image-2.6")!;
+    expect(issue).toEqual({ reason: "api_key_missing", channelId: "vetra" });
+    expect(generationConfigIssue(config, "missing::gpt-image-2.6")?.reason).toBe("model_missing");
+    expect(generationConfigIssue({ ...config, channels: [{ ...channel, apiKey: "configured" }] }, "vetra::gpt-image-2.6")).toBeUndefined();
+    const original = { ...node(task()), metadata: { prompt: "Keep the layout", status: "idle" as const } };
+    const failed = canvasGenerationConfigIssueNode(original, issue);
+    expect(failed.metadata).toMatchObject({ status: "error", prompt: "Keep the layout", generationConfigIssue: issue });
+    expect(canvasNodeStateView(failed)).toMatchObject({ title: "缺少 API Key", action: "check_channel", actionLabel: "前往配置" });
+    const html = renderToStaticMarkup(<CanvasNodeStateCard node={failed} theme={canvasThemes.dark} view={canvasNodeStateView(failed)!} handlers={{}} />);
+    expect(html).toContain("缺少 API Key");
+    expect(html).toContain('aria-label="前往配置"');
+    expect(settingsPath("channels", { continueCreation: true, channelId: issue.channelId })).toBe("/settings?section=channels&continue=1&channelId=vetra");
+    expect(canvasNodeFailureActions(failed).canRetry).toBe(false);
+    let opened = false;
+    resolveCanvasNodeStateAction("check_channel", { checkChannel: () => { opened = true; } })?.run();
+    expect(opened).toBe(true);
+    expect(clearCanvasGenerationConfigIssue(failed).metadata).toMatchObject({ status: "idle", generationConfigIssue: undefined });
+    const existing = { ...original, metadata: { ...original.metadata, status: "success" as const, content: "existing-image" } };
+    expect(canvasGenerationConfigIssueNode(existing, issue).metadata).toMatchObject({ status: "success", content: "existing-image", generationConfigIssue: issue });
 });

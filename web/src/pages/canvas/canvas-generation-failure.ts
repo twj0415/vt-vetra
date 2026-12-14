@@ -63,7 +63,7 @@ export function canvasTaskFailureMetadata(task: GenerationTask, metadata?: Canva
 }
 
 export function canvasGenerationRetryBlocked(metadata: CanvasNodeMetadata | undefined, input?: CanvasGenerationFailureInput) {
-    if (metadata?.resourceReloadAvailable) return true;
+    if (metadata?.resourceReloadAvailable || metadata?.taskCanQueryProviderResult) return true;
     const error = { code: metadata?.generationErrorCode || metadata?.taskErrorCode, message: metadata?.errorDetails };
     if (!shouldBlockManualRetry(error, metadata?.taskStage)) return false;
     // Only a resolved submission can prove that moderated input was changed.
@@ -79,7 +79,7 @@ export function canvasGenerationRetryBlocked(metadata: CanvasNodeMetadata | unde
 }
 
 export function canvasImageGenerationHasPendingResult(node: CanvasNodeData | undefined, nodes: CanvasNodeData[]) {
-    const pending = (item: CanvasNodeData | undefined) => Boolean(imageSubmissionUnknown(item?.metadata) || item?.metadata?.generationErrorCode === "results_missing" || item?.metadata?.resourceReloadAvailable || isKeptGenerationResultCode(item?.metadata?.generationErrorCode));
+    const pending = (item: CanvasNodeData | undefined) => Boolean(item?.metadata?.taskCanQueryProviderResult || imageSubmissionUnknown(item?.metadata) || item?.metadata?.generationErrorCode === "results_missing" || item?.metadata?.resourceReloadAvailable || isKeptGenerationResultCode(item?.metadata?.generationErrorCode));
     return pending(node) || nodes.some((item) => (node?.metadata?.batchChildIds?.includes(item.id) || item.metadata?.generatedFromNodeId === node?.id) && pending(item));
 }
 
@@ -87,6 +87,7 @@ export function canvasImagePendingResultMessage(node: CanvasNodeData | undefined
     const related = [node, ...nodes.filter((item) => node?.metadata?.batchChildIds?.includes(item.id) || item.metadata?.generatedFromNodeId === node?.id)];
     const unavailable = related.find((item) => item?.metadata?.generationErrorCode === "result_target_unavailable");
     if (unavailable) return explainGenerationError({ code: "result_target_unavailable" }).message;
+    if (related.some((item) => item?.metadata?.taskCanQueryProviderResult)) return "请先重新获取原任务结果";
     if (related.some((item) => imageSubmissionUnknown(item?.metadata))) return "提交结果尚未确认，请查询原任务";
     const missing = related.find((item) => item?.metadata?.generationErrorCode === "results_missing");
     return missing?.metadata?.errorDetails || node?.metadata?.errorDetails || "生成结果已保留，请点击「继续取回」";

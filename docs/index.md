@@ -71,6 +71,7 @@ Vetra 是一个本地优先的通用 AI 创作平台。本页提供使用、开�
 ## 助手与插件
 
 - [官方 Pi SDK 复用矩阵](refactor/pi-official-reuse.md)
+- [画布连续写入与长流程恢复方案](refactor/canvas-write-continuity-plan.md)：版本冲突、事务自锁、逐步执行和中断恢复的统一修复路线；方案待实施。
 - [创作与画布连续上下文方案](refactor/conversation-context-plan.md)：故障依据、统一合同和验收场景；已部分接入，完整路线与验收尚未完成。
 - [助手规则与上下文底座设计](refactor/context-policy-foundation-design.md)：规则台账、统一编译、压缩边界、发送门禁和分批验收；设计建议，尚未实施。
 - [通用上下文底座落地规格](refactor/context-foundation-implementation-spec.md)：细化工作状态、约束来源、执行快照、恢复、出站证据及开发验收合同；待实施。

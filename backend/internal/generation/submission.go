@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"infinite-canvas/backend/internal/platform"
 )
@@ -45,6 +46,17 @@ func (e SubmissionUnknownError) Error() string {
 
 func (e SubmissionUnknownError) Unwrap() error { return e.Cause }
 
+// ExplicitRouteRejection identifies a structured rejection declared by the
+// catalog, including gateway errors returned with a 5xx HTTP status.
+func ExplicitRouteRejection(upstream HTTPError) bool {
+	if upstream.IdempotencyReplayed || upstream.StatusCode < 400 || strings.Contains(upstream.Body, "upstream_task_id:") {
+		return false
+	}
+	fields := extractProviderFields(upstream.Body)
+	entry, ok := catalogCode(fields.Code)
+	return ok && entry.Rejected && fields.TaskID == ""
+}
+
 func SafeRouteRejection(err error) bool {
 	if err == nil {
 		return false
@@ -68,8 +80,7 @@ func SafeRouteRejection(err error) bool {
 		if GatewayQueueFull(upstream.StatusCode, upstream.Body) {
 			return true
 		}
-		fields := extractProviderFields(upstream.Body)
-		if entry, ok := catalogCode(fields.Code); upstream.StatusCode >= 400 && ok && entry.Rejected && fields.TaskID == "" {
+		if ExplicitRouteRejection(upstream) {
 			return true
 		}
 		switch upstream.StatusCode {

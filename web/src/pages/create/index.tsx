@@ -59,6 +59,7 @@ import { CreationQuickSettings } from "./creation-quick-settings";
 import { CreationWelcome } from "./creation-welcome";
 import { useCreationPreferencesStore } from "@/stores/use-creation-preferences-store";
 import { CreationInputAttachments } from "./creation-input-attachments";
+import { resolveCreationPreparation } from "./creation-preparation-state";
 import { AssistantMessageContent } from "@/components/assistant/assistant-message-content";
 import { useCreationReferences } from "./use-creation-references";
 import { usePersonalAssetLibrary } from "@/hooks/use-personal-asset-library";
@@ -337,7 +338,7 @@ export default function CreatePage() {
         await input.markPendingGeneration(undefined);
         return true;
     };
-    const submitPendingGeneration = async (pending: NonNullable<typeof input.pendingGeneration>, prepared?: AssistantTurn, onDispatched?: () => void) => {
+    const submitPendingGeneration = async (pending: NonNullable<typeof input.pendingGeneration>, prepared?: Pick<AssistantTurn, "turnId" | "generationContext">, onDispatched?: () => void) => {
         if (!scope || scope.id !== pending.conversationId) return;
         const expected = captureUserScope();
         const preferences: AssistantGenerationPreferences = pending.preferences;
@@ -399,14 +400,19 @@ export default function CreatePage() {
         // The stream was lost before settlement: keep the request preparing.
         // Recovery reads the settled turn (or Go's receipt) and finishes it.
         if (!prepared) return;
-        if (prepared.error || prepared.cancelled || !prepared.generationContext) throw new Error(prepared.cancelled ? "已停止，本次没有生成。" : prepared.error || "生成要求尚未确认，请等待会话恢复后重新发送");
-        // A question or a text reply is rendered on the preparation turn itself; nothing is generated.
-        if (prepared.generationContext.status !== "ready") {
+        const preparation = resolveCreationPreparation(`context:${pending.requestId}`, [prepared]);
+        if (preparation.state === "failed") {
+            if (prepared.cancelled && !prepared.error) throw new Error("已停止，本次没有生成。");
+            throw new Error(preparation.message || "生成要求尚未确认，请等待会话恢复后重新发送");
+        }
+        if (preparation.state === "waiting") throw new Error("生成要求尚未确认，请等待会话恢复后重试");
+        if (preparation.state === "settled") {
+            // A question or a text reply is rendered on the preparation turn itself; nothing is generated.
             await input.markPendingGeneration(undefined);
             await input.releaseSettledRequest(pending.requestId);
             return;
         }
-        await submitPendingGeneration(preparing, prepared, onDispatched);
+        await submitPendingGeneration(preparing, preparation.turn, onDispatched);
     };
     const loadMoreDrafts = async () => {
         if (!scope || !draftBefore.current || loadingDrafts) return;
@@ -696,19 +702,19 @@ export default function CreatePage() {
         let dispatched = false;
         try {
             if (pending.phase === "sending" || pending.phase === "preparing") {
-                const prepared = chat.turns.find(turn => turn.clientRequestId === `context:${pending.requestId}`);
-                if (prepared?.generationContext?.status === "ready" && !prepared.error && !prepared.cancelled) {
-                    await submitPendingGeneration(pending, prepared, () => { dispatched = true; });
+                const preparation = resolveCreationPreparation(`context:${pending.requestId}`, chat.turns);
+                if (preparation.state === "ready") {
+                    await submitPendingGeneration(pending, preparation.turn, () => { dispatched = true; });
                     return;
                 }
-                if (prepared?.generationContext && prepared.generationContext.status !== "ready" && !prepared.error && !prepared.cancelled) {
+                if (preparation.state === "settled") {
                     await input.markPendingGeneration(undefined);
                     await input.releaseSettledRequest(pending.requestId);
                     return;
                 }
-                if (prepared && (prepared.error || prepared.cancelled || prepared.completedAt)) {
+                if (preparation.state === "failed") {
                     await input.markPendingGeneration(undefined);
-                    setFeedback({ text: prepared.error || prepared.cancelled ? "生成要求未能准备完成，可从对话中的原消息重新生成。" : "生成要求尚未返回可用结果，可从原消息重试。", error: Boolean(prepared.error || prepared.cancelled) });
+                    setFeedback({ text: preparation.error ? "生成要求未能准备完成，可从对话中的原消息重新生成。" : preparation.message, error: preparation.error });
                     return;
                 }
                 if (chat.busy || chat.connection === "recovering") return;
@@ -721,9 +727,9 @@ export default function CreatePage() {
                     receipt = await creationChatApi.receipt(pending.conversationId, pending.requestId);
                 } catch (cause) {
                     if (!(cause instanceof ApiError) || cause.status !== 404) return;
-                    const prepared = chat.turns.find(turn => turn.clientRequestId === `context:${pending.requestId}`);
-                    if (prepared?.generationContext?.status !== "ready") return;
-                    await submitPendingGeneration(pending, prepared, () => { dispatched = true; });
+                    const preparation = resolveCreationPreparation(`context:${pending.requestId}`, chat.turns);
+                    if (preparation.state !== "ready") return;
+                    await submitPendingGeneration(pending, preparation.turn, () => { dispatched = true; });
                     return;
                 }
                 if (!userScopeMatches(expected) || selectedRef.current !== pending.conversationId) return;
@@ -731,9 +737,9 @@ export default function CreatePage() {
                     acceptDrafts([receipt], pending); await input.clearSubmitted(pending); await input.markPendingGeneration(undefined); return;
                 }
                 if (receipt.run.status === "draft") {
-                    const prepared = chat.turns.find(turn => turn.clientRequestId === `context:${pending.requestId}`);
-                    if (prepared?.generationContext?.status !== "ready") return;
-                    await submitPendingGeneration(pending, prepared, () => { dispatched = true; });
+                    const preparation = resolveCreationPreparation(`context:${pending.requestId}`, chat.turns);
+                    if (preparation.state !== "ready") return;
+                    await submitPendingGeneration(pending, preparation.turn, () => { dispatched = true; });
                     return;
                 }
                 await input.markPendingGeneration(undefined);

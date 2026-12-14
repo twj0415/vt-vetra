@@ -353,8 +353,11 @@ func (s *Service) sendImageSubmissionWith(ctx context.Context, task model.Task, 
 			}
 			return data, mime, nil
 		}
-		if definiteImageInputRejection(sendErr) && (row.ResponseAccepted || row.SendCount > 1) {
-			return nil, "", imageRecoveryError{sendErr}
+		if definiteImageInputRejection(sendErr) {
+			if row.ResponseAccepted || row.SendCount > 1 {
+				return nil, "", imageRecoveryError{sendErr}
+			}
+			return nil, "", sendErr
 		}
 		if !retrySameImageSubmission(sendErr) {
 			var preparation generation.RequestPreparationError

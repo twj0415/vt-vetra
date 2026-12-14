@@ -367,7 +367,7 @@ Durable 的 `turn_end.loadedSkills` 和历史轮次的 `loadedSkills` 记录本�
 
 `GET /projects/:id/chapter-apply-receipts?taskIds=` 查询最多 100 个任务的已提交回执。页面不以更新时间猜测是否写入；没有回执的分镜结果保留待核对，确认后可直接写入，不重新生成。
 
-`POST /tasks/:id/query-provider` 用于取回失败视频任务或声明式异步图片任务的原有结果：校验归属、持久化的供应商任务 ID 和协议支持后，只查询状态及下载，不重新提交生成。恢复成功会保存任务结果并登记产物；正在处理时返回 `recovered=false`。图片结果通过既有交付流程保存为独立本地资源，拆层弹窗的“继续获取原任务”会等待这些资源就绪；上游仍在处理时继续查询同一个任务，停止等待或查询失败后保留原回执。没有原任务 ID 的记录不能凭本地 ID 自动找回。同步图片协议不具备查询能力时拒绝恢复。已发出但未取得回执的提交标记为 `submission_unknown`，阻止付费重试；明确限流、鉴权拒绝或尚未发送的请求保留对应错误类别。
+`POST /tasks/:id/query-provider` 用于取回失败视频任务或声明式异步图片任务的原有结果：校验归属、持久化的供应商任务 ID 和协议支持后，只查询状态及下载，不重新提交生成。任务详情与列表通过 `canQueryProviderResult` 暴露原任务查询能力。恢复成功会保存任务结果并登记产物，正在处理时返回 `recovered=false`，明确终态失败更新原任务阶段为 `provider_failed` 并保留归类后的错误。图片结果通过既有交付流程保存为独立本地资源，拆层弹窗的“继续获取原任务”会等待这些资源就绪。没有原任务 ID 的记录不能凭本地 ID 自动找回。同步图片协议不具备查询能力时拒绝恢复。已发出但未取得回执的提交标记为 `submission_unknown`，阻止付费重试；明确限流、模型不可用、鉴权拒绝或尚未发送的请求保留对应错误类别。
 
 操作层 `task.get`（助手工具名 `task_get`）查询失败任务时，还返回 `submissionUncertain`、`retryBlocked`、`providerTaskAvailable` 和 `failure: { category, message, httpStatus? }`。错误信息采用统一生成错误分类后的安全文案，HTTP 状态仅在已采集有效诊断时返回，不透传上游原始响应。`submission_unknown` 强制保留提交结果未知语义；本地 `status=failed` 或 `resultState=FAILED_PERMANENT` 不能证明上游没有生成或没有扣费。没有供应商任务 ID 时应保留记录向渠道方核对，不用新草稿绕过重复提交限制。创作卡的“刷新原任务状态”只读取 `GET /tasks/:id`，不提交生成，也不等同于查询供应商。
 
@@ -386,6 +386,8 @@ NewAPI Channel 2 视频的暂时下载断连会保留原任务 ID 并继续后�
 `failureDiagnostics` 同时保留本轮执行证据：运行版本和平台、任务配置中的模型/尺寸/质量/数量、提示词长度、参考素材数量与图片大小、本地参考图限制，以及最多 8 次请求（首次及最近 7 次，省略数量另计）的发起状态、HTTP 状态、请求 ID、开始时间、耗时和字节数。任务配置不等于最终出站参数；协议可能转换或省略字段，核对实际发送值须凭请求 ID 关联请求日志。HTTP 200 仅表示收到响应；`executionResult=completed` 才表示生成处理完成。转后台回查时状态为 `pending`，同一次任务继续累积有界轨迹并保留首次请求。成功任务也保存这些证据，以便区分后续本地保存失败或画布应用失败（复制内容来源为 `client_result`）。请求轨迹覆盖统一 Provider HTTP 客户端；旧记录、未经过该客户端的插件请求或上游未提供的 ID 仍可能缺失，不能仅凭空轨迹推断未发送。
 
 
+
+`GET /tasks/:id` 查询当前用户的任务详情。任务不存在或不属于当前用户时返回 HTTP 404，`reason` 为 `not_found`。任务记录读取失败时返回脱敏的 5xx 响应。
 
 生成结果正在取回时，任务详情与列表的 `delivery.outputs[]` 给出该任务每个输出的 `downloadedBytes`、`totalBytes`（未知为 -1）、`bytesPerSecond` 和 `state`（`downloading` / `retrying`），供页面显示进度。它只存在进程内存中，不写数据库，取回结束即消失，重启后不保留；没有取回中的下载时该字段省略。
 

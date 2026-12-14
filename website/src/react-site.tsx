@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { CirclePlay, Maximize2, X } from 'lucide-react'
 
-const githubUrl = 'https://github.com/twj0415/vt-canvas'
+const githubUrl = 'https://github.com/twj0415/vt-vetra'
 const relayUrl = 'https://vtcode.online/'
 
 function DemoDialog({ onClose }: { onClose: () => void }) {
@@ -79,7 +79,7 @@ export default function ReactSite() {
         <section className="site-intro section-wrap" aria-labelledby="intro-title">
           <h1 id="intro-title">本地优先的通用 AI 创作平台</h1>
           <p>从对话开始，在画布整理参考素材和生成结果，再把成果保存为可继续编辑的作品。</p>
-          <p><a href={`${githubUrl}/blob/master/QUICKSTART.md`}>快速开始</a> · <a href={`${githubUrl}/blob/master/README.en.md`} lang="en" hrefLang="en">English</a></p>
+          <p><a href={`${githubUrl}/blob/main/QUICKSTART.md`}>快速开始</a> · <a href={`${githubUrl}/blob/main/README.en.md`} lang="en" hrefLang="en">English</a></p>
         </section>
         <section className="preview-section section-wrap" id="preview" aria-label="Vetra 交互演示">
           <div className="preview-frame">

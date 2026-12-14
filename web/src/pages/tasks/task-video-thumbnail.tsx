@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { Video } from "lucide-react";
 import { MediaPreview } from "@/components/media-preview";
 import { captureVideoPoster } from "@/lib/video-poster";
+import { ownedResourceIdFromMediaRef, resourceStorageKey } from "@/services/api/resources";
+import { resolveResourceVideoPlayback } from "@/services/resource-video-playback";
 
 /** 只解码进入视口的视频，复用串行解码队列；缩略图随组件释放，不写入用户资产。 */
 export function TaskVideoThumbnail({ src }: { src: string }) {
@@ -14,7 +16,17 @@ export function TaskVideoThumbnail({ src }: { src: string }) {
         const capture = () => {
             if (started || controller.signal.aborted) return;
             started = true;
-            void captureVideoPoster(src, { signal: controller.signal, maxWidth: 400 }).then((result) => {
+            void (async () => {
+                const id = ownedResourceIdFromMediaRef(undefined, src);
+                const media = await resolveResourceVideoPlayback(id ? resourceStorageKey(id) : "", src, controller.signal);
+                controller.signal.throwIfAborted();
+                const url = typeof media === "string" ? media : URL.createObjectURL(media.blob);
+                try {
+                    return await captureVideoPoster(url, { signal: controller.signal, maxWidth: 400 });
+                } finally {
+                    if (typeof media !== "string") URL.revokeObjectURL(url);
+                }
+            })().then((result) => {
                 if (controller.signal.aborted || !result.poster) return;
                 objectUrl = URL.createObjectURL(result.poster);
                 setPoster({ source: src, url: objectUrl });

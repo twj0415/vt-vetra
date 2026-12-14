@@ -13,6 +13,7 @@ let dispatched = 0;
 let running: string | null = null;
 let hydrate: (context: any) => Promise<any> = async (context) => context;
 let compatible = true;
+let configReady = true;
 const react = await import("react");
 const configStore = await import("@/stores/use-config-store");
 const modelSelection = await import("@/lib/model-selection");
@@ -23,7 +24,7 @@ mock.module("antd", () => ({ App: { useApp: () => ({ modal: { confirm: (input: a
     loading: ({ key }: any) => loading.add(key), destroy: (key: string) => loading.delete(key),
 } }) } }));
 mock.module("@/services/diagnostics/client-diagnostics", () => ({ recordDiagnosticEvent: (event: any) => diagnostics.push(event) }));
-mock.module("@/stores/use-config-store", () => ({ ...configStore, useEffectiveConfig: () => ({}), useConfigStore: (select: any) => select({ isAiConfigReady: () => true }), resolveModelRequestConfig: () => ({}) }));
+mock.module("@/stores/use-config-store", () => ({ ...configStore, useEffectiveConfig: () => ({}), useConfigStore: (select: any) => select({ isAiConfigReady: () => configReady }), generationConfigIssue: () => configReady ? undefined : { reason: "api_key_missing", channelId: "vetra" }, resolveModelRequestConfig: () => ({}) }));
 mock.module("@/components/canvas/canvas-node-generation", () => ({ buildNodeGenerationContext: (_id: any, _nodes: any, _edges: any, prompt: string) => ({ prompt, referenceImages: [], referenceVideos: [], referenceAudios: [], characterReferences: [], resolvedCharacterVersions: [], resolvedCharacterVoices: [] }), hydrateNodeGenerationContext: (context: any) => hydrate(context), compileNodeGenerationReferences: (context: any) => context }));
 mock.module("@/pages/canvas/canvas-assistant-proposal-execution", () => ({ buildConfirmedGenerationConfig: () => ({ model: "fixture", taskWorkflowProvider: "model", size: "1:1" }) }));
 mock.module("@/lib/canvas/canvas-project-generation", () => ({ isGenerationCanceled: (error: any) => error?.name === "AbortError", buildVideoGenerationMetadata: () => ({ videoEditOperation: "text_to_video" }) }));
@@ -45,6 +46,16 @@ const generate = useCanvasGenerationExecutor({ projectId: "canvas", addedSkills:
     finishGenerationRequest: (id, controller) => { if (requests.get(id) === controller) requests.delete(id); }, bindGenerationTask: no, applyGenerationTaskResult: async () => {},
 });
 const tick = () => new Promise((resolve) => setTimeout(resolve, 1));
+configReady = false;
+nodesRef.current.push({ id: "image", type: "image", metadata: { prompt: "keep layout", status: "idle" } });
+await generate("image", "image", "keep layout");
+assert.equal(nodesRef.current[1].metadata.status, "error");
+assert.equal(nodesRef.current[1].metadata.generationConfigIssue.reason, "api_key_missing");
+assert.equal(nodesRef.current[1].metadata.generationConfigIssue.channelId, "vetra");
+assert.equal(nodesRef.current[1].metadata.prompt, "keep layout");
+assert.equal(requests.size, 0);
+configReady = true;
+nodesRef.current.pop();
 let resolveRead!: (value: any) => void;
 let pendingContext: any;
 hydrate = (context) => { pendingContext = context; return new Promise((resolve) => { resolveRead = resolve; }); };

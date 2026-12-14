@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import { build } from "vite";
@@ -8,9 +8,14 @@ let browser: Browser;
 let page: Page;
 let server: ReturnType<typeof Bun.serve>;
 let failList = false;
+let recoverList = false;
 let failDetail = false;
 let delayA = false;
+let delayList = false;
+let includeVideo = false;
 let reads: string[] = [];
+let activeListRequests = 0;
+let maximumConcurrentListRequests = 0;
 let browserErrors: string[] = [];
 const task = (id: string) => ({
     id, projectId: `unloaded-${id}`, type: "canvas_text", status: id === "a" ? "running" : "failed",
@@ -18,6 +23,13 @@ const task = (id: string) => ({
     attempts: 1, createdAt: "2026-09-30T10:00:00Z", updatedAt: "2026-09-30T10:01:00Z",
     ...(id === "b" ? { error: "测试生成失败" } : {}),
 });
+const videoBytes = readFileSync(resolve(import.meta.dir, "../../backend/internal/app/testdata/reference-fragmented-30fps.mp4"));
+const videoUrl = "/api/resources/task-video/file";
+const videoTask = {
+    ...task("video"), type: "canvas_video", status: "succeeded", progress: 100,
+    prompt: "已保存视频", previewKind: "video", previewUrl: videoUrl,
+    resultJson: JSON.stringify({ mode: "video", video: { url: videoUrl, storageKey: "resource:task-video" } }),
+};
 
 beforeAll(async () => {
     const result = await build({
@@ -36,15 +48,28 @@ beforeAll(async () => {
         if (assets.has(path)) return new Response(assets.get(path), { headers: { "Content-Type": path.endsWith(".css") ? "text/css" : "text/javascript" } });
         if (path === "/api/tasks") {
             reads.push(url.pathname + url.search);
-            if (failList) return Response.json({ code: 1, msg: "test unavailable" }, { status: 503 });
-            return Response.json({ code: 0, data: url.searchParams.get("activeOnly") === "true" ? [task("a")] : [task("a"), task("b")] });
+            activeListRequests += 1;
+            maximumConcurrentListRequests = Math.max(maximumConcurrentListRequests, activeListRequests);
+            try {
+                if (delayList) await Bun.sleep(900);
+                if (failList && !recoverList) return Response.json({ code: 1, msg: "test unavailable" }, { status: 503 });
+                return Response.json({ code: 0, data: url.searchParams.get("activeOnly") === "true" ? [task("a")] : [task("a"), task("b"), ...(includeVideo ? [videoTask] : [])] });
+            } finally {
+                activeListRequests -= 1;
+            }
         }
         if (path.startsWith("/api/tasks/")) {
             reads.push(path);
             const id = path.split("/")[3];
             if (id === "a" && delayA) await Bun.sleep(900);
             if (failDetail) return Response.json({ code: 1, msg: "test detail unavailable" }, { status: 503 });
-            return Response.json({ code: 0, data: path.endsWith("/logs") ? [] : { ...task(id), prompt: `详情-${id}` } });
+            return Response.json({ code: 0, data: path.endsWith("/logs") ? [] : id === "video" ? videoTask : { ...task(id), prompt: `详情-${id}` } });
+        }
+        if (path === "/api/resources/task-video") return Response.json({ code: 0, data: { resource: { id: "task-video", provider: "local", kind: "video", status: "ready", mimeType: "video/mp4", size: videoBytes.length } } });
+        if (path === videoUrl) {
+            // Native file tags cannot use the authenticated resource client.
+            if (url.searchParams.get("proxy") !== "1") return new Response("unauthorized", { status: 401 });
+            return new Response(videoBytes, { headers: { "Content-Type": "video/mp4" } });
         }
         if (path.startsWith("/api/")) return Response.json({ code: 0, data: [] });
         return new Response(`<!doctype html><html><head><meta charset="UTF-8">${css}</head><body><div id="root"></div><script type="module" src="/${entry.fileName}"></script></body></html>`, { headers: { "Content-Type": "text/html" } });
@@ -55,7 +80,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
     await page?.close();
-    failList = false; failDetail = false; delayA = false; reads = []; browserErrors = [];
+    failList = false; recoverList = false; failDetail = false; delayA = false; delayList = false; includeVideo = false; reads = []; activeListRequests = 0; maximumConcurrentListRequests = 0; browserErrors = [];
     page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
     page.on("pageerror", (error) => browserErrors.push(error.message));
     await page.goto(server.url.toString());
@@ -63,6 +88,29 @@ beforeEach(async () => {
 });
 
 afterAll(async () => { await browser?.close(); server?.stop(true); });
+
+test("materialized video previews use resource delivery in the task modal and detail", async () => {
+    includeVideo = true;
+    await page.reload();
+    await page.getByRole("button", { name: "放大预览生成视频" }).click();
+    const modalVideo = page.locator(".task-media-preview-modal video");
+    await modalVideo.waitFor();
+    await page.waitForFunction(() => {
+        const video = document.querySelector<HTMLVideoElement>(".task-media-preview-modal video");
+        return Boolean(video && video.readyState >= 2 && video.videoWidth > 0);
+    });
+    expect(await modalVideo.getAttribute("src")).toMatch(/^blob:/);
+    await page.getByRole("button", { name: "Close", exact: true }).click();
+    await page.getByRole("button", { name: "已保存视频", exact: true }).click();
+    const detailVideo = page.locator("video.task-result-media");
+    await detailVideo.waitFor();
+    await page.waitForFunction(() => {
+        const video = document.querySelector<HTMLVideoElement>("video.task-result-media");
+        return Boolean(video && video.readyState >= 2 && video.videoWidth > 0);
+    });
+    expect(await detailVideo.getAttribute("src")).toMatch(/^blob:/);
+    expect(browserErrors).toEqual([]);
+}, 30_000);
 
 test("desktop filters discover running and failed tasks without loaded canvases and deduplicate IDs", async () => {
     expect(await page.locator(".task-record-row").count()).toBe(2);
@@ -114,8 +162,59 @@ test("failed list reads display an unconfirmed state instead of a successful emp
     failList = true;
     await page.reload();
     await page.getByText("暂时无法确认任务状态", { exact: true }).waitFor();
-    expect(await page.getByText("任务状态未完整同步", { exact: true }).isVisible()).toBe(true);
+    expect(await page.getByText("任务状态未完整同步", { exact: true }).count()).toBe(0);
+    expect(await page.getByRole("button", { name: "重新加载", exact: true }).isVisible()).toBe(true);
     expect(await page.getByText("还没有任务", { exact: true }).count()).toBe(0);
+    recoverList = true;
+    await page.getByRole("button", { name: "重新加载", exact: true }).click();
+    await page.getByRole("button", { name: "跨画布运行任务", exact: true }).waitFor();
+    expect(browserErrors).toEqual([]);
+});
+
+test("overlapping visibility changes keep one task-list refresh in flight", async () => {
+    delayList = true;
+    reads = [];
+    activeListRequests = 0;
+    maximumConcurrentListRequests = 0;
+    await page.reload();
+    const initialReadDeadline = Date.now() + 3000;
+    while (reads.filter((path) => path.startsWith("/api/tasks")).length < 2 && Date.now() < initialReadDeadline) await Bun.sleep(20);
+    expect(reads.filter((path) => path.startsWith("/api/tasks"))).toHaveLength(2);
+    await page.evaluate(() => {
+        Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
+        document.dispatchEvent(new Event("visibilitychange"));
+        document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await page.waitForTimeout(200);
+    expect(reads.filter((path) => path.startsWith("/api/tasks"))).toHaveLength(2);
+    const nextReadDeadline = Date.now() + 2500;
+    while (reads.filter((path) => path.startsWith("/api/tasks")).length < 4 && Date.now() < nextReadDeadline) await Bun.sleep(20);
+    await page.getByRole("button", { name: "跨画布运行任务", exact: true }).waitFor();
+    expect(reads.filter((path) => path.startsWith("/api/tasks"))).toHaveLength(4);
+    expect(maximumConcurrentListRequests).toBe(2);
+    expect(browserErrors).toEqual([]);
+}, 10_000);
+
+test("filtered empty state clears its filters instead of offering a duplicate create action", async () => {
+    await page.locator(".collection-filter-button").click();
+    const selectors = page.locator(".collection-filter-panel .ant-select");
+    await selectors.nth(1).click();
+    await page.locator(".ant-select-dropdown:visible .ant-select-item-option", { hasText: /^视频$/ }).click();
+    await page.getByText("没有符合条件的任务", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "重置所有筛选", exact: true }).waitFor();
+    expect(await page.getByRole("button", { name: "开始创作", exact: true }).count()).toBe(1);
+    await page.getByRole("button", { name: "重置所有筛选", exact: true }).click();
+    await page.getByRole("button", { name: "跨画布运行任务", exact: true }).waitFor();
+    expect(browserErrors).toEqual([]);
+});
+
+test("audio remains an available task type filter", async () => {
+    await page.locator(".collection-filter-button").click();
+    const selectors = page.locator(".collection-filter-panel .ant-select");
+    await selectors.nth(1).click();
+    const popup = page.locator(".ant-select-dropdown:visible");
+    await popup.waitFor();
+    expect(await popup.locator(".ant-select-item-option", { hasText: /^音频$/ }).count()).toBe(1);
     expect(browserErrors).toEqual([]);
 });
 

@@ -28,6 +28,7 @@ func (s *Store) Available() bool { return s != nil && s.db != nil }
 // TurnID 为空表示这次写入不属于助手回合（CLI/MCP/owner 直连/手工 UI）。
 type RunRequest struct {
 	ConversationWrite    bool
+	Authorize            func(*gorm.DB) error
 	UserID               string
 	OpID                 string
 	Op                   string
@@ -127,8 +128,18 @@ func (s *Store) Run(ctx context.Context, req RunRequest, fn func(tx *gorm.DB) ([
 					"同一操作 ID 已用于不同的请求内容；请换用新的操作 ID",
 					map[string]any{"opId": req.OpID, "existingOp": existing.Op})
 			}
+			if req.Authorize != nil {
+				if err := req.Authorize(tx); err != nil {
+					return err
+				}
+			}
 			outcome = RunOutcome{Result: []byte(existing.ResultJSON), Replayed: true}
 			return nil
+		}
+		if req.Authorize != nil {
+			if err := req.Authorize(tx); err != nil {
+				return err
+			}
 		}
 		if strings.TrimSpace(req.TurnID) != "" {
 			if req.TurnGuard == nil {

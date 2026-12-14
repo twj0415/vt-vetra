@@ -6,8 +6,8 @@ import { NODE_DEFAULT_SIZE } from "@/constants/canvas-nodes";
 import { batchInputColumns, batchPromptForRow, batchReferenceColumns, batchReferenceHandleId, createBatchRowsFromColumns, createInheritedBatchRow, moveBatchReferenceCell, removeLastBatchReferenceColumn, reorderBatchReferenceColumns } from "@/lib/canvas/canvas-batch-table";
 import { createCanvasNode } from "@/lib/canvas/canvas-project-domain";
 import { buildGenerationConfig, resetGenerationTaskMetadata } from "@/lib/canvas/canvas-project-generation";
-import { navigateToSettings } from "@/lib/settings-navigation";
-import { modelDisplayName, useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
+import { modelDisplayName, useEffectiveConfig } from "@/stores/use-config-store";
+import { useCanvasGenerationConfigCheck } from "./use-canvas-generation-config-check";
 import { CanvasNodeType, type CanvasBatchRow, type CanvasBatchTableData, type CanvasConnection, type CanvasGenerationBatchMode, type CanvasNodeData } from "@/types/canvas";
 
 type Options = {
@@ -22,7 +22,7 @@ type Options = {
 export function useCanvasBatchTable({ nodesRef, connectionsRef, setNodes, setConnections, setSelectedNodeIds, enqueueGenerationBatch }: Options) {
     const { message, modal } = App.useApp();
     const effectiveConfig = useEffectiveConfig();
-    const isAiConfigReady = useConfigStore((state) => state.isAiConfigReady);
+    const checkModelConfig = useCanvasGenerationConfigCheck(setNodes);
 
     const patchTable = useCallback((nodeId: string, patch: Partial<CanvasBatchTableData>) => {
         setNodes((current) => current.map((node) => node.id !== nodeId ? node : { ...node, metadata: { ...node.metadata, batchTable: { operation: "try_on", concurrency: 10, rows: [], ...node.metadata?.batchTable, ...patch } } }));
@@ -115,10 +115,7 @@ export function useCanvasBatchTable({ nodesRef, connectionsRef, setNodes, setCon
         const table = sourceNode?.metadata?.batchTable;
         if (!sourceNode || !table) return;
         const imageModel = effectiveConfig.imageModel || effectiveConfig.model;
-        if (!isAiConfigReady(effectiveConfig, imageModel)) {
-            navigateToSettings({ continueCreation: true });
-            return;
-        }
+        if (!checkModelConfig(nodeId, effectiveConfig, imageModel)) return;
         const activeNodeIds = new Set((sourceNode.metadata?.generationBatches || []).filter((batch) => batch.mode === "batch_image").flatMap((batch) => batch.items.filter((item) => ["waiting", "submitting", "queued", "running"].includes(item.status)).map((item) => item.nodeId)));
         const requested = requestedRowIds?.length ? new Set(requestedRowIds) : null;
         const rows = table.rows.filter((row) => {
@@ -187,7 +184,7 @@ export function useCanvasBatchTable({ nodesRef, connectionsRef, setNodes, setCon
         setConnections(nextConnections);
         setSelectedNodeIds(new Set(targets.map((target) => target.nodeId)));
         enqueueGenerationBatch(nodeId, "batch_image", targets, { concurrency: table.concurrency });
-    }, [connectionsRef, effectiveConfig, enqueueGenerationBatch, isAiConfigReady, message, modal, nodesRef, setConnections, setNodes, setSelectedNodeIds]);
+    }, [checkModelConfig, connectionsRef, effectiveConfig, enqueueGenerationBatch, message, modal, nodesRef, setConnections, setNodes, setSelectedNodeIds]);
 
     return { addReferenceColumn, addRow, fillRowsFromConnections, generateRows, moveReferenceCell, patchTable, removeReferenceColumn, removeRow, reorderReferenceColumns, syncRowsFromConnections, updateRow };
 }

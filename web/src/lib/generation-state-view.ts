@@ -1,6 +1,6 @@
 import type { GenerationFailureExplanation } from "@/lib/generation-error";
 import { generationTaskPendingDelivery, GENERATION_RESULT_FETCH_STAGE, type GenerationDeliveryProgressView } from "@/lib/generation-delivery-progress";
-import { formatGenerationElapsed, generationTaskStageLabel, isGenerationTaskSubmissionUncertain } from "@/lib/generation-task-display";
+import { canRetrieveProviderResult, formatGenerationElapsed, generationTaskStageLabel, isGenerationTaskSubmissionUncertain } from "@/lib/generation-task-display";
 import { explainGenerationTaskFailure, generationTaskRetryBlockReason, generationTaskCancellationPending } from "@/lib/generation-task-error";
 import type { GenerationTask } from "@/services/api/task-center";
 
@@ -22,7 +22,7 @@ export type GenerationStateKind =
     | "cancelled";
 
 export type GenerationStateAction =
-    | "verify" | "reload" | "history" | "save" | "reconnect"
+    | "verify" | "retrieve" | "reload" | "history" | "save" | "reconnect"
     | "edit_prompt" | "edit_references" | "edit_input" | "edit_settings" | "check_channel" | "retry" | "retry_failed" | "reread" | "reupload" | "details";
 
 export type GenerationStateView = {
@@ -53,6 +53,7 @@ export function generationStateActionLabel(view: Pick<GenerationStateView, "acti
 /** 卡片按钮统一两个字；读屏和悬停用 GENERATION_STATE_ACTION_NAMES 的完整说法。 */
 export const GENERATION_STATE_ACTION_LABELS: Record<GenerationStateAction, string> = {
     verify: "核对",
+    retrieve: "取回",
     reload: "取回",
     history: "取回",
     save: "保存",
@@ -71,6 +72,7 @@ export const GENERATION_STATE_ACTION_LABELS: Record<GenerationStateAction, strin
 
 export const GENERATION_STATE_ACTION_NAMES: Record<GenerationStateAction, string> = {
     verify: "核对原任务",
+    retrieve: "重新获取结果",
     reload: "继续取回结果",
     history: "从生成历史取回",
     save: "继续保存到素材库",
@@ -141,10 +143,11 @@ export function generationStateView(kind: GenerationStateKind, input: Partial<Om
     };
 }
 
-/**
- * 失败原因归类。先看结果是否不确定（一律待确认），再按错误分类给标题和修复入口；
- * blockManualRetry 时任何状态都不给重新生成。
- */
+export function generationProviderRecoveryState(explanation?: GenerationFailureExplanation): GenerationStateView {
+    return generationStateView("not_retrieved", { title: "结果待取回", action: "retrieve", explanation });
+}
+
+/** 失败原因归类。结果不确定时保留原任务；blockManualRetry 时不给重新生成。 */
 export function generationFailureState(explanation: GenerationFailureExplanation, options: { mediaKind?: GenerationMediaKind; retryBlocked?: boolean; batch?: { failed: number; total: number }; confirmedFailure?: boolean; providerRequestId?: string } = {}): GenerationStateView {
     const noun = MEDIA_NOUN[options.mediaKind || "image"];
     const blocked = Boolean(options.retryBlocked || explanation.blockManualRetry);
@@ -268,10 +271,11 @@ export function generationStateFromTask(task: GenerationTask, options: { mediaKi
     if (task.status === "cancelled") return generationStateView("cancelled", { title: "已取消", action: generationTaskRetryBlockReason(task) ? null : "retry" });
     if (task.status === "failed") {
         const { explanation } = explainGenerationTaskFailure(task);
+        if (canRetrieveProviderResult(task)) return generationProviderRecoveryState(explanation);
         if (task.outputs?.some(output => !output.removed && (output.providerArtifactRef || output.resourceId || output.materializedAssetId))) {
             return generationStateView("not_retrieved", { title: "作品未全部取回", action: "verify", explanation });
         }
-        return generationFailureState(explanation, { mediaKind: options.mediaKind, retryBlocked: Boolean(generationTaskRetryBlockReason(task, explanation)), confirmedFailure: task.officialStatus === "failed", providerRequestId: task.providerRequestId });
+        return generationFailureState(explanation, { mediaKind: options.mediaKind, retryBlocked: Boolean(generationTaskRetryBlockReason(task, explanation)), confirmedFailure: task.stage === "provider_failed" || task.officialStatus === "failed", providerRequestId: task.providerRequestId });
     }
     if (isGenerationTaskSubmissionUncertain(task)) return generationStateView("uncertain", { title: "提交待确认", action: "verify" });
     if (task.status === "succeeded") {

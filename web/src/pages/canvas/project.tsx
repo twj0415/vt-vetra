@@ -726,6 +726,7 @@ function InfiniteCanvasPage() {
         finishGenerationRequest,
         openNodeTaskDetails,
         retrieveTaskResult,
+        retrieveNodeProviderResult,
         retrievingTaskId,
         runningNodeId,
         setRunningNodeId,
@@ -1588,6 +1589,7 @@ function InfiniteCanvasPage() {
             updateMediaNode: updateMediaNodeFromContent,
             openArtCritique,
             addPanoramaCaptureNode,
+            retrieveProviderResult: readOnly ? undefined : retrieveNodeProviderResult,
             openPromptPanel: (node: CanvasNodeData) => {
                 if (readOnly) return;
                 const selection = new Set([node.id]);
@@ -1597,7 +1599,7 @@ function InfiniteCanvasPage() {
                 setDialogNodeId(node.id);
             },
         }),
-        [addPanoramaCaptureNode, deleteNodeFromContent, downloadNodeImage, duplicateNodeFromContent, openArtCritique, readOnly, replaceCanvasNodeMedia, selectedNodeIdsRef, setDialogNodeId, setSelectedConnectionId, setSelectedNodeIds, updateMediaNodeFromContent, updateNodeFromContent, updateNodeMetadataFromContent],
+        [addPanoramaCaptureNode, deleteNodeFromContent, downloadNodeImage, duplicateNodeFromContent, openArtCritique, readOnly, replaceCanvasNodeMedia, retrieveNodeProviderResult, selectedNodeIdsRef, setDialogNodeId, setSelectedConnectionId, setSelectedNodeIds, updateMediaNodeFromContent, updateNodeFromContent, updateNodeMetadataFromContent],
     );
     const { selectCanvasStyle, styleApplying } = useCanvasStyleWorkflow({
         canvasId: projectId,
@@ -2284,6 +2286,7 @@ function InfiniteCanvasPage() {
         renameNode: handleNodeTitleChange,
         retryNode: retryCanvasNode,
         reloadNodeResource: reloadCanvasNodeResource,
+        retrieveProviderResult: retrieveNodeProviderResult,
         openNodeTaskDetails: openCanvasNodeTaskDetails,
         cancelNodeTask: (node) => void handleCancelNodeTask(node),
         cancelTask: cancelCanvasTask,
@@ -2292,7 +2295,7 @@ function InfiniteCanvasPage() {
         uploadFiles: () => handleUploadRequest(),
         addProjectChapter: handleProjectChapterInsert,
         locateProjectStyle: locateProjectStyleNode,
-    }), [cancelCanvasTask, handleCancelNodeTask, handleNodeTitleChange, handleProjectChapterInsert, handleUploadRequest, insertAssetsAt, locateCanvasNode, locateProjectStyleNode, openCanvasNodeTaskDetails, reloadCanvasNodeResource, restoreGenerationTask, retryCanvasNode]);
+    }), [cancelCanvasTask, handleCancelNodeTask, handleNodeTitleChange, handleProjectChapterInsert, handleUploadRequest, insertAssetsAt, locateCanvasNode, locateProjectStyleNode, openCanvasNodeTaskDetails, reloadCanvasNodeResource, restoreGenerationTask, retrieveNodeProviderResult, retryCanvasNode]);
     // 专注模式和版本预览时不显示面板栏；画布窄于 720px 时面板改为抽屉。
     const sidePanelVisible = !focusMode && !versions.preview;
     const sidePanelCompact = size.width < 720;

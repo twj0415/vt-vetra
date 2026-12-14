@@ -35,7 +35,7 @@ func (m *memStore) TaskForUser(userID, id string) (*model.Task, error) {
 	defer m.mu.Unlock()
 	task, ok := m.tasks[id]
 	if !ok || task.UserID != userID {
-		return nil, errors.New("record not found")
+		return nil, errTaskNotFound
 	}
 	copied := task
 	return &copied, nil

@@ -2,37 +2,61 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string] $ReleaseDirectory,
-    [string] $Repository = 'twj0415/vt-canvas'
+    [string] $Repository = 'twj0415/vt-vetra',
+    [switch] $DownloadOnly
 )
 
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $release = (Resolve-Path -LiteralPath $ReleaseDirectory).Path
 $components = Get-Content -Raw -LiteralPath (Join-Path $release 'payload/vetra-components.json') | ConvertFrom-Json
-$feed = Get-Content -Raw -LiteralPath (Join-Path $release 'desktop-update-tauri.json') | ConvertFrom-Json
 $version = [string]$components.version
 if ($version -cnotmatch '^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$' -or
-    $components.format -ne 1 -or $components.platform -cne 'windows-amd64' -or
-    $version -cne "v$($feed.version)" -or [string]::IsNullOrWhiteSpace($components.update.publicKey)) {
-    throw 'Expected a signed Windows x64 candidate for the formal update channel.'
+    $components.format -ne 1 -or $components.platform -cne 'windows-amd64') {
+    throw 'Expected a Windows x64 release candidate with a component manifest.'
 }
 
 $filename = "vetra-$version-windows-amd64-tauri-setup.exe"
 $installer = Join-Path $release $filename
-$asset = $feed.platforms.'windows-x86_64'
-$previousKey = $env:VETRA_TAURI_UPDATE_PUBLIC_KEY
-Push-Location (Join-Path $repo 'desktop/src-tauri')
-try {
-    $env:VETRA_TAURI_UPDATE_PUBLIC_KEY = $components.update.publicKey
-    $result = & cargo run --quiet --locked --release --no-default-features --features update-integrity --bin vetra-verify-update -- $installer "$installer.sig"
-    if ($LASTEXITCODE -ne 0) { throw 'Installer signature verification failed.' }
-} finally {
-    $env:VETRA_TAURI_UPDATE_PUBLIC_KEY = $previousKey
-    Pop-Location
+$portable = Join-Path $release "vetra-$version-windows-amd64-portable.zip"
+$assets = @($installer, "$installer.sha256", $portable, "$portable.sha256")
+foreach ($assetPath in $assets) {
+    if (-not (Test-Path -LiteralPath $assetPath -PathType Leaf)) { throw "Missing release asset: $assetPath" }
 }
-$verified = $result | ConvertFrom-Json
-if ($verified.sha256 -cne $asset.sha256 -or $verified.size -ne $asset.size -or $verified.signature -cne $asset.signature) {
-    throw 'Installer differs from the formal update manifest.'
+
+$installerHash = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+$portableHash = (Get-FileHash -LiteralPath $portable -Algorithm SHA256).Hash.ToLowerInvariant()
+if ((Get-Content -Raw -LiteralPath "$installer.sha256").Trim() -cne "$installerHash  $filename" -or
+    (Get-Content -Raw -LiteralPath "$portable.sha256").Trim() -cne "$portableHash  $([IO.Path]::GetFileName($portable))") {
+    throw 'A release asset does not match its SHA-256 file.'
+}
+
+if ($components.update) {
+    $feedPath = Join-Path $release 'desktop-update-tauri.json'
+    $signaturePath = "$installer.sig"
+    if (-not (Test-Path -LiteralPath $feedPath -PathType Leaf) -or -not (Test-Path -LiteralPath $signaturePath -PathType Leaf)) {
+        throw 'The configured update channel requires its signed feed and installer signature.'
+    }
+    $feed = Get-Content -Raw -LiteralPath $feedPath | ConvertFrom-Json
+    if ($version -cne "v$($feed.version)") { throw 'The signed update manifest version differs from the candidate.' }
+    $updateAsset = $feed.platforms.'windows-x86_64'
+    $previousKey = $env:VETRA_TAURI_UPDATE_PUBLIC_KEY
+    Push-Location (Join-Path $repo 'desktop/src-tauri')
+    try {
+        $env:VETRA_TAURI_UPDATE_PUBLIC_KEY = $components.update.publicKey
+        $result = & cargo run --quiet --locked --release --no-default-features --features update-integrity --bin vetra-verify-update -- $installer $signaturePath
+        if ($LASTEXITCODE -ne 0) { throw 'Installer signature verification failed.' }
+    } finally {
+        $env:VETRA_TAURI_UPDATE_PUBLIC_KEY = $previousKey
+        Pop-Location
+    }
+    $verified = $result | ConvertFrom-Json
+    if ($verified.sha256 -cne $updateAsset.sha256 -or $verified.size -ne $updateAsset.size -or $verified.signature -cne $updateAsset.signature) {
+        throw 'Installer differs from the formal update manifest.'
+    }
+} elseif (-not $DownloadOnly -or (Test-Path -LiteralPath (Join-Path $release 'desktop-update-tauri.json')) -or
+    (Test-Path -LiteralPath "$installer.sig")) {
+    throw 'A candidate without an update channel requires -DownloadOnly and must have no update metadata.'
 }
 
 $commit = & gh api "repos/$Repository/commits/$version" --jq '.sha'
@@ -48,14 +72,11 @@ if (-not $section.Success -or [string]::IsNullOrWhiteSpace($section.Groups[1].Va
 
 $temporary = [IO.Directory]::CreateTempSubdirectory('vetra-github-release-').FullName
 $notes = Join-Path $temporary 'release-notes.md'
-$checksum = Join-Path $temporary "$filename.sha256"
 try {
     Set-Content -LiteralPath $notes -Value $section.Groups[1].Value.Trim() -Encoding utf8NoBOM
-    [IO.File]::WriteAllText($checksum, "$($verified.sha256)  $filename`n")
-    & gh release create $version $installer $checksum --repo $Repository --verify-tag --title $version --notes-file $notes --latest
+    & gh release create $version @assets --repo $Repository --verify-tag --title $version --notes-file $notes --latest
     if ($LASTEXITCODE -ne 0) { throw 'GitHub Release publication failed.' }
 } finally {
     [IO.File]::Delete($notes)
-    [IO.File]::Delete($checksum)
     [IO.Directory]::Delete($temporary)
 }

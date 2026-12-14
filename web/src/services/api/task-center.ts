@@ -67,6 +67,7 @@ export type GenerationTask = {
     provider?: string;
     model?: string;
     providerRequestId?: string;
+    canQueryProviderResult?: boolean;
     providerCancelStatus?: ProviderCancelStatus;
     providerCancelError?: string;
     providerCancelAttempts?: number;
@@ -412,10 +413,6 @@ export function cancelGenerationTask(id: string, expectedScope = captureUserScop
 
 export function queryFailedGenerationProviderTask(id: string, expectedScope = captureUserScope(), signal?: AbortSignal) {
     return http.post<ProviderTaskQueryResult>(`/tasks/${encodeURIComponent(id)}/query-provider`, undefined, { expectedScope, signal, timeout: 10 * 60_000 });
-}
-
-export function canRetrieveVideoResult(task: GenerationTask) {
-    return task.status === "failed" && (task.type.startsWith("canvas_video") || task.type.startsWith("video_")) && Boolean(task.providerRequestId);
 }
 
 export function refreshGenerationTaskStatus(id: string, options?: { signal?: AbortSignal }) {

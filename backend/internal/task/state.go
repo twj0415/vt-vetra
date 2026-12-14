@@ -71,7 +71,7 @@ func ProjectLifecycleState(status model.TaskStatus, stage, resultState string, o
 		return LifecycleRetryableFailure
 	case "cancelled", "已取消":
 		return LifecycleCancelled
-	case "failed", "失败":
+	case "failed", "失败", "provider_failed":
 		if failedRetryBlocked {
 			return LifecyclePermanentFailure
 		}

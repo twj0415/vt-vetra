@@ -1,6 +1,7 @@
 package canvas
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -166,6 +167,7 @@ func (s *Service) upsertCanvasDocument(userID string, raw json.RawMessage, candi
 	}
 	var audit CanvasSaveAudit
 	createdAssets := 0
+	var noOpSummary *UserDataSummary
 	err = s.host.WithStorageLock(func() error {
 		if err := s.validateCanvasMediaAssetsWithCandidates(userID, raw, candidateAssets); err != nil {
 			return err
@@ -214,6 +216,14 @@ func (s *Service) upsertCanvasDocument(userID string, raw json.RawMessage, candi
 			return err
 		}
 		project.PayloadJSON = string(cleaned)
+		if existing != nil && len(candidateAssets) == 0 {
+			beforeContent, beforeErr := canvasHistoryContent(json.RawMessage(existing.PayloadJSON))
+			afterContent, afterErr := canvasHistoryContent(json.RawMessage(cleaned))
+			if beforeErr == nil && afterErr == nil && bytes.Equal(beforeContent, afterContent) && existing.Title == project.Title && existing.ProjectID == project.ProjectID && existing.LibraryFolderID == project.LibraryFolderID {
+				noOpSummary = &UserDataSummary{ID: existing.ID, Title: existing.Title, CreatedAt: existing.CreatedAt, UpdatedAt: existing.UpdatedAt, Revision: existing.Revision}
+				return nil
+			}
+		}
 		if err := s.host.StructuredQuota(userID, "canvas", errors.Is(existingErr, gorm.ErrRecordNotFound), int64(len(cleaned))-existingBytes); err != nil {
 			return err
 		}
@@ -258,6 +268,9 @@ func (s *Service) upsertCanvasDocument(userID string, raw json.RawMessage, candi
 	})
 	if err != nil {
 		return UserDataSummary{}, err
+	}
+	if noOpSummary != nil {
+		return *noOpSummary, nil
 	}
 	if createdAssets > 0 {
 		s.host.RecordActivity(userID, "asset", createdAssets)

@@ -2,13 +2,17 @@ package task
 
 import (
 	"errors"
+	"time"
+
 	"infinite-canvas/backend/internal/kernel"
 	"infinite-canvas/backend/internal/model"
 	"infinite-canvas/backend/internal/repository"
-	"time"
+
+	"gorm.io/gorm"
 )
 
 var errStoreRequired = errors.New("task store is required")
+var errTaskNotFound = errors.New("task not found")
 
 type repoStore struct{ repo *repository.Repository }
 
@@ -27,7 +31,11 @@ func (s repoStore) TaskForUser(userID, id string) (*model.Task, error) {
 	if err := s.require(); err != nil {
 		return nil, err
 	}
-	return s.repo.TaskForUser(userID, id)
+	task, err := s.repo.TaskForUser(userID, id)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, errTaskNotFound
+	}
+	return task, err
 }
 
 func (s repoStore) TaskByClientOperation(userID, key string) (*model.Task, error) {

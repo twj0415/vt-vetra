@@ -9,7 +9,7 @@ import { resolveMediaUrl } from "@/services/file-storage";
 import { cacheResourceObjectUrl } from "@/services/resource-blob-cache";
 import { useResourceVideoPlayback } from "@/hooks/use-resource-video-playback";
 import { creationCanvasHandoffPath } from "@/lib/canvas/canvas-asset-handoff";
-import { formatGenerationElapsed, trackGenerationProgressChange, type GenerationProgressRecord } from "@/lib/generation-task-display";
+import { canRetrieveProviderResult, formatGenerationElapsed, trackGenerationProgressChange, type GenerationProgressRecord } from "@/lib/generation-task-display";
 import { generationTaskPendingDelivery } from "@/lib/generation-delivery-progress";
 import { generationErrorMessage } from "@/lib/generation-error";
 import { generationTaskRetryBlockReason } from "@/lib/generation-task-error";
@@ -56,8 +56,6 @@ export function CreationTaskResult({ taskId, runId, submissionId, pendingTitle, 
     useEffect(() => { setTask(initialTask); }, [initialTask, setTask]);
     useEffect(() => { onTaskObserved?.(taskId, task); }, [onTaskObserved, task, taskId]);
     const [refreshing, setRefreshing] = useState(false);
-    const [confirmingProvider, setConfirmingProvider] = useState(false);
-    const [providerFailed, setProviderFailed] = useState(false);
     const removeOutput = async (outputIndex: number, assetId: string) => {
         if (!runId || !submissionId || action.current) throw new Error("当前操作尚未完成，请稍后再试。");
         const expected = captureUserScope();
@@ -72,10 +70,24 @@ export function CreationTaskResult({ taskId, runId, submissionId, pendingTitle, 
         } finally { action.current = false; }
     };
     const refresh = async () => {
+        if (action.current) return;
+        action.current = true;
         const expected = captureUserScope(); setRefreshing(true); setActionError("");
-        try { const latest = await queryGenerationTask(taskId, { expectedScope: expected }); if (mounted.current && userScopeMatches(expected)) { setTask(latest); setSync({ taskId, state: "live", observedAt: Date.now() }); if (generationTaskNeedsObservation(latest)) setObservation(value => value + 1); } }
+        try {
+            let latest = await queryGenerationTask(taskId, { expectedScope: expected });
+            if (!mounted.current || activeTaskId.current !== taskId || !userScopeMatches(expected)) return;
+            if (canRetrieveProviderResult(latest)) {
+                const result = await queryFailedGenerationProviderTask(taskId, expected);
+                if (!mounted.current || activeTaskId.current !== taskId || !userScopeMatches(expected)) return;
+                latest = result.task;
+                if (!result.recovered) setActionError(latest.stage === "provider_failed" ? "渠道已确认原任务未成功。" : "原任务仍在处理中，请稍后重新获取结果。");
+            }
+            setTask(latest);
+            setSync({ taskId, state: "live", observedAt: Date.now() });
+            if (generationTaskNeedsObservation(latest)) setObservation(value => value + 1);
+        }
         catch { if (userScopeMatches(expected)) setActionError("暂时无法读取任务状态，已有任务仍保留，请稍后刷新。"); }
-        finally { if (userScopeMatches(expected)) setRefreshing(false); }
+        finally { action.current = false; if (userScopeMatches(expected)) setRefreshing(false); }
     };
     const retry = async (deliveryOnly = false) => {
         if (action.current) return; action.current = true;
@@ -97,13 +109,6 @@ export function CreationTaskResult({ taskId, runId, submissionId, pendingTitle, 
                     const restored = await recoverGenerationTaskDelivery(taskId, { expectedScope: expected });
                     if (mounted.current && userScopeMatches(expected)) setTask(restored);
                 }
-            } else if (latest.status === "failed" && kind === "video" && latest.providerRequestId) {
-                const result = await queryFailedGenerationProviderTask(taskId, expected);
-                const terminal = /^(failed|cancelled|canceled|expired)$/i.test(result.providerStatus || "");
-                if (mounted.current && userScopeMatches(expected)) { setTask(result.task); setConfirmingProvider(!result.recovered && !terminal); }
-                if (!mounted.current || !userScopeMatches(expected)) return;
-                setProviderFailed(terminal);
-                if (!result.recovered && terminal && creationTaskFailure(result.task).retryable) await retryTask();
             } else if (latest.status === "cancelled" && !generationTaskRetryBlockReason(latest)) {
                 await retryTask();
             } else if (latest.status === "failed" && creationTaskFailure(latest).retryable && !latest.providerCancelStatus) {
@@ -119,10 +124,9 @@ export function CreationTaskResult({ taskId, runId, submissionId, pendingTitle, 
                 if (latest) {
                     setTask(latest); setSync({ taskId, state: "live", observedAt: Date.now() });
                     if (generationTaskNeedsObservation(latest)) setObservation(value => value + 1);
-                    if (latest.status === "queued" || latest.status === "running" || latest.status === "succeeded" && (!deliveryOnly || latest.resultState === "READY" || generationTaskPendingDelivery(latest))) { setConfirmingProvider(false); return; }
+                    if (latest.status === "queued" || latest.status === "running" || latest.status === "succeeded" && (!deliveryOnly || latest.resultState === "READY" || generationTaskPendingDelivery(latest))) return;
                 }
                 setActionError(`${deliveryOnly ? "未能恢复保存，已有作品仍保留。" : "本次操作未完成，原任务仍保留。"}${generationErrorMessage(cause)}`);
-                if (!deliveryOnly && kind === "video" && task?.providerRequestId) setConfirmingProvider(true);
             }
         }
         finally { action.current = false; if (mounted.current && userScopeMatches(expected)) setRefreshing(false); }
@@ -153,9 +157,8 @@ export function CreationTaskResult({ taskId, runId, submissionId, pendingTitle, 
     // as an error. FAILED_* also covers generation failure without a result.
     const deliveryNeedsAttention = hasResult && task?.resultState !== "READY" && !delivering && (missingOutputs.length > 0 || task?.resultState === "FAILED_RETRYABLE" || task?.resultState === "FAILED_PERMANENT" || task?.stage === "delivery_paused" || task?.stage === "delivery_timed_out");
     const canRecoverDelivery = task?.status === "succeeded" && task.resultState !== "FAILED_PERMANENT";
-    const uncertain = Boolean(!providerFailed && (failure?.uncertain || task?.stage === "submission_unknown" || confirmingProvider));
+    const uncertain = task?.stage !== "provider_failed" && Boolean(task?.stage === "submission_unknown" || failure?.uncertain);
     let stateView = task ? creationTaskState(task, now, progress.current?.changedAt || now, kind, sync?.state === "disconnected") : null;
-    if (confirmingProvider && !providerFailed && stateView?.group !== "running") stateView = generationStateView("uncertain", { title: "提交结果待确认", description: "正在核对原任务，请勿重复提交", action: "verify" });
     if (stateView?.group === "running" && media.length > 0 && kind === "image" && delivering) stateView = generationStateView("saving", { title: "正在存入素材库", description: "作品已返回，正在完成保存", bar: "indeterminate" });
     if (deliveryNeedsAttention && (!stateView || stateView.group === "running")) stateView = generationStateView("not_saved", { title: "作品没存进素材库", description: "已有作品保留，继续保存不会重新生成", action: canRecoverDelivery ? "save" : "details" });
     if (task?.status === "succeeded" && !media.length && !text && !removedOutputs.length && !delivering && !stateView) stateView = generationStateView("no_result", { title: "没有返回可用结果", description: "任务已结束", action: "reread" });
@@ -169,23 +172,27 @@ export function CreationTaskResult({ taskId, runId, submissionId, pendingTitle, 
             try {
                 let latest = await queryGenerationTask(taskId, { expectedScope: expected });
                 if (stopped || !userScopeMatches(expected)) return;
-                if (latest.status === "failed" && kind === "video" && latest.providerRequestId) {
-                    const result = await queryFailedGenerationProviderTask(taskId, expected);
-                    latest = result.task;
-                    if (stopped || !userScopeMatches(expected)) return;
-                    const terminal = /^(failed|cancelled|canceled|expired)$/i.test(result.providerStatus || "");
-                    setProviderFailed(terminal);
-                    setConfirmingProvider(!result.recovered && !terminal);
+                if (canRetrieveProviderResult(latest) && !action.current) {
+                    action.current = true;
+                    setRefreshing(true);
+                    try {
+                        const result = await queryFailedGenerationProviderTask(taskId, expected);
+                        latest = result.task;
+                        if (!stopped && userScopeMatches(expected)) setActionError("");
+                    } finally {
+                        action.current = false;
+                        if (!stopped && userScopeMatches(expected)) setRefreshing(false);
+                    }
                 }
+                if (stopped || !userScopeMatches(expected)) return;
                 setTask(latest);
-                if (latest.status !== "failed") setConfirmingProvider(false);
             } catch { /* An unreadable receipt never authorizes another generation. */ }
             finally { pending = false; }
         };
         void confirm();
         const timer = window.setInterval(() => void confirm(), 5000);
         return () => { stopped = true; window.clearInterval(timer); };
-    }, [taskId, kind, uncertain]);
+    }, [taskId, uncertain]);
     const effectiveShowTiming = showTiming;
     const completedAt = !effectiveShowTiming ? undefined : timeSource === "task"
         ? active || delivering ? undefined : task?.completedAt || task?.updatedAt

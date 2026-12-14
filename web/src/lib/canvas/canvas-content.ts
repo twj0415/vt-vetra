@@ -1,10 +1,20 @@
 import { canonicalize } from "json-canonicalize";
 import type { CanvasProject } from "@/stores/canvas/use-canvas-store";
+import type { CanvasNodeData } from "@/types/canvas";
 
 // These fields describe local viewing / synchronization, not an edit to the document.
 export function canvasContentSnapshot(project: CanvasProject) {
     const { viewport: _viewport, updatedAt: _updatedAt, revision: _revision, remoteContentHash: _hash, ...content } = project;
-    return { ...content, projectId: content.projectId || undefined };
+    return {
+        ...content,
+        nodes: Array.isArray(content.nodes) ? content.nodes.map(withoutNodeTimestamps) : content.nodes,
+        projectId: content.projectId || undefined,
+    };
+}
+
+function withoutNodeTimestamps(node: CanvasNodeData): CanvasNodeData {
+    const { createdAt: _createdAt, updatedAt: _updatedAt, ...content } = node as Record<string, unknown>;
+    return content as CanvasNodeData;
 }
 
 export function sameCanvasContent(left: CanvasProject | undefined, right: CanvasProject | undefined) {

@@ -12,6 +12,9 @@ import (
 
 type unusedDomain struct{}
 
+func (unusedDomain) ValidateAgentProjectReference(string, string, string, string) error { return nil }
+func (unusedDomain) ValidateAgentAssetReference(string, string, string) error           { return nil }
+
 func (unusedDomain) UserConversation(string, string) (taskbinding.ConversationView, error) {
 	panic("unused")
 }

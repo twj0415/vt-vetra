@@ -7,16 +7,17 @@ import { useNavigate, useSearchParams } from "react-router";
 
 import { MediaPreview } from "@/components/media-preview";
 import { PaginationBar } from "@/components/layout/workspace-page";
-import { WorkspaceLoadingState, WorkspaceState } from "@/components/layout/workspace-state";
+import { WorkspaceErrorState, WorkspaceLoadingState, WorkspaceState } from "@/components/layout/workspace-state";
 import { GenerationTaskFailureNotice } from "@/components/generation/generation-failure-notice";
 import { seedanceTaskRetryWarning } from "@/lib/seedance-channel-warning";
 import { portraitTaskRetryError } from "@/lib/seedance-portrait";
 import { generationTaskRetryBlockReason } from "@/lib/generation-task-error";
-import { formatTaskKind, generationTaskNeedsDeliveryRecovery, generationTaskStageLabel, generationTaskStatusLabel, operationOptions } from "@/lib/generation-task-display";
+import { canRetrieveProviderResult, formatTaskKind, generationTaskNeedsDeliveryRecovery, generationTaskStageLabel, generationTaskStatusLabel, operationOptions } from "@/lib/generation-task-display";
 import { buildVideoOperationPrompt } from "@/lib/prompts";
 import { backendProviderConfig, logicalModelIDForConfig } from "@/services/api/generation-task";
 
 import { createGenerationTask, formatTaskLog, listGenerationTasks, listTaskLogs, queryFailedGenerationProviderTask, queryGenerationTask, recoverGenerationTaskDelivery, retryGenerationTask, type CreateTaskInput, type GenerationTask, type TaskLog } from "@/services/api/task-center";
+import { ownedResourceIdFromMediaRef } from "@/services/api/resources";
 import { syncGenerationTaskToCanvasStore } from "@/lib/canvas/canvas-generation-task-sync";
 import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
 import { resolveModelRequestConfig, useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
@@ -33,7 +34,7 @@ import { getErrorMessage } from "@/lib/errors";
 import { DEFAULT_NAMES } from "@/constants/default-names";
 import { ROUTES, settingsPath } from "@/constants/routes";
 
-type TaskKindFilter = "all" | "text" | "image" | "video";
+type TaskKindFilter = "all" | "text" | "image" | "video" | "audio";
 type TaskStatusFilter = "all" | "failed" | "active" | "succeeded";
 
 function taskGroupPreferenceKey(): string {
@@ -74,7 +75,7 @@ export default function TasksPage() {
     const [form] = Form.useForm<CreateTaskInput & { operation: string }>();
     const groupPreferenceKey = taskGroupPreferenceKey();
     const [domainProjects, setDomainProjects] = useState<ProjectSummary[]>([]);
-    const [loading, setLoading] = useState(false);
+    const [loading, setLoading] = useState(true);
     const [actingId, setActingId] = useState("");
     const [createOpen, setCreateOpen] = useState(false);
     const [creating, setCreating] = useState(false);
@@ -103,6 +104,7 @@ export default function TasksPage() {
     const [mediaPreview, setMediaPreview] = useState<{ url: string; kind: "image" | "video"; title: string } | null>(null);
     const [tasks, setTasks] = useState<GenerationTask[]>([]);
     const [tasksIncomplete, setTasksIncomplete] = useState(false);
+    const refreshTasksRef = useRef<(showLoading?: boolean) => void>(() => {});
     const backendTasksRef = useRef<GenerationTask[]>([]);
     const syncedCanvasTaskIdsRef = useRef(new Set<string>());
     const tasksRef = useRef<GenerationTask[]>([]);
@@ -129,6 +131,8 @@ export default function TasksPage() {
         return !query || `${task.prompt} ${task.model || ""} ${formatTaskKind(task)} ${context.canvasName} ${context.projectName}`.toLowerCase().includes(query);
     }), [canvasById, domainProjectNameById, effectiveConfig, keyword, kindFilter, modelFilter, projectFilter, statusFilter, tasks]);
     const visibleTasks = useMemo(() => filteredTasks.slice((page - 1) * pageSize, page * pageSize), [filteredTasks, page, pageSize]);
+    const extraFilterCount = [projectFilter, kindFilter, modelFilter].filter((value) => value !== "all").length;
+    const filtersActive = Boolean(keyword.trim() || extraFilterCount || statusFilter !== "all");
     const taskStats = useMemo(() => {
         let active = 0;
         let succeeded = 0;
@@ -232,14 +236,13 @@ export default function TasksPage() {
         );
     }, []);
 
-    const loadTasks = useCallback(async (showLoading = false) => {
+    const loadTasks = useCallback(async (signal: AbortSignal, showLoading: boolean) => {
         const request = taskLoadGateRef.current.begin();
         if (showLoading) setLoading(true);
         try {
-            const result = await discoverBackendTasks(listGenerationTasks, backendTasksRef.current);
-            // Visibility refreshes, the timer and a provider-result recovery
-            // can overlap. Only the newest snapshot may replace the task list.
-            if (!taskLoadGateRef.current.isCurrent(request)) return tasksRef.current;
+            const result = await discoverBackendTasks((limit, options) => listGenerationTasks(limit, options, undefined, signal), backendTasksRef.current);
+            // A write can invalidate this read while it is in flight.
+            if (signal.aborted || !taskLoadGateRef.current.isCurrent(request)) return;
             backendTasksRef.current = result.tasks;
             const next = mergeTaskHistory(localMode ? localTaskHistoryFromProjects(useCanvasStore.getState().projects) : [], result.tasks);
             setTasks(next);
@@ -247,12 +250,12 @@ export default function TasksPage() {
             if (!result.incomplete) void syncCompletedCanvasTasks(result.tasks);
             return next;
         } catch (error) {
-            if (!taskLoadGateRef.current.isCurrent(request)) return tasksRef.current;
+            if (signal.aborted || !taskLoadGateRef.current.isCurrent(request)) return;
             setTasksIncomplete(true);
             if (showLoading) message.error(getErrorMessage(error, "任务加载失败"));
             return undefined;
         } finally {
-            if (taskLoadGateRef.current.isCurrent(request)) setLoading(false);
+            if (!signal.aborted && taskLoadGateRef.current.isCurrent(request)) setLoading(false);
         }
     }, [localMode, message, syncCompletedCanvasTasks]);
 
@@ -290,24 +293,40 @@ export default function TasksPage() {
     }, [tasks]);
 
     useEffect(() => {
-        let stopped = false;
+        const controller = new AbortController();
+        const { signal } = controller;
         let timer = 0;
-        const poll = async (initial = false) => {
-            const next = await loadTasks(initial);
-            if (stopped) return;
+        let running = false;
+        let queuedRefresh: { showLoading: boolean } | undefined;
+        const poll = async (showLoading = false) => {
+            if (signal.aborted) return;
+            if (running) {
+                queuedRefresh = { showLoading: showLoading || Boolean(queuedRefresh?.showLoading) };
+                return;
+            }
+            window.clearTimeout(timer);
+            running = true;
+            const next = await loadTasks(signal, showLoading);
+            running = false;
+            if (signal.aborted) return;
+            if (queuedRefresh) {
+                const queued = queuedRefresh;
+                queuedRefresh = undefined;
+                void poll(queued.showLoading);
+                return;
+            }
             const items = next || tasksRef.current;
-            const hasActiveTasks = items.some((task) => task.status === "queued" || task.status === "running");
+            const hasActiveTasks = items.some(isTaskActive);
             timer = window.setTimeout(() => void poll(false), document.hidden ? 60_000 : hasActiveTasks ? 10_000 : 60_000);
         };
         const handleVisibility = () => {
-            if (document.hidden) return;
-            window.clearTimeout(timer);
-            void poll(false);
+            if (!document.hidden) void poll();
         };
+        refreshTasksRef.current = (showLoading) => { void poll(showLoading); };
         void poll(true);
         document.addEventListener("visibilitychange", handleVisibility);
         return () => {
-            stopped = true;
+            controller.abort();
             window.clearTimeout(timer);
             document.removeEventListener("visibilitychange", handleVisibility);
         };
@@ -341,8 +360,10 @@ export default function TasksPage() {
                 modal.confirm({ ...warning, centered: true, onOk: () => resolve(true), onCancel: () => resolve(false), afterClose: () => resolve(false) });
             }))) return;
             const next = await retryGenerationTask(id);
+            taskLoadGateRef.current.begin();
             setTasks((items) => items.map((item) => (item.id === id ? next : item)));
             setDetailTask((current) => (current?.id === id ? { ...current, ...next } : current));
+            refreshTasksRef.current();
             setStatusFilter("active");
             setPage(1);
             message.success("任务已重新入队");
@@ -363,7 +384,7 @@ export default function TasksPage() {
             setTasks((items) => items.map((item) => item.id === task.id ? { ...item, ...next } : item));
             setDetailTask((current) => current?.id === task.id ? { ...current, ...next } : current);
             message.success(next.resultState === "READY" ? "作品已保存到素材库" : "已继续保存作品");
-            void loadTasks(false);
+            refreshTasksRef.current();
         } catch (error) {
             message.error(getErrorMessage(error, "恢复作品保存失败，请稍后重试"));
         } finally {
@@ -376,21 +397,23 @@ export default function TasksPage() {
         setActingId(task.id);
         try {
             const result = await queryFailedGenerationProviderTask(task.id);
+            taskLoadGateRef.current.begin();
+            backendTasksRef.current = backendTasksRef.current.map((item) => item.id === task.id ? { ...item, ...result.task } : item);
+            setTasks((items) => items.map((item) => (item.id === task.id ? { ...item, ...result.task } : item)));
+            if (request === detailRequestRef.current) setDetailTask(result.task);
+            refreshTasksRef.current();
             if (!result.recovered) {
                 const logs = await listTaskLogs(task.id);
                 if (request === detailRequestRef.current) {
                     setTaskLogs(logs);
-                    message.info(/^(failed|cancelled|canceled|expired)$/i.test(result.providerStatus) ? "原任务已确认失败，详情可在日志中查看" : "原任务仍在处理中，请稍后再取回结果");
+                    message.info(result.task.stage === "provider_failed" ? "原任务已确认失败，详情可在日志中查看" : "原任务仍在处理中，请稍后再取回结果");
                 }
                 return;
             }
-            if (request === detailRequestRef.current) setDetailTask(result.task);
-            setTasks((items) => items.map((item) => (item.id === task.id ? { ...item, ...result.task } : item)));
             await syncGenerationTaskToCanvasStore(result.task);
             const logs = await listTaskLogs(task.id).catch(() => undefined);
             if (logs && request === detailRequestRef.current) setTaskLogs(logs);
-            void loadTasks(false);
-            if (request === detailRequestRef.current) message.success("视频已取回，未重新生成");
+            if (request === detailRequestRef.current) message.success("原任务作品已取回");
         } catch (error) {
             if (request === detailRequestRef.current) message.error(getErrorMessage(error, "查询上游任务失败"));
         } finally {
@@ -430,7 +453,9 @@ export default function TasksPage() {
                         metadata: { videoEditOperation: values.operation },
                     },
                 });
+                taskLoadGateRef.current.begin();
                 setTasks((items) => [task, ...items]);
+                refreshTasksRef.current();
             }
             setStatusFilter("active");
             setPage(1);
@@ -444,6 +469,20 @@ export default function TasksPage() {
         }
     };
 
+    const startTask = () => localMode ? navigate(ROUTES.create) : setCreateOpen(true);
+    const clearExtraFilters = () => {
+        setProjectFilter("all");
+        setKindFilter("all");
+        setModelFilter("all");
+        setPage(1);
+    };
+    const resetFilters = () => {
+        clearExtraFilters();
+        setKeyword("");
+        setStatusFilter("all");
+    };
+    const startTaskLabel = localMode ? "开始创作" : "新建任务";
+
     return (
         <>
             <CollectionPage
@@ -453,16 +492,14 @@ export default function TasksPage() {
                 actions={
                     <>
                         <Button icon={<ScrollText className="size-3.5" />} onClick={() => navigate(ROUTES.logs)}>请求日志</Button>
-                        <Button type="primary" icon={<Plus className="size-3.5" />} onClick={() => localMode ? navigate(ROUTES.create) : setCreateOpen(true)}>
-                            {localMode ? "开始创作" : "新建任务"}
-                        </Button>
+                        {tasks.length > 0 ? <Button type="primary" icon={<Plus className="size-3.5" />} onClick={startTask}>{startTaskLabel}</Button> : null}
                     </>
                 }
                 toolbar={
                     <CollectionToolbar
                         label="任务筛选"
-                        active={Boolean(keyword || projectFilter !== "all" || kindFilter !== "all" || modelFilter !== "all" || statusFilter !== "all")}
-                        onReset={() => { setKeyword(""); setProjectFilter("all"); setKindFilter("all"); setModelFilter("all"); setStatusFilter("all"); setPage(1); }}
+                        active={filtersActive}
+                        onReset={resetFilters}
                         trailing={<CollectionIconButton icon={<Layers className="size-4" aria-hidden="true" />} label="按画布分组" active={groupEnabled} pressed={groupEnabled} onClick={() => changeGroupEnabled(!groupEnabled)} />}
                     >
                         <FilterChips<TaskStatusFilter>
@@ -477,14 +514,14 @@ export default function TasksPage() {
                             ]}
                         />
                         <CollectionFilterButton
-                            count={[projectFilter, kindFilter, modelFilter].filter((value) => value !== "all").length}
-                            onClear={() => { setProjectFilter("all"); setKindFilter("all"); setModelFilter("all"); setPage(1); }}
+                            count={extraFilterCount}
+                            onClear={clearExtraFilters}
                         >
                             <CollectionFilterField label="画布">
                                 <Select aria-label="画布" value={projectFilter} onChange={(value) => { setProjectFilter(value); setPage(1); }} options={[{ label: "全部画布", value: "all" }, ...projectOptions]} />
                             </CollectionFilterField>
                             <CollectionFilterField label="类型">
-                                <Select aria-label="任务类型" value={kindFilter} onChange={(value) => { setKindFilter(value as TaskKindFilter); setPage(1); }} options={[{ label: "全部类型", value: "all" }, { label: "文本", value: "text" }, { label: "图片", value: "image" }, { label: "视频", value: "video" }]} />
+                                <Select aria-label="任务类型" value={kindFilter} onChange={(value) => { setKindFilter(value as TaskKindFilter); setPage(1); }} options={[{ label: "全部类型", value: "all" }, { label: "文本", value: "text" }, { label: "图片", value: "image" }, { label: "视频", value: "video" }, { label: "音频", value: "audio" }]} />
                             </CollectionFilterField>
                             <CollectionFilterField label="模型">
                                 <Select aria-label="模型" value={modelFilter} onChange={(value) => { setModelFilter(value); setPage(1); }} options={[{ label: "全部模型", value: "all" }, ...modelOptions.map((model) => ({ label: model, value: model }))]} />
@@ -496,7 +533,7 @@ export default function TasksPage() {
                 footer={<PaginationBar current={page} pageSize={pageSize} total={filteredTasks.length} pageSizeOptions={[20, 50, 100]} onChange={(nextPage, nextPageSize) => { setPage(nextPageSize !== pageSize ? 1 : nextPage); setPageSize(nextPageSize); }} />}
             >
                 <div className="collection-content task-collection-content">
-                    {tasksIncomplete ? <Alert type="warning" showIcon title="任务状态未完整同步" description="部分任务查询失败。当前显示的任务数量与状态可能不完整，请刷新重试。" /> : null}
+                    {tasksIncomplete && visibleTasks.length > 0 ? <Alert type="warning" showIcon title="任务状态未完整同步" description="部分任务查询失败。当前显示的任务数量与状态可能不完整。" action={<Button size="small" onClick={() => refreshTasksRef.current()}>重新加载</Button>} /> : null}
                     {loading && !tasks.length ? <WorkspaceLoadingState label="正在加载任务" /> : null}
                     {!loading || tasks.length ? (
                         visibleTasks.length ? (
@@ -514,12 +551,16 @@ export default function TasksPage() {
                             ) : (
                                 <div className="task-record-list">{visibleTasks.map(renderTaskRow)}</div>
                             )
+                        ) : filtersActive ? (
+                            <WorkspaceState compact title="没有符合条件的任务" description="调整或清除筛选条件后再查看。" action={<Button onClick={resetFilters}>重置所有筛选</Button>} />
+                        ) : tasksIncomplete ? (
+                            <WorkspaceErrorState compact title="暂时无法确认任务状态" description="任务查询失败，暂时没有可显示的记录。" onRetry={() => refreshTasksRef.current(true)} />
                         ) : (
                             <WorkspaceState
                                 compact
-                                title={tasksIncomplete ? "暂时无法确认任务状态" : taskEmptyState(statusFilter).title}
-                                description={tasksIncomplete ? "任务查询失败，暂时没有可显示的记录。请刷新重试。" : taskEmptyState(statusFilter).description}
-                                action={<Button className="library-primary-action" type="primary" icon={<Plus className="size-3.5" />} onClick={() => localMode ? navigate(ROUTES.create) : setCreateOpen(true)}>{localMode ? "开始创作" : "新建任务"}</Button>}
+                                title="还没有任务"
+                                description="新提交的生成会在这里显示状态和实时进度。"
+                                action={<Button className="library-primary-action" type="primary" icon={<Plus className="size-3.5" />} onClick={startTask}>{startTaskLabel}</Button>}
                             />
                         )
                     ) : null}
@@ -561,7 +602,7 @@ export default function TasksPage() {
                         </div>
                         <div className="flex flex-wrap justify-end gap-2">
                             {generationTaskNeedsDeliveryRecovery(detailTask) ? <Button type="primary" icon={<RefreshCw className="size-4" />} loading={actingId === detailTask.id} onClick={() => void recoverDelivery(detailTask)}>重新保存作品</Button> : null}
-                            {canQueryProviderTask(detailTask) ? <Button icon={<RefreshCw className="size-4" />} loading={actingId === detailTask.id} onClick={() => void queryProviderTask(detailTask)}>取回结果</Button> : null}
+                            {canRetrieveProviderResult(detailTask) ? <Button icon={<RefreshCw className="size-4" />} loading={actingId === detailTask.id} onClick={() => void queryProviderTask(detailTask)}>重新获取结果</Button> : null}
                             {isTaskFailed(detailTask) ? <Button icon={<Bug className="size-4" />} onClick={() => navigate(settingsPath("diagnostics", { taskId: detailTask.id, projectId: detailTask.projectId }))}>导出诊断包</Button> : null}
                         </div>
                         {detailTask.error || isTaskFailed(detailTask) ? (
@@ -605,10 +646,6 @@ export default function TasksPage() {
     );
 }
 
-function canQueryProviderTask(task: GenerationTask) {
-    return task.status === "failed" && (task.type.startsWith("canvas_video") || task.type.startsWith("video_")) && Boolean(task.providerRequestId);
-}
-
 function TaskResultMedia({ value, taskType }: { value?: string; taskType: string }) {
     const urls = resultMediaUrls(value);
     if (!urls.length) return null;
@@ -648,7 +685,7 @@ function resultMediaUrls(value?: string) {
         if (typeof item === "string") {
             const isInlineMedia = /^(data:image\/|data:video\/)/.test(item);
             const isMediaPath = /\.(png|jpe?g|webp|gif|avif|mp4|webm|mov)(?:$|\?)/i.test(item);
-            const isNamedMediaUrl = /^(https?:|blob:)/.test(item) && /(url|image|video|result|output|media)/i.test(key);
+            const isNamedMediaUrl = (/^(https?:|blob:)/.test(item) || Boolean(ownedResourceIdFromMediaRef(undefined, item))) && /(url|image|video|result|output|media)/i.test(key);
             if ((isInlineMedia || isMediaPath || isNamedMediaUrl) && !urls.includes(item)) urls.push(item);
             return;
         }
@@ -678,13 +715,6 @@ function groupTasksByCanvas(tasks: GenerationTask[], canvasById: Map<string, { t
         group.tasks.push(task);
     }
     return groups;
-}
-
-function taskEmptyState(status: TaskStatusFilter) {
-    if (status === "all") return { title: "还没有任务", description: "新提交的生成会在这里显示状态和实时进度。" };
-    if (status === "active") return { title: "没有运行中的任务", description: "新提交的生成会在这里显示排队状态和实时进度。" };
-    if (status === "succeeded") return { title: "还没有已完成任务", description: "生成成功后，结果预览和执行记录会保留在这里。" };
-    return { title: "没有失败或取消的任务", description: "失败或取消的生成会出现在这里，并提供原因和可用操作。" };
 }
 
 function formatDate(value?: string) {

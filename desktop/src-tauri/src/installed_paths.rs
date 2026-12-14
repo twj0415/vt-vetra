@@ -20,5 +20,6 @@ pub(crate) fn resolve(app: &AppHandle) -> Result<StartupPaths, Box<dyn std::erro
         config_root,
         profile,
         storage_targets: None,
+        portable: install_dir.join(".vetra-portable").is_file(),
     })
 }

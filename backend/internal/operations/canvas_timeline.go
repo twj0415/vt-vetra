@@ -9,14 +9,15 @@ import (
 
 func registerCanvasTimelineOps(r *Registry) {
 	r.Register(Op{ReplaySafe: true, AssistantCanvas: true, ID: "canvas.timeline.update", Summary: "修改当前画布时间线（裁剪、顺序、音量、字幕；仅用已关联素材，带 revision CAS）", Scope: ScopeCanvas,
-		Params: json.RawMessage(`{"type":"object","properties":{"canvasId":{"type":"string"},"expectedRevision":{"type":"integer","minimum":0},"timeline":{"type":"object","description":"时间线 v2；时间均为毫秒。所有可见 video/image 片段按 startMs 播放且不可重叠（跨轨也一样）；空隙补黑。音频、字幕可与视觉重叠。仅使用当前画布已关联的素材或已保存时间线中的资源。","properties":{"version":{"type":"integer","enum":[2]},"durationMs":{"type":"integer","minimum":0},"tracks":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"kind":{"type":"string","enum":["video","audio","subtitle","text","image"]},"visible":{"type":"boolean"},"muted":{"type":"boolean"}},"required":["id","kind"]}},"clips":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"kind":{"type":"string","enum":["video","image","audio","subtitle"]},"nodeId":{"type":"string","description":"媒体片段对应当前画布节点；字幕无需 nodeId"},"directMedia":{"type":"object","description":"也可引用当前画布已关联的资源；不能传路径或任意 URL","properties":{"id":{"type":"string"},"assetId":{"type":"string"},"kind":{"type":"string","enum":["video","image","audio"]},"storageKey":{"type":"string","description":"resource:资源ID"}},"required":["id","kind","storageKey"]},"trackId":{"type":"string"},"startMs":{"type":"integer","minimum":0},"durationMs":{"type":"integer","minimum":1,"description":"播放及裁剪长度；sourceStartMs + durationMs 不得超过素材时长（静态图片除外）"},"sourceStartMs":{"type":"integer","minimum":0,"description":"媒体裁剪起点；默认 0"},"volume":{"type":"number","minimum":0,"description":"默认 1；0 为静音"},"fadeInMs":{"type":"integer","minimum":0,"description":"音频淡入时长；不改变画面"},"fadeOutMs":{"type":"integer","minimum":0,"description":"音频淡出时长；不改变画面"},"text":{"type":"string","description":"字幕内容；仅 kind=subtitle 使用"}},"required":["id","kind","trackId","startMs","durationMs"]}}},"required":["version","tracks","clips","durationMs"]}},"required":["canvasId","expectedRevision","timeline"]}`), Handler: opCanvasTimelineUpdate})
+		Params: json.RawMessage(`{"type":"object","properties":{"canvasId":{"type":"string"},"expectedRevision":{"type":"integer","minimum":0},"writeBaselines":{"type":"object","additionalProperties":{"type":"string"}},"timeline":{"type":"object","description":"时间线 v2；时间均为毫秒。所有可见 video/image 片段按 startMs 播放且不可重叠（跨轨也一样）；空隙补黑。音频、字幕可与视觉重叠。仅使用当前画布已关联的素材或已保存时间线中的资源。","properties":{"version":{"type":"integer","enum":[2]},"durationMs":{"type":"integer","minimum":0},"tracks":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"kind":{"type":"string","enum":["video","audio","subtitle","text","image"]},"visible":{"type":"boolean"},"muted":{"type":"boolean"}},"required":["id","kind"]}},"clips":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"kind":{"type":"string","enum":["video","image","audio","subtitle"]},"nodeId":{"type":"string","description":"媒体片段对应当前画布节点；字幕无需 nodeId"},"directMedia":{"type":"object","description":"也可引用当前画布已关联的资源；不能传路径或任意 URL","properties":{"id":{"type":"string"},"assetId":{"type":"string"},"kind":{"type":"string","enum":["video","image","audio"]},"storageKey":{"type":"string","description":"resource:资源ID"}},"required":["id","kind","storageKey"]},"trackId":{"type":"string"},"startMs":{"type":"integer","minimum":0},"durationMs":{"type":"integer","minimum":1,"description":"播放及裁剪长度；sourceStartMs + durationMs 不得超过素材时长（静态图片除外）"},"sourceStartMs":{"type":"integer","minimum":0,"description":"媒体裁剪起点；默认 0"},"volume":{"type":"number","minimum":0,"description":"默认 1；0 为静音"},"fadeInMs":{"type":"integer","minimum":0,"description":"音频淡入时长；不改变画面"},"fadeOutMs":{"type":"integer","minimum":0,"description":"音频淡出时长；不改变画面"},"text":{"type":"string","description":"字幕内容；仅 kind=subtitle 使用"}},"required":["id","kind","trackId","startMs","durationMs"]}}},"required":["version","tracks","clips","durationMs"]}},"required":["canvasId","expectedRevision","timeline"]}`), Handler: opCanvasTimelineUpdate})
 }
 
 func opCanvasTimelineUpdate(ctx *Context, params json.RawMessage) (any, error) {
 	var args struct {
-		CanvasID         string          `json:"canvasId"`
-		ExpectedRevision *int64          `json:"expectedRevision"`
-		Timeline         editing.Project `json:"timeline"`
+		CanvasID         string            `json:"canvasId"`
+		ExpectedRevision *int64            `json:"expectedRevision"`
+		WriteBaselines   map[string]string `json:"writeBaselines"`
+		Timeline         editing.Project   `json:"timeline"`
 	}
 	if err := decodeParams(params, &args); err != nil {
 		return nil, err
@@ -34,7 +35,16 @@ func opCanvasTimelineUpdate(ctx *Context, params json.RawMessage) (any, error) {
 	}
 	revision := canvasRevision(doc)
 	if revision != *args.ExpectedRevision {
-		return nil, Conflict("revision_conflict", "画布已经变化，请重新读取", map[string]any{"currentRevision": revision})
+		if ctx.WriteBaselineKeys == nil {
+			return nil, Conflict("revision_conflict", "时间线写入缺少原值基线，请重新读取画布", map[string]any{"currentRevision": revision})
+		}
+		revision, err = checkCanvasWriteRevision(*args.ExpectedRevision, doc, args.WriteBaselines, []string{"timeline.bound_sources"}, map[string]any{"field": "timeline.sources"})
+		if err != nil {
+			return nil, err
+		}
+	}
+	if len(args.WriteBaselines) > 0 && ctx.WriteBaselineKeys == nil {
+		return nil, Conflict("revision_conflict", "时间线写入缺少原值基线，请重新读取画布", map[string]any{"field": "timeline"})
 	}
 	sources, err := timelineSources(ctx, doc, &args.Timeline)
 	if err != nil {
@@ -57,11 +67,15 @@ func opCanvasTimelineUpdate(ctx *Context, params json.RawMessage) (any, error) {
 	if err != nil {
 		return nil, AsError(err)
 	}
-	summary, _, err := ctx.Domain.CommitUserCanvasDocument(ctx.UserID, args.CanvasID, *args.ExpectedRevision, encoded)
+	summary, _, err := ctx.Domain.CommitUserCanvasDocument(ctx.UserID, args.CanvasID, revision, encoded)
 	if err != nil {
 		return nil, mapDomainError(err)
 	}
-	return map[string]any{"canvasId": args.CanvasID, "revision": summary.Revision, "timelineUpdated": true}, nil
+	result := map[string]any{"canvasId": args.CanvasID, "revision": summary.Revision, "timelineUpdated": true}
+	if revision != *args.ExpectedRevision {
+		result["previousRevision"] = revision
+	}
+	return result, nil
 }
 
 func timelineSources(ctx *Context, doc map[string]any, project *editing.Project) ([]editing.SourceMeta, error) {

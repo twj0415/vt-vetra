@@ -17,14 +17,14 @@ import { buildTextRewritePrompt } from "@/lib/prompts";
 import { resolveCanvasStyleExecution } from "@/lib/canvas/canvas-style-execution";
 import { canvasReferenceImageDimensions, followsReferenceImageSize, referenceImageSizeSelection } from "@/lib/canvas/canvas-reference-image-size";
 import { generationErrorMessage } from "@/lib/generation-error";
-import { navigateToSettings } from "@/lib/settings-navigation";
+import { canvasGenerationConfigIssueNode, clearCanvasGenerationConfigIssue } from "@/lib/canvas/canvas-generation-config-issue";
 import { modelCompatibilityError, modelGroupReferenceLimits, modelPromptLengthError, modelRequestOptions, type ModelRequirements } from "@/lib/model-selection";
 import type { Skill } from "@/services/api/skills";
 import { skillRuntime } from "@/services/skill-runtime";
 import { recordDiagnosticEvent } from "@/services/diagnostics/client-diagnostics";
 import { findGenerationTaskByOperation, waitForGenerationTask, type GenerationTask } from "@/services/api/task-center";
 import { assertUserScope, captureUserScope } from "@/lib/user-scope-guard";
-import { useConfigStore, useEffectiveConfig, resolveModelRequestConfig } from "@/stores/use-config-store";
+import { generationConfigIssue, useConfigStore, useEffectiveConfig, resolveModelRequestConfig } from "@/stores/use-config-store";
 import { seedanceReferenceRatioWarning } from "@/lib/seedance-channel-warning";
 import type { Asset } from "@/stores/use-asset-store";
 import { CanvasNodeType, type CanvasConnection, type CanvasNodeData } from "@/types/canvas";
@@ -136,6 +136,15 @@ export function useCanvasGenerationExecutor({
                         diagnostic(error instanceof Error && error.name === "CanvasPreparationTimeoutError" ? "generation_preflight_timeout" : "generation_preflight_failed", "error", errText);
                         message.error(errText);
                     };
+                    const checkModelConfig = (config: ReturnType<typeof buildConfirmedGenerationConfig>) => {
+                        if (isAiConfigReady(config, config.model)) return true;
+                        const issue = generationConfigIssue(config, config.model);
+                        diagnostic("generation_config_missing", "warning", issue?.reason);
+                        if (issue) {
+                            setNodes(current => current.map(node => node.id === nodeId ? canvasGenerationConfigIssueNode(node, issue) : node));
+                        }
+                        return false;
+                    };
                     try {
                         controller.signal.throwIfAborted();
                         const frozen = structuredClone(options?.confirmedInputs ?? { nodes: nodesRef.current, connections: connectionsRef.current, config: effectiveConfig, assets, skills: addedSkills });
@@ -203,11 +212,8 @@ export function useCanvasGenerationExecutor({
                                 }),
                             );
                         }
-                        if (!isAiConfigReady(generationConfig, generationConfig.model)) {
-                            diagnostic("generation_config_missing", "warning");
-                            navigateToSettings({ continueCreation: true });
-                            return;
-                        }
+                        if (!checkModelConfig(generationConfig)) return;
+                        if (sourceNode?.metadata?.generationConfigIssue) setNodes(current => current.map(node => node.id === nodeId ? clearCanvasGenerationConfigIssue(node) : node));
 
                         const sourceTextContent = sourceNode?.type === CanvasNodeType.Text ? sourceNode.metadata?.content?.trim() || "" : "";
                         const editingTextNode = mode === "text" && Boolean(sourceTextContent);
@@ -247,6 +253,7 @@ export function useCanvasGenerationExecutor({
                             }
                             generationConfig = buildConfirmedGenerationConfig(inputConfig, sourceNode, mode, requirements, options?.confirmedModelKey);
                             selectedModel = generationConfig.model;
+                            if (!checkModelConfig(generationConfig)) return;
                             const compatibilityError = usesWorkflowProvider ? "" : modelCompatibilityError(generationConfig, generationConfig.model, requirements);
                             if (compatibilityError) throw new Error(`当前模型无法支持这组输入和参数：${compatibilityError}`);
                             const referenceLimits = usesWorkflowProvider ? undefined : modelGroupReferenceLimits(inputConfig, generationConfig.model, mode, requirements);
@@ -258,6 +265,7 @@ export function useCanvasGenerationExecutor({
                             }
                             generationConfig = buildConfirmedGenerationConfig(inputConfig, sourceNode, mode, hydratedRequirements, options?.confirmedModelKey);
                             selectedModel = generationConfig.model;
+                            if (!checkModelConfig(generationConfig)) return;
                             const hydratedCompatibilityError = usesWorkflowProvider ? "" : modelCompatibilityError(generationConfig, generationConfig.model, hydratedRequirements);
                             if (hydratedCompatibilityError) throw new Error(`当前模型无法支持这组输入和参数：${hydratedCompatibilityError}`);
                         } catch (error) {

@@ -49,9 +49,19 @@ const GENERIC_SERVICE_REASONS = new Set(['internal', 'internal_error', 'unavaila
 
 // 局部写入：模型从同一份旧版本并行发出的几次写入，可以接到本轮自己的最新版本上。
 // canvas.document.commit 提交的是整份文档，旧版本的整份文档会覆盖本轮刚写的内容，所以不改写。
-const REBASABLE_WRITES = new Set(['canvas.nodes.create', 'canvas.node.configure', 'canvas.edge.create', CANVAS_NODE_UPDATE, STORYBOARD_ROW_UPDATE]);
+const REBASABLE_WRITES = new Set(['canvas.nodes.create', 'canvas.node.configure', 'canvas.edge.create', CANVAS_NODE_UPDATE, STORYBOARD_ROW_UPDATE,
+  'canvas.node.bind_asset', 'canvas.node.move', 'canvas.node.delete', 'canvas.edge.delete', 'canvas.script.rows.append',
+  'canvas.script.row.remove', 'canvas.timeline.update']);
 const REVIEWABLE_WRITES = new Set([CANVAS_NODE_UPDATE, STORYBOARD_ROW_UPDATE]);
 const NODE_FIELD_WRITES = new Set([CANVAS_NODE_UPDATE, 'canvas.node.configure']);
+
+function rememberCanvasWriteBaselines(turn, result) {
+  if (!result?.canvasId || !Number.isSafeInteger(result?.canvas?.revision)) return;
+  turn.canvasWriteBaselines ||= {};
+  turn.canvasWriteBaselines[result.canvasId] = result.writeBaselines || {};
+  turn.canvasBaselineRevisions ||= {};
+  turn.canvasBaselineRevisions[result.canvasId] = result.canvas.revision;
+}
 
 function rememberNodeFields(turn, canvasId, revision, nodes) {
   if (!canvasId || !Number.isSafeInteger(revision) || !nodes) return;
@@ -170,6 +180,7 @@ export function createOperationBridge({
         const params = { ...(args || {}) };
         const readView = descriptor.id === 'canvas.get' ? params.readView : undefined;
         if (descriptor.id === 'canvas.get') delete params.readView;
+        params.canvasId ||= canvasId;
         delete params.operationId;
         delete params.opId;
         delete params.fieldBaselines;
@@ -221,6 +232,11 @@ export function createOperationBridge({
             }
             const rebased = prior ? prior.sentRevision : rebaseOntoWriteChain(turn, params.canvasId, params.expectedRevision);
             const fields = NODE_FIELD_WRITES.has(descriptor.id) ? Object.keys(params.patch || {}) : [];
+            const baselineRevision = turn.canvasBaselineRevisions?.[params.canvasId];
+            const canvasBaselines = prior ? prior.writeBaselines : baselineRevision === params.expectedRevision ? turn.canvasWriteBaselines?.[params.canvasId] : undefined;
+            if (!prior && baselineRevision === params.expectedRevision && turn.canvasWriteBaselines?.[params.canvasId] && !canvasBaselines) {
+              throw Object.assign(new Error('revision_conflict: 画布基线不可用，请重新读取画布后继续。'), { reason: 'revision_conflict' });
+            }
             if (!prior && fields.length && turn.writeRequests.some(item => item.canvasId === params.canvasId &&
                 item.nodeId === params.nodeId && item.conflictFields?.some(field => fields.includes(field)))) {
               throw Object.assign(new Error('node_field_conflict_already_reported: 目标字段已有新值，本轮已停止写入该字段，请让用户确认。'), { reason: 'node_field_conflict_already_reported' });
@@ -237,6 +253,7 @@ export function createOperationBridge({
             if (!writeRequest) {
               writeRequest = { opId, opID: descriptor.id, canvasId: params.canvasId, expectedRevision: params.expectedRevision, sentRevision: rebased };
               if (baselines) writeRequest.fieldBaselines = baselines;
+              if (canvasBaselines) writeRequest.writeBaselines = canvasBaselines;
               if (fields.length) writeRequest.nodeId = params.nodeId;
               if (!baselines && descriptor.id === 'canvas.node.configure') {
                 for (const creation of turn.writeRequests) {
@@ -260,13 +277,32 @@ export function createOperationBridge({
           // tool must reuse that revision, even after this turn's chain advances.
           if (chainWrite && generation.persistEffects) await generation.persistEffects();
           assertToolGeneration(generation, descriptor, signal);
-          const wireParams = writeRequest?.fieldBaselines
-            ? { ...params, fieldBaselines: writeRequest.fieldBaselines }
-            : writeRequest?.configurationBaseline ? { ...params, configurationBaseline: writeRequest.configurationBaseline } : params;
+          const wireParams = { ...params,
+            ...(writeRequest?.fieldBaselines ? { fieldBaselines: writeRequest.fieldBaselines } : {}),
+            ...(writeRequest?.writeBaselines ? { writeBaselines: writeRequest.writeBaselines } : {}),
+            ...(writeRequest?.configurationBaseline ? { configurationBaseline: writeRequest.configurationBaseline } : {}),
+          };
           const data = await opsRequest('POST', `/ops/${descriptor.id}`, { opId, params: wireParams }, signal, turn.turnId);
           const rebaseNote = rebasedFrom === undefined ? {} : { rebasedFrom };
           log.push({ toolCallId: toolCallId || null, tool: descriptor.id, args: params, isError: false, readOnly: descriptor.readOnly, ms: Date.now() - started, replayed: !!data?.replayed, ...rebaseNote });
           const result = data?.result;
+          if (descriptor.id === 'canvas.get') {
+            rememberCanvasWriteBaselines(turn, result);
+            if (result?.nodeFieldBaselines) {
+              rememberNodeFields(turn, result.canvasId, result.canvas?.revision, result.nodeFieldBaselines);
+              delete result.nodeFieldBaselines;
+            }
+            await generation.persistEffects?.();
+          }
+          if (result?.writeBaselines && typeof result.canvasId === 'string') {
+            if (result.canvas) rememberCanvasWriteBaselines(turn, result);
+            else {
+              turn.canvasWriteBaselines ||= {};
+              turn.canvasWriteBaselines[result.canvasId] = result.writeBaselines;
+              turn.canvasBaselineRevisions ||= {};
+              turn.canvasBaselineRevisions[result.canvasId] = result.revision;
+            }
+          }
           if (result?.nodeFieldBaselines) {
             rememberNodeFields(turn, result.canvasId, result.canvas?.revision ?? result.revision, result.nodeFieldBaselines);
             delete result.nodeFieldBaselines;

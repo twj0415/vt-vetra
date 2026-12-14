@@ -2,7 +2,7 @@ import { useState, type CSSProperties } from "react";
 import { Button } from "antd";
 import { GenerationFailureDialog } from "@/components/generation/generation-failure-dialog";
 import { explainGenerationTaskFailure, generationTaskRetryBlockReason } from "@/lib/generation-task-error";
-import { generationStateActionLabel, generationStateView, type GenerationStateView } from "@/lib/generation-state-view";
+import { generationStateActionLabel, generationStateActionName, generationStateView, type GenerationStateView } from "@/lib/generation-state-view";
 import type { GenerationTask } from "@/services/api/task-center";
 import { creationMediaRatio, creationTaskState } from "./creation-media-state";
 
@@ -14,11 +14,12 @@ export function CreationTaskStatus({ task, view, elapsed, busy = false, error, o
     const [open, setOpen] = useState(false);
     const { context, explanation } = explainGenerationTaskFailure(task);
     const action = view.action;
+    const actionLabel = action === "retrieve" ? generationStateActionName(view) : generationStateActionLabel(view);
     const edit = action === "edit_prompt" || action === "edit_settings" || action === "edit_input" || action === "edit_references";
     const retry = action === "retry" || action === "retry_failed";
     const run = retry ? (!generationTaskRetryBlockReason(task) ? onRetry : undefined)
         : action === "save" || action === "reload" ? onDelivery
-        : action === "verify" || action === "reread" || action === "reconnect" ? onRefresh
+        : action === "retrieve" || action === "verify" || action === "reread" || action === "reconnect" ? onRefresh
         : edit ? onEdit : action === "check_channel" ? onCheckChannel : undefined;
     const statusDescription = view.group === "running"
         ? view.description.split(" · ").filter(item => !/^(已用|已等)\s/.test(item)).join(" · ")
@@ -29,7 +30,7 @@ export function CreationTaskStatus({ task, view, elapsed, busy = false, error, o
             <div className="creation-media-status-overlay" role={view.group === "failed" ? "alert" : "status"}>
                 <span>{mediaTitle}</span>
                 {view.action || view.group !== "running" ? <div className="creation-task-status-actions" aria-label="任务操作">
-                    <Button type={run ? "default" : "text"} size="small" loading={Boolean(run && busy)} disabled={Boolean(run && busy)} onClick={run || (() => setOpen(true))}>{run ? generationStateActionLabel(view) : "查看详情"}</Button>
+                    <Button type={run ? "default" : "text"} size="small" loading={Boolean(run && busy)} disabled={Boolean(run && busy)} onClick={run || (() => setOpen(true))}>{run ? actionLabel : "查看详情"}</Button>
                     {run ? <Button type="text" size="small" onClick={() => setOpen(true)}>查看详情</Button> : null}
                 </div> : null}
             </div>
@@ -44,7 +45,7 @@ export function CreationTaskStatus({ task, view, elapsed, busy = false, error, o
         </div>
         {statusDescription ? <p className="creation-task-status-description">{statusDescription}</p> : null}
         {view.action || view.group !== "running" ? <div className="creation-task-status-actions">
-            <Button type="text" size="small" loading={Boolean(run && busy)} disabled={Boolean(run && busy)} onClick={run || (() => setOpen(true))}>{run ? generationStateActionLabel(view) : "详情"}</Button>
+            <Button type="text" size="small" loading={Boolean(run && busy)} disabled={Boolean(run && busy)} onClick={run || (() => setOpen(true))}>{run ? actionLabel : "详情"}</Button>
             {run ? <Button type="text" size="small" onClick={() => setOpen(true)}>详情</Button> : null}
         </div> : null}
         {error ? <p className="creation-chat-error" role="alert">{error}</p> : null}

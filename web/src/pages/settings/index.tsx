@@ -50,6 +50,7 @@ function SettingsContent() {
     const effectiveConfig = useEffectiveConfig();
     const updateConfig = useConfigStore((state) => state.updateConfig);
     const shouldPromptContinue = searchParams.get("continue") === "1";
+    const requestedChannelId = searchParams.get("channelId") || undefined;
     const userChannels = config.channels.filter((channel) => channel.scope !== "system");
     const nativeStorage = Boolean(getDesktopStorageBinding());
 
@@ -70,7 +71,8 @@ function SettingsContent() {
 
     const finishConfig = async () => {
         if (finishing) return;
-        const invalidChannel = customChannelsEnabled ? userChannels.find((channel) => channelValidationError(channel)) : undefined;
+        const targetChannel = requestedChannelId ? userChannels.find(channel => channel.id === requestedChannelId) : undefined;
+        const invalidChannel = customChannelsEnabled ? (targetChannel ? [targetChannel] : userChannels).find(channel => channelValidationError(channel)) : undefined;
         if (invalidChannel) {
             selectSection("channels");
             message.warning(`${invalidChannel.name || DEFAULT_NAMES.channel}：${channelValidationError(invalidChannel)}`);
@@ -126,7 +128,7 @@ function SettingsContent() {
             children: <div className="settings-pane settings-models-pane">
                 <div className="settings-card-stack">
                     <section className="settings-section settings-card settings-models-card" aria-label="模型渠道配置">
-                        <ChannelSettingsPane />
+                        <ChannelSettingsPane requestedChannelId={requestedChannelId} />
                     </section>
                 </div>
             </div>,

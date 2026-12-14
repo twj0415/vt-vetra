@@ -31,7 +31,7 @@ func RegisterDefaultOps(r *Registry) {
 	registerCanvasRenderOps(r)
 	registerCanvasNodeConfigureOps(r)
 	r.Register(Op{AssistantCanvas: true, ID: "canvas.get", Summary: "读取指定画布的完整内容（节点与连线）", ReadOnly: true, Scope: ScopeCanvas,
-		Params:  json.RawMessage(`{"type":"object","properties":{"canvasId":{"type":"string"}},"required":["canvasId"]}`),
+		Params:  json.RawMessage(`{"type":"object","properties":{"canvasId":{"type":"string"},"writeBaselines":{"type":"object","additionalProperties":{"type":"string"}}},"required":["canvasId"]}`),
 		Handler: opCanvasGet})
 	r.Register(Op{ID: "canvas.search", Summary: "按关键字分页搜索工作区内的画布", ReadOnly: true, Scope: ScopeWorkspaceRead,
 		Params:  json.RawMessage(`{"type":"object","properties":{"page":{"type":"integer"},"pageSize":{"type":"integer"},"query":{"type":"string"},"canvasId":{"type":"string"},"sort":{"type":"string"}}}`),
@@ -48,10 +48,10 @@ func RegisterDefaultOps(r *Registry) {
 		Handler: opCanvasNodeUpdate})
 	creatableTypes, _ := json.Marshal(canvas.CreatableAgentNodeTypes())
 	r.Register(Op{ReplaySafe: true, AssistantCanvas: true, ID: "canvas.nodes.create", Summary: "在画布上批量创建节点（整批校验，带 revision CAS）；回执给出每个节点的实际位置和尺寸", Scope: ScopeCanvas,
-		Params:  json.RawMessage(fmt.Sprintf(`{"type":"object","properties":{"canvasId":{"type":"string"},"expectedRevision":{"type":"integer"},"nodes":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"object","properties":{"title":{"type":"string"},"type":{"type":"string","enum":%s,"description":"排版剧本或分镜内容用 markdown，纯文本用 text。专用分镜脚本节点目前只支持编辑已有节点。"},"prompt":{"type":"string"},"position":{"type":"object","description":"可选；节点左上角的画布坐标，与 canvas.get 里节点的 position 同一坐标系。不填时排在现有节点右侧","properties":{"x":{"type":"number"},"y":{"type":"number"}},"required":["x","y"],"additionalProperties":false}},"required":["title","type"]}}},"required":["canvasId","nodes","expectedRevision"]}`, creatableTypes)),
+		Params:  json.RawMessage(fmt.Sprintf(`{"type":"object","properties":{"canvasId":{"type":"string"},"expectedRevision":{"type":"integer"},"writeBaselines":{"type":"object","additionalProperties":{"type":"string"}},"nodes":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"object","properties":{"title":{"type":"string"},"type":{"type":"string","enum":%s,"description":"排版剧本或分镜内容用 markdown，纯文本用 text。专用分镜脚本节点目前只支持编辑已有节点。"},"prompt":{"type":"string"},"position":{"type":"object","description":"可选；节点左上角的画布坐标，与 canvas.get 里节点的 position 同一坐标系。不填时排在现有节点右侧","properties":{"x":{"type":"number"},"y":{"type":"number"}},"required":["x","y"],"additionalProperties":false}},"required":["title","type"]}}},"required":["canvasId","nodes","expectedRevision"]}`, creatableTypes)),
 		Handler: opCanvasNodesCreate})
 	r.Register(Op{ReplaySafe: true, AssistantCanvas: true, ID: "canvas.edge.create", Summary: "连接两个节点（重复连接幂等返回）", Scope: ScopeCanvas,
-		Params:  json.RawMessage(`{"type":"object","properties":{"canvasId":{"type":"string"},"fromNodeId":{"type":"string"},"toNodeId":{"type":"string"},"expectedRevision":{"type":"integer"}},"required":["canvasId","fromNodeId","toNodeId","expectedRevision"]}`),
+		Params:  json.RawMessage(`{"type":"object","properties":{"canvasId":{"type":"string"},"fromNodeId":{"type":"string"},"toNodeId":{"type":"string"},"expectedRevision":{"type":"integer"},"writeBaselines":{"type":"object","additionalProperties":{"type":"string"}}},"required":["canvasId","fromNodeId","toNodeId","expectedRevision"]}`),
 		Handler: opCanvasEdgeCreate})
 	// 分镜脚本节点的行级写入：行 ID 与镜号由服务端分配，字段白名单见 canvas.StoryboardRowDraft。
 	r.Register(Op{ReplaySafe: true, AssistantCanvas: true, ID: "canvas.script.rows.append", Summary: "向分镜脚本节点批量追加分镜行（行 ID 与镜号由服务端分配，行结构对齐界面默认值）", Scope: ScopeCanvas,
@@ -231,6 +231,7 @@ func opCanvasGet(ctx *Context, params json.RawMessage) (any, error) {
 			}
 		}
 		result["nodeFieldBaselines"] = baselines
+		result["writeBaselines"] = canvasWriteBaselines(doc)
 	}
 	return result, nil
 }
@@ -397,6 +398,7 @@ func opCanvasNodeUpdate(ctx *Context, params json.RawMessage) (any, error) {
 		NodeID           string            `json:"nodeId"`
 		ExpectedRevision int64             `json:"expectedRevision"`
 		FieldBaselines   map[string]string `json:"fieldBaselines"`
+		WriteBaselines   map[string]string `json:"writeBaselines"`
 		Patch            struct {
 			Title   *string `json:"title"`
 			Prompt  *string `json:"prompt"`
@@ -423,7 +425,7 @@ func opCanvasNodeUpdate(ctx *Context, params json.RawMessage) (any, error) {
 		return nil, InvalidArg("empty_patch", "patch 至少要有一个字段")
 	}
 	writeRevision := args.ExpectedRevision
-	if len(args.FieldBaselines) != 0 {
+	if len(args.FieldBaselines) != 0 || len(args.WriteBaselines) != 0 {
 		if !ctx.Caller.assistantSchema() || writeRevision <= 0 {
 			return nil, InvalidArg("invalid_params", "字段基线需要助手身份和有效画布版本")
 		}
@@ -431,9 +433,23 @@ func opCanvasNodeUpdate(ctx *Context, params json.RawMessage) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		writeRevision = canvasRevision(doc)
-		if err := verifyCanvasNodeFieldBaselines(findDocNode(doc, args.NodeID), args.NodeID, writeRevision, args.ExpectedRevision, patch, args.FieldBaselines); err != nil {
-			return nil, err
+		if len(args.FieldBaselines) != 0 {
+			writeRevision = canvasRevision(doc)
+			if err := verifyCanvasNodeFieldBaselines(findDocNode(doc, args.NodeID), args.NodeID, writeRevision, args.ExpectedRevision, patch, args.FieldBaselines); err != nil {
+				return nil, err
+			}
+		} else {
+			if ctx.WriteBaselineKeys == nil {
+				return nil, Conflict("revision_conflict", "画布写入缺少字段基线，请重新读取画布", map[string]any{"nodeId": args.NodeID})
+			}
+			keys := make([]string, 0, len(patch))
+			for field := range patch {
+				keys = append(keys, "node.field:"+args.NodeID+":"+field)
+			}
+			writeRevision, err = checkCanvasWriteRevision(args.ExpectedRevision, doc, args.WriteBaselines, keys, map[string]any{"nodeId": args.NodeID})
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
 	if _, err := ctx.Domain.UpdateUserCanvasNodeFields(ctx.UserID, args.CanvasID, args.NodeID, patch, writeRevision); err != nil {
@@ -446,8 +462,9 @@ func opCanvasNodeUpdate(ctx *Context, params json.RawMessage) (any, error) {
 
 func opCanvasNodesCreate(ctx *Context, params json.RawMessage) (any, error) {
 	var args struct {
-		CanvasID         string `json:"canvasId"`
-		ExpectedRevision int64  `json:"expectedRevision"`
+		CanvasID         string            `json:"canvasId"`
+		ExpectedRevision int64             `json:"expectedRevision"`
+		WriteBaselines   map[string]string `json:"writeBaselines"`
 		Nodes            []struct {
 			Title    string `json:"title"`
 			Type     string `json:"type"`
@@ -486,17 +503,21 @@ func opCanvasNodesCreate(ctx *Context, params json.RawMessage) (any, error) {
 	}
 	writeRevision := args.ExpectedRevision
 	if ctx.Caller.assistantSchema() && autoPlace && writeRevision > 0 {
-		doc, err := ctx.Domain.UserCanvasProject(ctx.UserID, args.CanvasID)
+		raw, err := ctx.Domain.UserCanvasProject(ctx.UserID, args.CanvasID)
 		if err != nil {
 			return nil, mapDomainError(err)
 		}
-		var current struct {
-			Revision int64 `json:"revision"`
-		}
-		if err := json.Unmarshal(doc, &current); err != nil {
+		var current map[string]any
+		if err := json.Unmarshal(raw, &current); err != nil {
 			return nil, AsError(err)
 		}
-		writeRevision = max(writeRevision, current.Revision)
+		currentRevision := canvasRevision(current)
+		if currentRevision != writeRevision {
+			// Auto-placement only appends new nodes. Recompute positions against the
+			// latest document so unrelated edits do not block the append. Explicit
+			// coordinates continue to use the strict revision check above.
+			writeRevision = currentRevision
+		}
 	}
 	_, createdNodes, err := ctx.Domain.CreateUserCanvasNodes(ctx.UserID, args.CanvasID, drafts, writeRevision)
 	if err != nil {
@@ -568,10 +589,11 @@ func opCanvasDocumentCommit(ctx *Context, params json.RawMessage) (any, error) {
 
 func opCanvasEdgeCreate(ctx *Context, params json.RawMessage) (any, error) {
 	var args struct {
-		CanvasID         string `json:"canvasId"`
-		FromNodeID       string `json:"fromNodeId"`
-		ToNodeID         string `json:"toNodeId"`
-		ExpectedRevision int64  `json:"expectedRevision"`
+		CanvasID         string            `json:"canvasId"`
+		FromNodeID       string            `json:"fromNodeId"`
+		ToNodeID         string            `json:"toNodeId"`
+		ExpectedRevision int64             `json:"expectedRevision"`
+		WriteBaselines   map[string]string `json:"writeBaselines"`
 	}
 	if err := decodeParams(params, &args); err != nil {
 		return nil, err
@@ -582,14 +604,30 @@ func opCanvasEdgeCreate(ctx *Context, params json.RawMessage) (any, error) {
 	if args.FromNodeID == args.ToNodeID {
 		return nil, InvalidArg("self_loop", "不能把节点连接到自身")
 	}
-	summary, err := ctx.Domain.ConnectUserCanvasNodesAtRevision(ctx.UserID, args.CanvasID, args.FromNodeID, args.ToNodeID, args.ExpectedRevision)
+	writeRevision := args.ExpectedRevision
+	if len(args.WriteBaselines) > 0 {
+		doc, err := readCanvasWriteDocument(ctx, args.CanvasID)
+		if err != nil {
+			return nil, err
+		}
+		writeRevision, err = checkCanvasWriteRevision(args.ExpectedRevision, doc, args.WriteBaselines,
+			[]string{"node.exists:" + args.FromNodeID, "node.exists:" + args.ToNodeID}, map[string]any{"nodeIds": []string{args.FromNodeID, args.ToNodeID}})
+		if err != nil {
+			return nil, err
+		}
+	}
+	summary, err := ctx.Domain.ConnectUserCanvasNodesAtRevision(ctx.UserID, args.CanvasID, args.FromNodeID, args.ToNodeID, writeRevision)
 	if err != nil {
 		return nil, mapDomainError(err)
 	}
-	created := summary.Revision != args.ExpectedRevision
+	created := summary.Revision != writeRevision
 	return canvasWriteResult(ctx, args.CanvasID, func(doc map[string]any) map[string]any {
-		return map[string]any{"canvasId": args.CanvasID, "duplicate": !created, "revision": summary.Revision,
+		result := map[string]any{"canvasId": args.CanvasID, "duplicate": !created, "revision": summary.Revision,
 			"edgeId": findDocEdgeID(doc, args.FromNodeID, args.ToNodeID), "created": created}
+		if writeRevision != args.ExpectedRevision {
+			result["previousRevision"] = writeRevision
+		}
+		return result
 	})
 }
 
@@ -600,6 +638,9 @@ func canvasWriteResult(ctx *Context, canvasID string, build func(doc map[string]
 	}
 	payload := build(doc)
 	payload["revision"] = canvasRevision(doc)
+	if ctx.Caller.assistantSchema() {
+		payload["writeBaselines"] = canvasWriteBaselines(doc)
+	}
 	return payload, nil
 }
 

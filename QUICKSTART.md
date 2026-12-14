@@ -30,7 +30,7 @@
 
 ## 本地开发
 
-首次从源码启动前，请准备 Bun 和其他 Windows 桌面开发工具。以下命令都在 CMD 中运行。[准备开发环境](docs/desktop-local-development.md#准备开发环境)
+首次从源码启动需要 WebView2、Node.js 24、Bun、Go 1.25 或更新版、Rust MSVC 工具链、x64 MSVC 和 Windows SDK，以及兼容 UCRT 的 GCC 和 binutils。以下命令都在 CMD 中运行。[准备开发环境](docs/desktop-local-development.md#准备开发环境)
 
 **1. 先安装 Bun**
 
@@ -51,9 +51,10 @@ winget install --id Oven-sh.Bun --exact --source winget --scope user
 在 CMD 中切换到项目根目录，运行以下命令。
 
 ```cmd
+.\desktop\start-dev.cmd -CheckOnly -Verbose
 .\desktop\start-dev.cmd
 ```
 
-只检查开发工具可运行 `.\desktop\start-dev.cmd -CheckOnly`。便携工具链的配置见[准备开发环境](docs/desktop-local-development.md#准备开发环境)。
+第一条命令检查开发工具。通过后运行第二条，等待 Vetra 窗口打开。脚本会生成官方协议插件。便携工具链和视频转码所需的媒体工具见[桌面开发说明](docs/desktop-local-development.md#启动桌面开发版)。
 
 [工具链与本地验证](docs/desktop-local-development.md) · [构建与发布](docs/desktop-release.md)

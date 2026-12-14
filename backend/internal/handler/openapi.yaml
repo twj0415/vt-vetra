@@ -1401,6 +1401,8 @@ paths:
           $ref: "#/components/responses/Envelope"
         "404":
           description: 任务不存在或无权访问
+        "500":
+          $ref: "#/components/responses/Error"
   /tasks/{id}/recover-delivery:
     post:
       tags: [tasks]
@@ -1424,7 +1426,7 @@ paths:
     post:
       tags: [tasks]
       summary: 查询并取回失败任务的原有结果
-      description: 校验归属、failed 状态、原供应商任务 ID 及查询协议，仅查询已有视频或声明式异步图片任务，不重新提交生成。data 包含 task、providerStatus、recovered；仍在处理时 recovered=false，成功后通过既有交付流程保存资源。缺少上游 ID 或不支持查询的协议拒绝恢复。并发恢复通过租约互斥。
+      description: 校验归属、failed 状态、原供应商任务 ID 及查询协议，仅查询已有视频或声明式异步图片任务，不重新提交生成。data 包含 task、providerStatus、recovered；仍在处理时 recovered=false，成功后通过既有交付流程保存资源，明确终态失败更新为 provider_failed。任务详情和列表的 canQueryProviderResult 指示可查询能力。缺少上游 ID 或不支持查询的协议拒绝恢复。并发恢复通过租约互斥。
       parameters:
         - in: path
           name: id

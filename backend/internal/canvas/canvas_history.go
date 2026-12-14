@@ -130,6 +130,14 @@ func canvasHistoryContent(raw json.RawMessage) ([]byte, error) {
 	for _, key := range []string{"revision", "updatedAt", "createdAt", "viewport", "remoteContentHash"} {
 		delete(payload, key)
 	}
+	if nodes, ok := payload["nodes"].([]any); ok {
+		for _, rawNode := range nodes {
+			if node, ok := rawNode.(map[string]any); ok {
+				delete(node, "createdAt")
+				delete(node, "updatedAt")
+			}
+		}
+	}
 	return json.Marshal(payload)
 }
 

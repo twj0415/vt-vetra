@@ -86,9 +86,9 @@ describe("按轮改动摘要", () => {
     });
 
     test("只报告真实落地的对象", () => {
-        expect(assistantChangeSummary(change({ createdNodeIds: ["a", "b", "c"], createdEdgeIds: ["e1", "e2"] }))).toBe("新建 3 个节点，连了 2 条线");
-        expect(assistantChangeSummary(change({ updatedNodeIds: ["a", "b"] }))).toBe("修改 2 个节点");
-        expect(assistantChangeSummary(change({ timelineUpdated: true }))).toBe("修改时间线");
+        expect(assistantChangeSummary(change({ createdNodeIds: ["a", "b", "c"], createdEdgeIds: ["e1", "e2"] }))).toBe("已新建 3 个节点，连接 2 条线");
+        expect(assistantChangeSummary(change({ updatedNodeIds: ["a", "b"] }))).toBe("已修改 2 个节点");
+        expect(assistantChangeSummary(change({ timelineUpdated: true }))).toBe("已修改时间线");
         expect(assistantChangeSummary(change({ timelineUpdated: false }))).toBeNull();
     });
 
@@ -108,7 +108,7 @@ describe("按轮改动摘要", () => {
         expect(assistantChangedNodeIds(change({ updatedNodeIds: ["gone", "kept"], deletedNodeIds: ["gone"] }))).toEqual(["kept"]);
         expect(assistantChangeSummary(change({ revisionAfter: 0, canvasChanges: [
             { ...change({ documentUpdated: true }), canvasId: "other", operationIds: ["op3"] },
-        ] }))).toBe("修改了 1 个画布，修改画布内容");
+        ] }))).toBe("已修改画布内容");
     });
 
     test("定位的对象包含新建和被改过的，且不重复", () => {

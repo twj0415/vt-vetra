@@ -170,7 +170,8 @@ struct StartupPaths {
     config_root: PathBuf,
     profile: PathBuf,
     storage_targets: Option<PathBuf>,
-
+    #[cfg(feature = "windows-release")]
+    portable: bool,
 }
 
 #[cfg(not(feature = "windows-release"))]
@@ -217,7 +218,6 @@ fn fixture_paths() -> Option<StartupPaths> {
                 config_root: workspace,
                 profile,
                 storage_targets,
-
             });
         }
     }
@@ -269,7 +269,8 @@ fn main() {
                 config_root,
                 profile,
                 storage_targets,
-
+                #[cfg(feature = "windows-release")]
+                portable,
             } = paths;
             let origin = workspace_document_url();
             let runtime = tauri::async_runtime::handle();
@@ -328,6 +329,7 @@ fn main() {
                     .parent()
                     .expect("profile has parent")
                     .join("updates"),
+                portable,
             )?;
             #[cfg(feature = "workspace")]
             let startup_theme = workspace_bridge::read_startup_theme(&theme_file);
@@ -369,6 +371,8 @@ fn main() {
                     .decorations(!cfg!(all(windows, feature = "workspace")))
                     .data_directory(profile)
                     .drag_and_drop(false)
+                    // Let WebView2 deliver HTML5 file drops to the workspace.
+                    .disable_drag_drop_handler()
                     .on_navigation(move |url| is_workspace_document(url, &origin));
             #[cfg(all(windows, feature = "workspace"))]
             let builder = {

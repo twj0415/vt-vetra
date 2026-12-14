@@ -12,6 +12,7 @@ export type CanvasSidePanelActions = {
     renameNode: (nodeId: string, title: string) => void;
     retryNode: (node: CanvasNodeData) => void;
     reloadNodeResource: (node: CanvasNodeData) => void;
+    retrieveProviderResult?: (node: CanvasNodeData) => void;
     openNodeTaskDetails: (node: CanvasNodeData) => void;
     cancelNodeTask: (node: CanvasNodeData) => void;
     cancelTask: (task: GenerationTask) => void;

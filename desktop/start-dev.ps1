@@ -3,6 +3,7 @@
 param(
     [guid] $TestSessionId = [guid]::Empty,
     [string] $MediaArchive = $env:VETRA_DESKTOP_DEV_MEDIA_ARCHIVE,
+    [switch] $WithMedia,
     [switch] $CheckOnly
 )
 
@@ -313,8 +314,13 @@ $vite = $null
 $desktop = $null
 $sessionLock = $null
 $desktopLog = Join-Path $fixture 'desktop.log'
+# Allow time for the editor save gate, followed by the sidecar drain and reap.
+$desktopCloseTimeoutMs = 45000
 function Start-Desktop {
-    Start-Process -FilePath $desktopExe -WorkingDirectory $fixture -PassThru -WindowStyle Normal -RedirectStandardError $desktopLog -ArgumentList ('--fixture-root "' + $fixture + '"')
+    $process = Start-Process -FilePath $desktopExe -WorkingDirectory $fixture -PassThru -WindowStyle Normal -RedirectStandardError $desktopLog -ArgumentList ('--fixture-root "' + $fixture + '"')
+    # Keep the handle open so Windows PowerShell can read ExitCode after exit.
+    [void]$process.Handle
+    return $process
 }
 
 function Wait-DesktopReady([Diagnostics.Process] $Process) {
@@ -336,16 +342,22 @@ try {
     } catch [IO.IOException] {
         throw "无法锁定开发工作区，请检查是否已有开发会话。$($_.Exception.Message)"
     }
+    Write-Host '正在准备官方协议插件。'
+    & (Join-Path $repo 'scripts/package-official-plugins-windows.ps1') -PluginRoot (Join-Path $repo 'plugin-packages') -Destination (Join-Path $fixture 'plugin-packages')
     Prepare-DesktopAssistant
     $mediaRuntime = Join-Path $fixture 'media-runtime'
-    if (-not (Test-Path -LiteralPath $mediaRuntime -PathType Container)) {
+    if (($WithMedia -or $MediaArchive) -and -not (Test-Path -LiteralPath $mediaRuntime -PathType Container)) {
         Write-Host '正在准备桌面视频处理工具。'
         & (Join-Path $repo 'scripts/package-media-runtime-windows.ps1') -Destination $mediaRuntime -ArchivePath $MediaArchive
     }
-    foreach ($tool in 'ffmpeg.exe', 'ffprobe.exe') {
-        if (-not (Test-Path -LiteralPath (Join-Path $mediaRuntime $tool) -PathType Leaf)) {
-            throw "桌面视频处理工具缺失。请移走不完整的目录后重试。目录 $mediaRuntime"
-        }
+    $missingMedia = @('ffmpeg.exe', 'ffprobe.exe' | Where-Object {
+        -not (Test-Path -LiteralPath (Join-Path $mediaRuntime $_) -PathType Leaf)
+    })
+    if ($missingMedia.Count -and ($WithMedia -or $MediaArchive)) {
+        throw "桌面视频处理工具缺失。请移走不完整的目录后重试。目录 $mediaRuntime"
+    }
+    if ($missingMedia.Count) {
+        Write-Warning '开发工作区未准备随包媒体工具。如需验证视频转码，请使用 -WithMedia 或 -MediaArchive 启动。'
     }
     Watch-DesktopSource $backend Go @('go.mod', 'go.sum')
     Watch-DesktopSource (Join-Path $backend 'cmd') Go @('*.go') -Recursive
@@ -372,6 +384,7 @@ try {
         RedirectStandardError = $viteErrors
     }
     $vite = Start-Process @viteLaunch
+    [void]$vite.Handle
     $deadline = [DateTime]::UtcNow.AddSeconds(30)
     do {
         if ($vite.HasExited) { throw (Get-ViteExitMessage $vite.ExitCode) }
@@ -415,7 +428,7 @@ try {
             continue
         }
         if ($desktop.HasExited -or $vite.HasExited) { break }
-        if (-not $desktop.CloseMainWindow() -or -not $desktop.WaitForExit(10000)) {
+        if (-not $desktop.CloseMainWindow() -or -not $desktop.WaitForExit($desktopCloseTimeoutMs)) {
             Write-Host '桌面窗口尚未完成退出。处理窗口中的提示后，可保存源码再次触发重启。' -ForegroundColor Yellow
             $retryComponents = @($components)
             continue
@@ -438,7 +451,7 @@ try {
         if ($null -eq $child) { continue }
         try {
             if (-not $child.HasExited) {
-                $closed = $child -eq $desktop -and $child.CloseMainWindow() -and $child.WaitForExit(5000)
+                $closed = $child -eq $desktop -and $child.CloseMainWindow() -and $child.WaitForExit($desktopCloseTimeoutMs)
                 if (-not $closed -and -not $child.HasExited) {
                     & "$env:SystemRoot\System32\taskkill.exe" /PID $child.Id /T /F | Out-Null
                     [void]$child.WaitForExit(5000)

@@ -87,6 +87,7 @@ winget install --id Oven-sh.Bun --exact --source winget --scope user
 安装 Bun 和其他开发工具后，重新打开 CMD。在仓库根目录运行以下命令。
 
 ```cmd
+.\desktop\start-dev.cmd -CheckOnly -Verbose
 .\desktop\start-dev.cmd
 ```
 
@@ -94,7 +95,9 @@ winget install --id Oven-sh.Bun --exact --source winget --scope user
 
 工具缺失或不可用时，脚本用红色列出对应工具，用黄色提示安装后关闭并重新打开 CMD。只检查工具并查看检测详情可运行 `.\desktop\start-dev.cmd -CheckOnly -Verbose`。
 
-脚本准备依赖并打开原生窗口。Vite 使用 `127.0.0.1:1420`，前端保存后热更新，Go 或 Rust 源码保存后会重新构建。关闭桌面窗口或按 `Ctrl+C` 结束会话。需要生成开发版使用的协议插件时，见[插件打包命令](desktop-release.md#构建与安装验收)。
+脚本准备依赖，在开发目录内生成官方协议插件，并打开原生窗口。Vite 使用 `127.0.0.1:1420`，前端保存后热更新，Go 或 Rust 源码保存后会重新构建。关闭桌面窗口或按 `Ctrl+C` 结束会话。
+
+需要随包 FFmpeg 和 FFprobe 时，用 `.\desktop\start-dev.cmd -WithMedia` 下载并校验媒体工具，或用 `-MediaArchive "归档完整路径"` 指定已有的 FFmpeg 8.0.1 归档。普通启动会复用此开发工作区已经准备好的媒体工具。
 
 ## 桌面构建与验证
 

@@ -1,5 +1,6 @@
 import { explainGenerationError, explainStoredFailure, type GenerationFailureContext } from "@/lib/generation-error";
 import type { GenerationTask } from "@/services/api/task-center";
+import { canRetrieveProviderResult } from "@/lib/generation-task-display";
 
 export function generationTaskFailureContext(task: GenerationTask): GenerationFailureContext {
     return {
@@ -30,6 +31,7 @@ export function generationTaskCancellationPending(task: { status: string } & Par
 
 /** Manual resubmission is distinct from transport retry and result delivery. */
 export function generationTaskRetryBlockReason(task: GenerationTask, explanation = explainGenerationTaskFailure(task).explanation): string | undefined {
+    if (canRetrieveProviderResult(task)) return "请先重新获取原任务结果。";
     if (task.state === "awaiting_confirmation" || task.stage === "submission_unknown") return "提交结果尚未确认，请先核对原任务，暂勿重新提交。";
     if (task.state === "status_unavailable") return "暂时无法确认任务状态，请先重新读取原任务。";
     if (task.status === "succeeded" || task.outputs?.some(output => output.providerArtifactRef || output.resourceId || output.materializedAssetId)) return "原任务已有生成结果，请先取回结果或恢复保存，无需重新生成。";

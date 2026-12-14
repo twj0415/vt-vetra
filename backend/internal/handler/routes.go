@@ -162,7 +162,7 @@ func RegisterTaskRoutes(r *gin.RouterGroup, svc *app.Service, dependencies Runti
 		}
 		task, err := dependencies.Tasks.Get(user.ID, c.Param("id"))
 		if err != nil {
-			fail(c, http.StatusNotFound, err)
+			failService(c, err)
 			return
 		}
 		ok(c, task)

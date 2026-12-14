@@ -39,6 +39,11 @@ func TestCanvasSaveRevisionContract(t *testing.T) {
 	if saved.Revision != 2 || saved.UpdatedAt.Year() == 2099 {
 		t.Fatalf("invalid server metadata: %#v", saved)
 	}
+	noOp := json.RawMessage(`{"id":"canvas","revision":2,"title":"new","nodes":[{"id":"old","type":"text"},{"id":"video","type":"video"}],"updatedAt":"2099-01-01T00:00:00Z","remoteContentHash":"local-only","viewport":{"x":500,"y":10,"k":3}}`)
+	noOpSummary, err := svc.UpsertUserCanvasProject(actor.ID, noOp)
+	if err != nil || noOpSummary.Revision != 2 {
+		t.Fatalf("identical document must not advance revision: summary=%#v err=%v", noOpSummary, err)
+	}
 	_, err = svc.UpsertUserCanvasProject(actor.ID, update)
 	if !errors.As(err, &appError) || appError.Status != http.StatusConflict {
 		t.Fatalf("stale save = %v", err)

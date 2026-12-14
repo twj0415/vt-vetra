@@ -22,6 +22,10 @@ type Authorizer interface {
 	Visible(op *Op) bool
 }
 
+type DomainAuthorizer interface {
+	BindDomain(Domain, string, string) Authorizer
+}
+
 // Caller 是一次调用的能力身份。
 type Caller struct {
 	Kind     CallerKind

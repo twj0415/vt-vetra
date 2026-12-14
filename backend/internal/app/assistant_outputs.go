@@ -4,6 +4,7 @@ import (
 	"errors"
 
 	"infinite-canvas/backend/internal/assistantturns"
+	"infinite-canvas/backend/internal/kernel"
 	"infinite-canvas/backend/internal/model"
 
 	"gorm.io/gorm"
@@ -32,7 +33,8 @@ func (s *Service) verifiedAssistantOutputs(userID string, refs []assistantturns.
 	seen := map[string]bool{}
 	for _, ref := range refs {
 		task, err := s.Task(userID, ref.TaskID)
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+		var appErr *kernel.AppError
+		if errors.Is(err, gorm.ErrRecordNotFound) || errors.As(err, &appErr) && appErr.Status == 404 {
 			continue
 		}
 		if err != nil {

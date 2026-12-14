@@ -7,6 +7,8 @@ import { CachedResourceImage } from "@/components/cached-resource-image";
 import { generationDeliveryProgressView } from "@/lib/generation-delivery-progress";
 import { CanvasNodeStateCard } from "./canvas-node-state-card";
 import { canvasNodeStateView } from "@/lib/canvas/canvas-node-state-view";
+import { canvasGenerationConfigIssueTitle } from "@/lib/canvas/canvas-generation-config-issue";
+import { navigateToSettings } from "@/lib/settings-navigation";
 import { generationStateActionLabel, generationStateView, type GenerationStateView } from "@/lib/generation-state-view";
 import { generationProgressDisplay, trackGenerationProgressChange, type GenerationProgressRecord } from "@/lib/generation-task-display";
 import { canvasRichTextHTML } from "@/lib/canvas/canvas-rich-text";
@@ -81,6 +83,21 @@ export type CanvasNodeContentProps = {
 
 export function CanvasNodeContent(props: CanvasNodeContentProps) {
     if (props.node.metadata?.fileUpload) return <CanvasNodeStateCard node={props.node} theme={props.theme} scale={props.scale} view={canvasNodeStateView(props.node)!} handlers={{}} />;
+    const issue = props.node.metadata?.generationConfigIssue;
+    if (issue) {
+        if (props.node.metadata?.content || props.node.metadata?.storageKey || (props.renderNodeContent && (props.node.type === CanvasNodeType.Script || props.node.type === CanvasNodeType.BatchTable || props.node.type === CanvasNodeType.Config))) {
+            const metadata = { ...props.node.metadata, generationConfigIssue: undefined, status: "success" as const };
+            return <div className="relative size-full">
+                <CanvasNodeContent {...props} node={{ ...props.node, metadata }} />
+                <div className="canvas-batch-state" data-canvas-no-zoom>
+                    <GenerationStateLabel view={canvasNodeStateView(props.node)!} />
+                    <span role="alert">{canvasGenerationConfigIssueTitle(issue)}</span>
+                    <button type="button" onPointerDown={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); navigateToSettings({ continueCreation: true, channelId: issue.channelId }); }}>前往配置</button>
+                </div>
+            </div>;
+        }
+        return <ErrorContent node={props.node} theme={props.theme} scale={props.scale} onRetry={props.onRetry} onReloadResource={props.onReloadResource} onOpenTaskDetails={props.onOpenTaskDetails} />;
+    }
     // 图片、视频、音频沿用已有的轻量媒体渲染（缩略图、视口门控首帧），切档时不重新解码；
     // 其余节点在概览和缓冲档位只画外壳，避免文本排版、表格、沙箱 iframe 和每秒计时器。
     if (props.renderLOD && props.renderLOD !== "full" && !canvasNodeKeepsContentInLightLOD(props.node)) {

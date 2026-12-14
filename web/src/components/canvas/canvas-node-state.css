@@ -198,6 +198,8 @@
     .canvas-node-state-actions { margin-top: 2px; }
     .canvas-node-state-action { width: 28px; padding: 0; }
     .canvas-node-state-action > span { display: none; }
+    .canvas-node-state-action[data-action="check_channel"] { width: auto; padding: 0 var(--space-2); }
+    .canvas-node-state-action[data-action="check_channel"] > span { display: inline; }
     .canvas-node-state-badge { left: 8px; top: 8px; height: 20px; padding: 0 7px 0 6px; font-size: 10.5px; }
 }
 

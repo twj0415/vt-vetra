@@ -104,6 +104,7 @@ func (s *Service) attachTaskSummaryDeliveries(tasks []model.Task, summaries []Ta
 		if !ok {
 			continue
 		}
+		summaries[index].CanQueryProviderResult = s.canQueryProviderResult(task)
 		taskLoadErr := loadErr
 		if taskLoadErr == nil {
 			taskLoadErr = decodeErrs[task.ID]

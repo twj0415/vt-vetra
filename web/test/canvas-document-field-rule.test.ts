@@ -52,6 +52,13 @@ describe("sameCanvasDocument 的字段规则", () => {
         expect(sameCanvasDocument(project(), project({ revision: 99 }))).toBe(true);
     });
 
+    test("编辑器补记节点时间戳不会变成画布内容修改", () => {
+        const originalNode = { id: "n1", type: "text", title: "节点", position: { x: 0, y: 0 }, width: 100, height: 100, metadata: {} };
+        const timestampedNode = { ...originalNode, createdAt: "2026-12-11T09:39:30.380Z", updatedAt: "2026-12-11T09:39:30.380Z" };
+        expect(sameCanvasDocument(project({ nodes: [originalNode] }), project({ nodes: [timestampedNode] }))).toBe(true);
+        expect(sameCanvasContent(project({ nodes: [originalNode] }), project({ nodes: [timestampedNode] }))).toBe(true);
+    });
+
     test("外部写入的缺字段文档不会因为本机外观偏好或空默认值被判成有未确认编辑", () => {
         // 服务端/外部入口产出的画布可能完全没有外观、背景与会话数组。
         const external = { id: "c1", revision: 5, title: "画布", nodes: [], connections: [] } as unknown as CanvasProject;

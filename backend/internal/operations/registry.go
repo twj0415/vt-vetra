@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strings"
 
+	"gorm.io/gorm"
+
 	"infinite-canvas/backend/internal/assistant"
 )
 
@@ -20,12 +22,13 @@ const (
 
 // Context 是一次操作执行时可用的上下文。Domain 已经绑在当前事务上。
 type Context struct {
-	TurnID      string
-	OperationID string
-	Context     context.Context
-	UserID      string
-	Caller      Caller
-	Domain      Domain
+	TurnID            string
+	OperationID       string
+	Context           context.Context
+	UserID            string
+	Caller            Caller
+	Domain            Domain
+	WriteBaselineKeys []string
 }
 
 // Handler 实现一个操作；返回值必须是可 JSON 序列化的业务结果。
@@ -254,7 +257,7 @@ func (r *Registry) Execute(req Request) (Result, error) {
 	if op.ReadOnly && strings.TrimSpace(req.OpID) != "" {
 		return Result{}, InvalidArg("unexpected_op_id", "只读操作不支持 opId")
 	}
-	if caller.Scope != nil {
+	if caller.Scope != nil && op.ID != "canvas.node.bind_asset" {
 		if err := caller.Scope.Allows(op, params); err != nil {
 			return Result{}, err
 		}
@@ -280,9 +283,30 @@ func (r *Registry) Execute(req Request) (Result, error) {
 			return Result{}, InvalidArg("missing_turn_canvas", "助手写入必须指定当前画布")
 		}
 	}
-	outcome, err := r.store.RunDomain(runCtx, RunRequest{UserID: req.UserID, OpID: opID, Op: op.ID,
-		PayloadHash: canonicalHash, AlternatePayloadHash: alternateHash, TurnID: req.TurnID, CanvasID: target.CanvasID, ConversationWrite: op.Scope == ScopeConversation}, r.binder, func(domain Domain) ([]byte, error) {
-		execCtx := &Context{Context: runCtx, UserID: req.UserID, Caller: caller, Domain: domain, OperationID: opID, TurnID: req.TurnID}
+	request := RunRequest{UserID: req.UserID, OpID: opID, Op: op.ID, PayloadHash: canonicalHash,
+		AlternatePayloadHash: alternateHash, TurnID: req.TurnID, CanvasID: target.CanvasID, ConversationWrite: op.Scope == ScopeConversation}
+	if caller.Scope != nil {
+		if binder, ok := caller.Scope.(DomainAuthorizer); ok {
+			request.Authorize = func(tx *gorm.DB) error {
+				bound := binder.BindDomain(r.binder.BindDomain(tx), req.UserID, target.CanvasID)
+				return bound.Allows(op, params)
+			}
+		}
+	}
+	outcome, err := r.store.RunDomain(runCtx, request, r.binder, func(domain Domain) ([]byte, error) {
+		var baselineParams struct {
+			WriteBaselines map[string]string `json:"writeBaselines"`
+		}
+		_ = json.Unmarshal(params, &baselineParams)
+		baselineKeys := make([]string, 0, len(baselineParams.WriteBaselines))
+		for key := range baselineParams.WriteBaselines {
+			baselineKeys = append(baselineKeys, key)
+		}
+		boundCaller := caller
+		if binder, ok := caller.Scope.(DomainAuthorizer); ok {
+			boundCaller.Scope = binder.BindDomain(domain, req.UserID, target.CanvasID)
+		}
+		execCtx := &Context{Context: runCtx, UserID: req.UserID, Caller: boundCaller, Domain: domain, OperationID: opID, TurnID: req.TurnID, WriteBaselineKeys: baselineKeys}
 		value, runErr := op.Handler(execCtx, params)
 		if runErr != nil {
 			return nil, AsError(runErr)

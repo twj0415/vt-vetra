@@ -75,6 +75,14 @@ describe("manual channel protocol defaults", () => {
         expect(ensureModelProfilesWithUiDefaults(["minimax-m2"], undefined)).toEqual([expect.objectContaining({ model: "minimax-m2", capability: "text", protocol: "chat-completion" })]);
     });
 
+    test("MiniMax H3 model names identify video while other MiniMax text models stay text", () => {
+        for (const model of ["MiniMax-H3", "MiniMax-H3-Max"]) {
+            expect(inferProtocolCapabilityFromModel(model)).toBe("video");
+            expect(ensureModelProfilesWithUiDefaults([model], undefined)).toEqual([expect.objectContaining({ model, capability: "video", protocol: undefined })]);
+        }
+        expect(inferProtocolCapabilityFromModel("minimax-m2")).toBe("text");
+    });
+
     test("explicit capability is kept when protocol is missing", () => {
         const profiles = ensureModelProfilesWithUiDefaults(["custom-voice"], [{ model: "custom-voice", capability: "audio" }]);
         expect(profiles).toEqual([expect.objectContaining({ model: "custom-voice", capability: "audio", protocol: "openai-audio" })]);

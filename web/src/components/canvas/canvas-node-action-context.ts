@@ -27,6 +27,7 @@ export type CanvasNodeActionContextValue = {
     openVideoSegment?: (node: CanvasNodeData) => void;
     /** 选中节点并打开它的提示词面板；失败状态的「修改提示词」「修改设置」用。 */
     openPromptPanel?: (node: CanvasNodeData) => void;
+    retrieveProviderResult?: (node: CanvasNodeData) => void;
 };
 
 export const CanvasNodeActionContext = createContext<CanvasNodeActionContextValue>({});

@@ -6,6 +6,8 @@ import type { CanvasTheme } from "@/lib/canvas-theme";
 import { generationStateActionLabel, generationStateActionName, type GenerationStateAction, type GenerationStateView } from "@/lib/generation-state-view";
 import { resolveCanvasNodeStateAction } from "@/lib/canvas/canvas-node-state-action";
 import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
+import { navigateToSettings } from "@/lib/settings-navigation";
+import { decodeChannelModel } from "@/stores/use-config-store";
 
 import { useCanvasNodeActions } from "./canvas-node-action-context";
 import "./canvas-node-state.css";
@@ -23,16 +25,18 @@ export type CanvasNodeStateHandlers = {
  * 内层按节点在屏幕上的大小排版（反向缩放），再用容器查询分完整、紧凑、极小三档。
  */
 export function CanvasNodeStateCard({ node, theme, view, scale = 1, handlers }: { node: CanvasNodeData; theme: CanvasTheme; view: GenerationStateView; scale?: number; handlers: CanvasNodeStateHandlers }) {
-    const { upload, openPromptPanel } = useCanvasNodeActions();
+    const { upload, openPromptPanel, retrieveProviderResult } = useCanvasNodeActions();
     const taskId = node.metadata?.taskId;
     const taskStatus = node.metadata?.taskStatus;
-    const openDetails = taskId && handlers.onOpenTaskDetails ? () => handlers.onOpenTaskDetails?.(node) : undefined;
+    const openDetails = (taskId || node.metadata?.taskClientOperationId) && handlers.onOpenTaskDetails ? () => handlers.onOpenTaskDetails?.(node) : undefined;
     const primary = resolveCanvasNodeStateAction(view.action, {
         retry: handlers.onRetry ? () => handlers.onRetry?.(node) : undefined,
         reload: handlers.onReloadResource ? () => handlers.onReloadResource?.(node) : undefined,
+        retrieve: retrieveProviderResult ? () => retrieveProviderResult(node) : undefined,
         details: openDetails,
         edit: openPromptPanel ? () => openPromptPanel(node) : undefined,
         upload: upload ? () => upload(node) : undefined,
+        checkChannel: view.action === "check_channel" ? () => navigateToSettings({ continueCreation: true, channelId: node.metadata?.generationConfigIssue ? node.metadata.generationConfigIssue.channelId : decodeChannelModel(node.metadata?.model || "")?.channelId }) : undefined,
     });
     const primaryView = primary ? (primary.action === view.action ? view : { action: primary.action }) : null;
     const primaryLabel = primaryView ? generationStateActionLabel(primaryView) : "";
@@ -88,7 +92,7 @@ export function CanvasNodeStateCard({ node, theme, view, scale = 1, handlers }: 
                     {primary || showDetailsLink ? (
                         <span className="canvas-node-state-actions">
                             {primary ? (
-                                <button type="button" className="canvas-node-state-action" data-emphasis={EMPHASIZED_ACTIONS.has(primary.action) ? "true" : undefined} aria-label={primaryName} title={primaryName} onPointerDown={stopCanvasPointer} onMouseDown={stopCanvasPointer} onClick={(event) => { event.stopPropagation(); primary.run(); }}>
+                                <button type="button" className="canvas-node-state-action" data-action={primary.action} data-emphasis={EMPHASIZED_ACTIONS.has(primary.action) ? "true" : undefined} aria-label={primaryName} title={primaryName} onPointerDown={stopCanvasPointer} onMouseDown={stopCanvasPointer} onClick={(event) => { event.stopPropagation(); primary.run(); }}>
                                     <ActionIcon action={primary.action} />
                                     <span>{primaryLabel}</span>
                                 </button>
@@ -119,11 +123,11 @@ export function CanvasNodeStateCard({ node, theme, view, scale = 1, handlers }: 
     );
 }
 
-const EMPHASIZED_ACTIONS = new Set<GenerationStateAction>(["retry", "retry_failed", "reload", "save", "history", "reupload"]);
+const EMPHASIZED_ACTIONS = new Set<GenerationStateAction>(["retry", "retry_failed", "retrieve", "reload", "save", "history", "reupload"]);
 
 function ActionIcon({ action }: { action: GenerationStateAction }) {
     const Icon: LucideIcon = action === "retry" || action === "retry_failed" ? RotateCcw
-        : action === "reload" ? Download
+        : action === "reload" || action === "retrieve" ? Download
         : action === "history" ? History
         : action === "save" ? Save
         : action === "verify" ? ScanSearch

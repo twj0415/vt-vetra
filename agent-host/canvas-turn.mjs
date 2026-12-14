@@ -11,7 +11,7 @@ export const SUPPORTED_APIS = ['openai-completions', 'openai-responses', 'anthro
 export function newTurnAccumulator() {
   return { turnId: '', seq: 0, toolSeq: 0, revisionBefore: 0, revisionAfter: 0,
     createdNodeIds: [], updatedNodeIds: [], createdEdgeIds: [], operationIds: [], proposals: [],
-    timelineUpdated: false, writeChains: [], writeRequests: [], nodeFieldSnapshots: [] };
+    timelineUpdated: false, writeChains: [], writeRequests: [], nodeFieldSnapshots: [], canvasWriteBaselines: {}, canvasBaselineRevisions: {} };
 }
 
 export function resetTurnAccumulator(turn, revisionBefore, turnId = '') {
@@ -35,6 +35,8 @@ export function resetTurnAccumulator(turn, revisionBefore, turnId = '') {
   turn.writeChains = [];
   turn.writeRequests = [];
   turn.nodeFieldSnapshots = [];
+  turn.canvasWriteBaselines = {};
+  turn.canvasBaselineRevisions = {};
   return turn;
 }
 

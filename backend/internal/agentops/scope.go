@@ -30,6 +30,17 @@ type AssistantScope struct {
 	ProjectReference func(kind, id string) error // Go-only DB resolver, never model supplied.
 }
 
+func (s *AssistantScope) BindDomain(domain operations.Domain, userID, canvasID string) operations.Authorizer {
+	if s == nil {
+		return s
+	}
+	bound := *s
+	bound.ProjectReference = func(kind, id string) error {
+		return domain.ValidateAgentProjectReference(userID, canvasID, kind, id)
+	}
+	return &bound
+}
+
 // Visible uses the same operation policy published to the official Pi host.
 func (s *AssistantScope) Visible(op *operations.Op) bool {
 	if s == nil {
@@ -201,3 +212,4 @@ func denied(message string) *Error {
 }
 
 var _ operations.Authorizer = (*AssistantScope)(nil)
+var _ operations.DomainAuthorizer = (*AssistantScope)(nil)

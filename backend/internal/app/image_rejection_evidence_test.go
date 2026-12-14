@@ -36,6 +36,10 @@ func TestCompleteHTTPRejectionEvidence(t *testing.T) {
 		{"conflict", providerHTTPError{StatusCode: 409}, false},
 		{"expired", providerHTTPError{StatusCode: 410}, false},
 		{"server-error", providerHTTPError{StatusCode: 500}, false},
+		{"model-rejected", providerHTTPError{StatusCode: 503, Body: `{"error":{"code":"model_not_found","message":"No available channel"}}`}, true},
+		{"model-rejected-with-task", providerHTTPError{StatusCode: 503, Body: `{"data":{"id":"existing-task"},"error":{"code":"model_not_found"}}`}, false},
+		{"model-rejected-replayed", providerHTTPError{StatusCode: 503, IdempotencyReplayed: true, Body: `{"error":{"code":"model_not_found"}}`}, false},
+		{"unstructured-model-error", providerHTTPError{StatusCode: 503, Body: `model not found`}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := definiteImageInputRejection(tc.err); got != tc.rejected {

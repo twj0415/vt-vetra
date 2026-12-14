@@ -164,6 +164,12 @@
         },
         "toNodeId": {
           "type": "string"
+        },
+        "writeBaselines": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
         }
       },
       "required": [
@@ -205,6 +211,12 @@
         "operationId": {
           "description": "调用方生成的稳定幂等键；重试同一操作必须复用同一个值，服务端据此回读原结果",
           "type": "string"
+        },
+        "writeBaselines": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
         }
       },
       "required": [
@@ -279,6 +291,12 @@
       "properties": {
         "canvasId": {
           "type": "string"
+        },
+        "writeBaselines": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
         }
       },
       "required": [
@@ -323,6 +341,12 @@
         "resourceId": {
           "description": "可省略；素材包含多个资源时必填，只能选择该素材已有资源",
           "type": "string"
+        },
+        "writeBaselines": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
         }
       },
       "required": [
@@ -453,6 +477,12 @@
             }
           },
           "type": "object"
+        },
+        "writeBaselines": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
         }
       },
       "required": [
@@ -495,6 +525,12 @@
         "operationId": {
           "description": "调用方生成的稳定幂等键；重试同一操作必须复用同一个值，服务端据此回读原结果",
           "type": "string"
+        },
+        "writeBaselines": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
         }
       },
       "required": [
@@ -550,6 +586,12 @@
             "x",
             "y"
           ],
+          "type": "object"
+        },
+        "writeBaselines": {
+          "additionalProperties": {
+            "type": "string"
+          },
           "type": "object"
         }
       },
@@ -689,6 +731,12 @@
         "operationId": {
           "description": "调用方生成的稳定幂等键；重试同一操作必须复用同一个值，服务端据此回读原结果",
           "type": "string"
+        },
+        "writeBaselines": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
         }
       },
       "required": [
@@ -737,6 +785,12 @@
           "maxItems": 32,
           "minItems": 1,
           "type": "array"
+        },
+        "writeBaselines": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
         }
       },
       "required": [
@@ -878,6 +932,12 @@
           "maxItems": 32,
           "minItems": 1,
           "type": "array"
+        },
+        "writeBaselines": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
         }
       },
       "required": [
@@ -1013,6 +1073,12 @@
           "maxItems": 32,
           "minItems": 1,
           "type": "array"
+        },
+        "writeBaselines": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
         }
       },
       "required": [
@@ -1328,6 +1394,12 @@
             "clips",
             "durationMs"
           ],
+          "type": "object"
+        },
+        "writeBaselines": {
+          "additionalProperties": {
+            "type": "string"
+          },
           "type": "object"
         }
       },

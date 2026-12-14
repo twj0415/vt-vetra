@@ -35,6 +35,11 @@ func registerCanvasNodeConfigureOps(r *Registry) {
 			"kind": map[string]any{"type": "string", "enum": []string{"image", "video", "audio"}}, "expectedRevision": map[string]any{"type": "integer", "minimum": 1},
 			"patch": map[string]any{"type": "object", "additionalProperties": false, "minProperties": 1, "properties": properties}},
 		"required": []string{"canvasId", "nodeId", "kind", "expectedRevision", "patch"}})
+	var schema map[string]any
+	_ = json.Unmarshal(params, &schema)
+	schemaProperties, _ := schema["properties"].(map[string]any)
+	schemaProperties["writeBaselines"] = map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}}
+	params, _ = json.Marshal(schema)
 	r.Register(Op{ReplaySafe: true, AssistantCanvas: true, ID: "canvas.node.configure", Summary: "设置已有媒体节点的生成草稿参数；不生成、不扣费，不改任务或现有成品", Scope: ScopeCanvas, Params: params, Handler: opCanvasNodeConfigure})
 }
 
@@ -47,11 +52,12 @@ func opCanvasNodeConfigure(ctx *Context, raw json.RawMessage) (any, error) {
 		Patch                 map[string]json.RawMessage `json:"patch"`
 		ConfigurationBaseline string                     `json:"configurationBaseline"`
 		FieldBaselines        map[string]string          `json:"fieldBaselines"`
+		WriteBaselines        map[string]string          `json:"writeBaselines"`
 	}
 	if err := decodeParams(raw, &args); err != nil {
 		return nil, err
 	}
-	if args.CanvasID == "" || args.NodeID == "" || args.ExpectedRevision <= 0 || len(args.Patch) == 0 {
+	if args.CanvasID == "" || args.NodeID == "" || args.ExpectedRevision < 0 || len(args.Patch) == 0 {
 		return nil, InvalidArg("invalid_params", "需要画布、节点、类型、当前版本和参数")
 	}
 	if !configurableMediaKind(args.Kind) {
@@ -66,7 +72,7 @@ func opCanvasNodeConfigure(ctx *Context, raw json.RawMessage) (any, error) {
 	}
 	node := findDocNode(doc, args.NodeID)
 	writeRevision := canvasRevision(doc)
-	if len(args.FieldBaselines) == 0 && writeRevision != args.ExpectedRevision {
+	if len(args.FieldBaselines) == 0 && len(args.WriteBaselines) == 0 && writeRevision != args.ExpectedRevision {
 		if writeRevision < args.ExpectedRevision || args.ConfigurationBaseline == "" || args.ConfigurationBaseline != mediaConfigurationBaseline(node) {
 			return nil, Conflict("revision_conflict", "画布已变化，请重新读取", map[string]any{"currentRevision": writeRevision})
 		}
@@ -99,6 +105,20 @@ func opCanvasNodeConfigure(ctx *Context, raw json.RawMessage) (any, error) {
 		if err := verifyCanvasNodeFieldBaselines(node, args.NodeID, writeRevision, args.ExpectedRevision, patch, args.FieldBaselines); err != nil {
 			return nil, err
 		}
+	} else if len(args.WriteBaselines) != 0 {
+		if ctx.WriteBaselineKeys == nil {
+			return nil, Conflict("revision_conflict", "画布写入缺少字段基线，请重新读取画布", map[string]any{"nodeId": args.NodeID})
+		}
+		keys := make([]string, 0, len(patch))
+		for field := range patch {
+			keys = append(keys, "node.field:"+args.NodeID+":"+field)
+		}
+		writeRevision, err = checkCanvasWriteRevision(args.ExpectedRevision, doc, args.WriteBaselines, keys, map[string]any{"nodeId": args.NodeID})
+		if err != nil {
+			return nil, err
+		}
+	} else if writeRevision != args.ExpectedRevision && args.ConfigurationBaseline == "" {
+		return nil, Conflict("revision_conflict", "媒体参数写入缺少字段基线，请重新读取画布", map[string]any{"currentRevision": writeRevision, "nodeId": args.NodeID})
 	}
 	if node == nil {
 		return nil, NotFound("node_not_found", "节点不在当前画布")

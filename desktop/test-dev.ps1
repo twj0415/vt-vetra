@@ -72,12 +72,12 @@ try {
         WorkingDirectory = $repo
         WindowStyle = 'Hidden'
         PassThru = $true
-        ArgumentList = @('/d', '/c', 'desktop\start-dev.cmd', '-TestSessionId', $id.ToString())
+        ArgumentList = @('/d', '/c', 'desktop\start-dev.cmd', '-TestSessionId', $id.ToString(), '-WithMedia')
         RedirectStandardOutput = Join-Path $fixture 'launcher.stdout.log'
         RedirectStandardError = $compilerLog
     }
     $launcher = Start-Process @launch
-    Wait-ForCondition '首次启动' { Test-DesktopReady } -Seconds 180
+    Wait-ForCondition '首次启动' { Test-DesktopReady } -Seconds 900
     $desktop = Get-DevProcess $desktopExe
     $sidecar = Get-DevProcess $sidecarExe
     $vitePid = (Get-NetTCPConnection -LocalPort 1420 -State Listen | Select-Object -First 1).OwningProcess
@@ -114,7 +114,7 @@ try {
     Write-Host 'Rust 文件变更后窗口已重启，期间 Vite 保持运行。'
 
     $desktop = Get-DevProcess $desktopExe
-    if (-not $desktop.CloseMainWindow() -or -not $launcher.WaitForExit(35000) -or $launcher.ExitCode -ne 0) {
+    if (-not $desktop.CloseMainWindow() -or -not $launcher.WaitForExit(50000) -or $launcher.ExitCode -ne 0) {
         throw "原生关窗后启动命令未正常退出。日志目录 $fixture"
     }
     if ((Get-DevProcess $sidecarExe) -or (Get-NetTCPConnection -LocalPort 1420 -State Listen -ErrorAction SilentlyContinue)) {
@@ -125,7 +125,7 @@ try {
     if ($launcher -and -not $launcher.HasExited) {
         $desktop = Get-DevProcess $desktopExe
         if ($desktop) { [void]$desktop.CloseMainWindow() }
-        if (-not $launcher.WaitForExit(10000)) {
+        if (-not $launcher.WaitForExit(50000)) {
             $launcher.Kill($true)
             [void]$launcher.WaitForExit(5000)
         }

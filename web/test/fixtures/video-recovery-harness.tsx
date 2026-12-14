@@ -20,7 +20,7 @@ function Harness() {
     useEffect(() => { useCanvasStore.getState().updateProject(projectId, { nodes }); }, [nodes, projectId]);
     const generation = useCanvasGeneration({ projectId, projectLoaded: true, nodes, nodesRef, setNodes });
     const [hasId, setHasId] = useState(true);
-    const task: GenerationTask = { id: "original", type: "canvas_video", status: "failed", providerRequestId: hasId ? "upstream-original" : undefined, prompt: "test", error: "视频下载中断", attempts: 1, createdAt: "2026-10-01T00:00:00Z", updatedAt: "2026-10-01T00:00:00Z" };
+    const task: GenerationTask = { id: "original", type: "canvas_video", status: "failed", providerRequestId: hasId ? "upstream-original" : undefined, canQueryProviderResult: hasId, prompt: "test", error: "视频下载中断", attempts: 1, createdAt: "2026-10-01T00:00:00Z", updatedAt: "2026-10-01T00:00:00Z" };
     return <>
         <button onClick={() => setProjectId("canvas-b")}>switch project</button>
         <button onClick={() => setHasId(false)}>missing receipt</button>

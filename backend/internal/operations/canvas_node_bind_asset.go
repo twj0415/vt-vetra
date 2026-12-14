@@ -8,16 +8,17 @@ import (
 
 func registerCanvasNodeBindAsset(r *Registry) {
 	r.Register(Op{AssistantCanvas: true, ID: "canvas.node.bind_asset", Summary: "把已上传的素材库图片/视频/音频绑定到已有同类型参考节点；写入真实资源与素材身份，不生成不付费，再用 edge.create 连接生成节点", Scope: ScopeCanvas,
-		Params: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"canvasId":{"type":"string"},"nodeId":{"type":"string"},"assetId":{"type":"string"},"resourceId":{"type":"string","description":"可省略；素材包含多个资源时必填，只能选择该素材已有资源"},"expectedRevision":{"type":"integer","minimum":0}},"required":["canvasId","nodeId","assetId","expectedRevision"]}`), Handler: opCanvasNodeBindAsset})
+		Params: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"canvasId":{"type":"string"},"nodeId":{"type":"string"},"assetId":{"type":"string"},"resourceId":{"type":"string","description":"可省略；素材包含多个资源时必填，只能选择该素材已有资源"},"expectedRevision":{"type":"integer","minimum":0},"writeBaselines":{"type":"object","additionalProperties":{"type":"string"}}},"required":["canvasId","nodeId","assetId","expectedRevision"]}`), Handler: opCanvasNodeBindAsset})
 }
 
 func opCanvasNodeBindAsset(ctx *Context, raw json.RawMessage) (any, error) {
 	var args struct {
-		CanvasID         string `json:"canvasId"`
-		NodeID           string `json:"nodeId"`
-		AssetID          string `json:"assetId"`
-		ResourceID       string `json:"resourceId"`
-		ExpectedRevision *int64 `json:"expectedRevision"`
+		CanvasID         string            `json:"canvasId"`
+		NodeID           string            `json:"nodeId"`
+		AssetID          string            `json:"assetId"`
+		ResourceID       string            `json:"resourceId"`
+		ExpectedRevision *int64            `json:"expectedRevision"`
+		WriteBaselines   map[string]string `json:"writeBaselines"`
 	}
 	if err := decodeParams(raw, &args); err != nil {
 		return nil, err
@@ -76,8 +77,15 @@ func opCanvasNodeBindAsset(ctx *Context, raw json.RawMessage) (any, error) {
 	if err := json.Unmarshal(canvasRaw, &doc); err != nil {
 		return nil, AsError(err)
 	}
-	if revision := canvasRevision(doc); revision != *args.ExpectedRevision {
-		return nil, Conflict("revision_conflict", "画布已变化，请重新读取", map[string]any{"currentRevision": revision})
+	revision := canvasRevision(doc)
+	if revision != *args.ExpectedRevision || len(args.WriteBaselines) > 0 {
+		if ctx.WriteBaselineKeys == nil {
+			return nil, Conflict("revision_conflict", "素材绑定缺少目标节点基线，请重新读取画布", map[string]any{"nodeId": args.NodeID})
+		}
+		revision, err = checkCanvasWriteRevision(*args.ExpectedRevision, doc, args.WriteBaselines, []string{"node.binding.exists:" + args.NodeID}, map[string]any{"nodeId": args.NodeID})
+		if err != nil {
+			return nil, err
+		}
 	}
 	node := findDocNode(doc, args.NodeID)
 	if node == nil {
@@ -118,9 +126,13 @@ func opCanvasNodeBindAsset(ctx *Context, raw json.RawMessage) (any, error) {
 	}
 	delete(metadata, "previewContent")
 	delete(metadata, "fileUpload")
-	revision, err := commitCanvasEdit(ctx, args.CanvasID, *args.ExpectedRevision, doc)
+	committedRevision, err := commitCanvasEdit(ctx, args.CanvasID, revision, doc)
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"canvasId": args.CanvasID, "nodeId": args.NodeID, "assetId": asset.ID, "resourceId": resource.ID, "node": node, "revision": revision, "referenceBound": true}, nil
+	result := map[string]any{"canvasId": args.CanvasID, "nodeId": args.NodeID, "assetId": asset.ID, "resourceId": resource.ID, "node": node, "revision": committedRevision, "referenceBound": true}
+	if revision != *args.ExpectedRevision {
+		result["previousRevision"] = revision
+	}
+	return result, nil
 }

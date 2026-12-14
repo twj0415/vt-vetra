@@ -1,9 +1,11 @@
 package task
 
 import (
+	"errors"
+	"strings"
+
 	"infinite-canvas/backend/internal/kernel"
 	"infinite-canvas/backend/internal/model"
-	"strings"
 )
 
 func (s *Service) Get(userID, id string) (*model.Task, error) {
@@ -14,6 +16,9 @@ func (s *Service) Get(userID, id string) (*model.Task, error) {
 		return nil, unavailable()
 	}
 	task, err := s.store.TaskForUser(userID, id)
+	if errors.Is(err, errTaskNotFound) {
+		return nil, kernel.NotFound("任务不存在或无权访问")
+	}
 	if err != nil {
 		return nil, err
 	}

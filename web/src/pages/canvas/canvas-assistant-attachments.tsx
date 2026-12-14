@@ -2,11 +2,14 @@ import { Button, Tooltip } from "antd";
 import { CircleAlert, FileText, Film, ImageIcon, Music2, RotateCcw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { AssistantAttachmentOptions, AssistantCompactAttachment, AttachmentPreview } from "@/components/assistant/assistant-attachments";
+import { AssistantMessageAttachments } from "@/components/assistant/assistant-message-attachments";
 import { assistantAttachmentFileKind } from "@/lib/assistant-attachment-files";
 import { attachmentRangeError } from "@/services/assistant-attachments";
 import type { AssistantAttachment } from "@/services/api/agent-assistant";
 
-export { AssistantAttachments as CanvasAssistantAttachments } from "@/components/assistant/assistant-attachments";
+export function CanvasAssistantAttachments({ attachments }: { attachments: AssistantAttachment[] }) {
+    return <AssistantMessageAttachments attachments={attachments} showPurpose />;
+}
 
 export type CanvasAssistantInputAttachment = { id: string } & (
     | { status: "ready"; attachment: AssistantAttachment }

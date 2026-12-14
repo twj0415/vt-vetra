@@ -10,6 +10,7 @@ import (
 	"infinite-canvas/backend/internal/assets"
 	"infinite-canvas/backend/internal/canvas"
 	"infinite-canvas/backend/internal/conversation"
+	"infinite-canvas/backend/internal/kernel"
 	"infinite-canvas/backend/internal/model"
 	"infinite-canvas/backend/internal/operations"
 	"infinite-canvas/backend/internal/repository"
@@ -443,6 +444,17 @@ type operationSession struct {
 
 func (s *operationSession) UserCanvasProject(userID string, id string) (json.RawMessage, error) {
 	return s.canvas.UserCanvasProject(userID, id)
+}
+
+func (s *operationSession) ValidateAgentProjectReference(userID, canvasID, kind, id string) error {
+	if s.repo == nil {
+		return kernel.Forbidden("当前画布不存在或不属于当前工作区")
+	}
+	return s.service.validateAgentProjectReferenceWithRepository(s.repo, userID, canvasID, kind, id)
+}
+
+func (s *operationSession) ValidateAgentAssetReference(userID, canvasID, assetID string) error {
+	return s.service.validateAgentProjectReferenceWithRepository(s.repo, userID, canvasID, "asset", assetID)
 }
 
 func (s *operationSession) UserCanvasProjectsPage(userID string, page int, pageSize int, projectID string, search string, sort string) (canvas.CanvasLibraryPage, error) {

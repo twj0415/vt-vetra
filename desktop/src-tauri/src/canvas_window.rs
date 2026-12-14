@@ -59,6 +59,7 @@ fn create(app: &AppHandle, opener: &str, url: Url, origin: Url) {
     .inner_size(1440.0, 960.0)
     .decorations(false)
     .drag_and_drop(false)
+    .disable_drag_drop_handler()
     .background_color(workspace_bridge::startup_background(theme.as_ref()))
     .theme(theme)
     .on_navigation(move |next| is_workspace_document(next, &origin))

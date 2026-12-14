@@ -107,7 +107,7 @@ test("only explicit business rejection releases the confirmation guard", () => {
     for (const error of [new Error("network"), new ApiError("unknown", { status: 503, code: 503 }), new ApiError("proxy", { status: 403 })]) expect(creationConfirmationRejected(error)).toBe(false);
 });
 test("unknown submission preserves uncertainty despite an upstream HTTP failure", () => {
-    const failed = task({ status: "failed", stage: "submission_unknown", error: "HTTP 502", model: "image-model-v2", providerRequestId: "provider-task-123", completedAt: "2026-10-20T00:01:00Z", failureDiagnostics: { source: "upstream_http", httpStatus: 502, summary: "https://private.example?token=secret", requestId: "request-123", capturedAt: "2026-10-20T00:00:59Z" } });
+    const failed = task({ status: "failed", stage: "submission_unknown", error: "HTTP 502", model: "image-model-v2", providerRequestId: "provider-task-123", canQueryProviderResult: true, completedAt: "2026-10-20T00:01:00Z", failureDiagnostics: { source: "upstream_http", httpStatus: 502, summary: "https://private.example?token=secret", requestId: "request-123", capturedAt: "2026-10-20T00:00:59Z" } });
     const view = creationTaskFailure(failed);
     expect(view.uncertain).toBe(true); expect(view.title).toBe("生成结果待核对");
     expect(view.message).toContain("模型服务返回 HTTP 502"); expect(view.message).toContain("核对原任务"); expect(view.message).toContain("暂勿重新提交");
@@ -119,6 +119,7 @@ test("unknown submission preserves uncertainty despite an upstream HTTP failure"
     const withoutProviderTask = creationTaskFailure({ ...failed, providerRequestId: undefined });
     expect(withoutProviderTask.message).toContain("未取得可查询的上游任务编号");
     expect(creationTaskFailure({ ...failed, providerRequestId: "provider-task" }).message).not.toContain("未取得");
+    expect(creationTaskFailure({ ...failed, canQueryProviderResult: false }).message).toContain("协议不支持查询结果");
     expect(creationTaskFailure(task({ status: "failed", error: "HTTP 429" })).uncertain).toBe(false);
 });
 test("creation failures expose the classified reason and action without retrying blocked input", () => {

@@ -42,12 +42,21 @@ describe("desktop release build contract", () => {
         expect(script).toContain("resolve-official-plugin-archives.ps1");
     });
 
-    test("publishes the signed desktop candidate and checksum as GitHub release assets", () => {
+    test("publishes installer and portable desktop assets to GitHub releases", () => {
         const publisher = readFileSync(resolve(root, "scripts/publish-vetra-github-release.ps1"), "utf8");
 
-        expect(publisher).toContain("vetra-verify-update");
-        expect(publisher).toContain("gh release create $version $installer $checksum");
+        expect(publisher).toContain("windows-amd64-portable.zip");
+        expect(publisher).toContain("gh release create $version @assets");
         expect(publisher).toContain("--verify-tag");
+    });
+
+    test("builds and verifies the portable archive from the release payload", () => {
+        const script = readFileSync(resolve(root, "scripts/build-vetra-tauri-windows.ps1"), "utf8");
+
+        expect(script).toContain("windows-amd64-portable.zip");
+        expect(script).toContain("$archive.Entries");
+        expect(script).toContain("$component.sha256");
+        expect(script).toContain('"$asset.sha256"');
     });
 
     test("keeps every source file required by the local release gate", () => {

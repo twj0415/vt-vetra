@@ -28,13 +28,13 @@ import { resolveCanvasStyleExecution } from "@/lib/canvas/canvas-style-execution
 import { generationFailureMetadata } from "@/lib/generation-error";
 import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
 import { normalizeImageAnimation } from "@/lib/image-animation";
-import { navigateToSettings } from "@/lib/settings-navigation";
+import { canvasGenerationConfigIssueNode, clearCanvasGenerationConfigIssue } from "@/lib/canvas/canvas-generation-config-issue";
 import type { Skill } from "@/services/api/skills";
 import { skillRuntime, type SkillRuntimeMetadata } from "@/services/skill-runtime";
 import type { GenerationTask } from "@/services/api/task-center";
 import { retryStoredCanvasGeneration } from "@/services/canvas-generation-retry";
 import { resolveImageUrl } from "@/services/image-storage";
-import { resolveModelRequestConfig, useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
+import { generationConfigIssue, resolveModelRequestConfig, useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
 import type { Asset } from "@/stores/use-asset-store";
 import { CanvasNodeType, type CanvasConnection, type CanvasNodeData, type CanvasNodeTypeId } from "@/types/canvas";
 import { canvasGenerationFailureMetadata, canvasGenerationRetryBlocked, type CanvasGenerationFailureInput } from "./canvas-generation-failure";
@@ -136,9 +136,11 @@ export function useCanvasGenerationRetry({
                       }
                     : { ...sourceGenerationConfig, count: "1" };
             if (!isAiConfigReady(generationConfig, generationConfig.model)) {
-                navigateToSettings({ continueCreation: true });
+                const issue = generationConfigIssue(generationConfig, generationConfig.model);
+                if (issue) setNodes(current => current.map(item => item.id === node.id ? canvasGenerationConfigIssueNode(item, issue) : item));
                 return;
             }
+            if (node.metadata?.generationConfigIssue) setNodes(current => current.map(item => item.id === node.id ? clearCanvasGenerationConfigIssue(item) : item));
 
             const retryPromptSource = sourceNode.metadata?.composerContent || sourceNode.metadata?.prompt || node.metadata?.prompt || "";
             if (retryMode === "image" && modelCapabilityConfigFor(generationConfig, generationConfig.model).image?.fixedOutputs) {

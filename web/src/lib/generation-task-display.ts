@@ -9,7 +9,7 @@ export const statusLabel: Record<TaskStatus, string> = {
     text_replay: "文本生成中",
 };
 
-type GenerationTaskDisplayTarget = Pick<GenerationTask, "status"> & Partial<Pick<GenerationTask, "stage" | "resultState" | "state">>;
+type GenerationTaskDisplayTarget = Pick<GenerationTask, "status"> & Partial<Pick<GenerationTask, "stage" | "resultState" | "state" | "providerRequestId" | "canQueryProviderResult">>;
 
 const lifecycleStateLabels: Record<GenerationTaskLifecycleState, string> = {
     preparing: "准备中",
@@ -57,6 +57,7 @@ const stageLabels: Record<string, string> = {
     delivery_timed_out: "作品保存超时，可继续保存",
     cancelled: "任务已取消",
     failed: "生成失败",
+    provider_failed: "渠道已确认生成失败",
 };
 
 export function generationTaskNeedsDeliveryRecovery(task: GenerationTaskDisplayTarget) {
@@ -67,8 +68,13 @@ export function isGenerationTaskSubmissionUncertain(task: GenerationTaskDisplayT
     return task.state === "awaiting_confirmation" || task.stage === "submission_unknown";
 }
 
+export function canRetrieveProviderResult(task: GenerationTaskDisplayTarget) {
+    return task.status === "failed" && Boolean(task.providerRequestId) && task.canQueryProviderResult === true;
+}
+
 export function generationTaskStatusLabel(task: GenerationTaskDisplayTarget) {
     if (generationTaskNeedsDeliveryRecovery(task)) return "作品待保存";
+    if (canRetrieveProviderResult(task)) return "结果待取回";
     if (task.state === "permanent_failure" && task.status === "succeeded") return "作品未能保存";
     if (task.state) return lifecycleStateLabels[task.state];
     if (isGenerationTaskSubmissionUncertain(task)) return "提交结果待确认";
@@ -81,6 +87,8 @@ export function generationTaskStatusLabel(task: GenerationTaskDisplayTarget) {
 
 export function generationTaskStageLabel(task: GenerationTaskDisplayTarget) {
     if (generationTaskNeedsDeliveryRecovery(task)) return "作品已生成，保存到素材库失败，可单独重试保存";
+    if (canRetrieveProviderResult(task)) return "可以查询原任务并取回结果";
+    if (task.stage === "provider_failed") return stageLabels.provider_failed;
     if (task.state === "permanent_failure" && task.status === "succeeded") return "已有生成结果，但无法保存到素材库";
     if (task.state) return lifecycleActivityLabels[task.state];
     if (isGenerationTaskSubmissionUncertain(task)) return "为避免重复创建上游任务，未自动重试";

@@ -7,7 +7,6 @@ import { useNavigate } from "react-router";
 import { canvasAppearanceBaseTheme, canvasAppearanceForTheme, DEFAULT_CANVAS_BACKGROUND_MODE, normalizeCanvasAppearance, type CanvasAppearance } from "@/lib/canvas/canvas-appearance";
 import type { CanvasBackgroundMode } from "@/lib/canvas-theme";
 import { removeCanvasDrawing } from "@/lib/canvas/canvas-drawing-storage";
-import { normalizeCanvasNodeTimestamps } from "@/lib/canvas/canvas-node-timestamps";
 import { normalizeCanvasMediaNodeSemanticsList } from "@/lib/canvas/canvas-node-semantics";
 import { withoutRetiredDirectorNodes } from "@/lib/canvas/retired-canvas-nodes";
 import { canvasWorkspaceProjectId, listCanvasWorkspaceProjectCanvases } from "@/lib/canvas/canvas-workspace-project";
@@ -152,10 +151,7 @@ export function useCanvasProjectLifecycle({
                 ? normalizeCanvasAppearance(targetProject.appearance, fallbackTheme)
                 : canvasAppearanceForTheme(fallbackTheme);
             const initialGraph = withoutRetiredDirectorNodes(targetProject.nodes, targetProject.connections);
-            const initialNodes = normalizeCanvasMediaNodeSemanticsList(normalizeCanvasNodeTimestamps(resetInterruptedGeneration(initialGraph.nodes), {
-                createdAt: targetProject.createdAt,
-                updatedAt: targetProject.updatedAt,
-            }));
+            const initialNodes = normalizeCanvasMediaNodeSemanticsList(resetInterruptedGeneration(initialGraph.nodes));
             const snapshot: CanvasHistorySnapshot = {
                 nodes: initialNodes,
                 connections: initialGraph.connections,

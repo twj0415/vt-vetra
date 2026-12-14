@@ -7,6 +7,8 @@ import { buildCanvasTaskBoard, type CanvasTaskBoardAttention, type CanvasTaskBoa
 import { generationStateActionLabel, generationStateFromTask } from "@/lib/generation-state-view";
 import { canvasNodeMediaKind, canvasNodeStateView } from "@/lib/canvas/canvas-node-state-view";
 import { resolveCanvasNodeStateAction } from "@/lib/canvas/canvas-node-state-action";
+import { navigateToSettings } from "@/lib/settings-navigation";
+import { decodeChannelModel } from "@/stores/use-config-store";
 import { useCanvasNodeActions } from "../canvas-node-action-context";
 import { GenerationStateLabel } from "@/components/generation/generation-state-label";
 import { getActiveUserScope, getActiveUserScopeEpoch, subscribeUserScope } from "@/lib/user-scope";
@@ -204,9 +206,11 @@ function AttentionCard({ entry, now, readOnly, actions }: { entry: CanvasTaskBoa
     const primary = resolveCanvasNodeStateAction(entry.view.action, {
         retry: node && !readOnly && (entry.canRetry || entry.view.action === "history") ? () => actions.retryNode(node) : undefined,
         reload: node && !readOnly && entry.canReloadResource ? () => actions.reloadNodeResource(node) : undefined,
+        retrieve: node && !readOnly && actions.retrieveProviderResult ? () => actions.retrieveProviderResult?.(node) : undefined,
         edit: node && !readOnly && openPromptPanel ? () => openPromptPanel(node) : undefined,
         upload: node && !readOnly && upload ? () => upload(node) : undefined,
         details: node && entry.canOpenDetails ? () => actions.openNodeTaskDetails(node) : undefined,
+        checkChannel: node && !readOnly && entry.view.action === "check_channel" ? () => navigateToSettings({ continueCreation: true, channelId: node.metadata?.generationConfigIssue ? node.metadata.generationConfigIssue.channelId : decodeChannelModel(node.metadata?.model || "")?.channelId }) : undefined,
     });
     return (
         <article className="canvas-task-card is-attention" data-tone={entry.view.tone}>

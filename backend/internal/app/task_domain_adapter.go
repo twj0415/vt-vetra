@@ -249,6 +249,7 @@ func (a taskProviderAdapter) RequestCancel(ctx context.Context, task *model.Task
 type taskPresenterAdapter struct{ s *Service }
 
 func (a taskPresenterAdapter) Task(task model.Task) *model.Task {
+	task.CanQueryProviderResult = a.s.canQueryProviderResult(task)
 	projected := taskForOutput(task)
 	a.s.attachTaskDelivery(projected)
 	return projected

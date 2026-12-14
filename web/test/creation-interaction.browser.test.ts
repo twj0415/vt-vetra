@@ -187,7 +187,12 @@ beforeAll(async () => {
             return retryReplyLost ? Response.json({code: 503}, {status: 503}) : ok(tasks[id]);
         }
         if (path.endsWith("/recover-delivery")) { deliveryRecoverCount++; if (deliveryRecoverFailure) return Response.json({ code: 503, msg: "保存恢复暂不可用" }, { status: 503 }); const id = path.split("/")[3]; tasks[id] = { ...tasks[id], resultState: "MATERIALIZING", stage: "正在取回结果" }; return ok(tasks[id]); }
-        if (path.endsWith("/query-provider")) { providerQueries++; return ok({ task: tasks[path.split("/")[3]], providerStatus, recovered: false }); }
+        if (path.endsWith("/query-provider")) {
+            providerQueries++;
+            const id = path.split("/")[3];
+            if (providerStatus === "failed") tasks[id] = { ...tasks[id], stage: "provider_failed", canQueryProviderResult: false, errorCode: "async_failed", error: "生成任务没有完成", updatedAt: new Date(Math.max(Date.now(), Date.parse(tasks[id].updatedAt) + 1)).toISOString() };
+            return ok({ task: tasks[id], providerStatus, recovered: false });
+        }
         if (path.endsWith("/cancel") && path.startsWith("/api/tasks/")) { mediaCancelCount++; const id = path.split("/")[3]; tasks[id] = { ...tasks[id], status: "cancelled", providerCancelStatus: "confirmed", ...cancelTaskPatch }; return ok(tasks[id]); }
         if (path === "/api/resources" && req.method === "POST") {
             const form = await req.formData(), file = form.get("file") as File;
@@ -2281,23 +2286,21 @@ test("media preparation retry reuses the run Go already submitted instead of sub
     } finally { await page.close(); }
 });
 
-test("video retry confirms the original provider job before requeuing the same task", async () => {
-    history = [initialTurn]; const draft = makeDraft("provider-failure", "video", "submitted");
+for (const kind of ["image", "video"] as const) test(`${kind} result recovery queries the original job without requeuing`, async () => {
+    history = [initialTurn]; const draft = makeDraft("provider-failure", kind, "submitted");
     draft.submissions = [{ id: "s", taskId: "provider-failure" }]; drafts = [draft];
-    tasks["provider-failure"] = baseTask("provider-failure", { type: "canvas_video", status: "failed", error: "HTTP 503", providerRequestId: "upstream-original" });
+    tasks["provider-failure"] = baseTask("provider-failure", { type: `canvas_${kind}`, status: "failed", error: "HTTP 503", providerRequestId: "upstream-original", canQueryProviderResult: true });
     const page = await open();
     try {
-        await page.getByRole("button", { name: "重试", exact: true }).click();
-        await page.getByText("正在确认结果", { exact: true }).waitFor();
-        expect(providerQueries).toBeGreaterThan(0); expect(directBodies).toHaveLength(0);
+        await page.getByRole("button", { name: "重新获取结果", exact: true }).waitFor();
+        await page.waitForFunction(() => Boolean(document.querySelector('[data-task-id="provider-failure"]')));
         expect(retriedTaskIds).toHaveLength(0);
         providerStatus = "failed";
-        await page.getByText("模型服务暂时不可用", { exact: true }).waitFor();
-        await page.getByRole("button", { name: "重试", exact: true }).click();
-        await page.getByLabel("视频生成占位").waitFor();
-        expect(directBodies).toHaveLength(0); expect(retriedTaskIds).toEqual(["provider-failure"]);
+        await page.getByRole("button", { name: "重新获取结果", exact: true }).click();
+        await page.getByText("生成未完成", { exact: true }).waitFor();
+        expect(directBodies).toHaveLength(0); expect(retriedTaskIds).toHaveLength(0);
         expect(drafts).toHaveLength(1); expect(Object.keys(tasks)).toEqual(["provider-failure"]);
-        expect(providerQueries).toBeGreaterThan(1); expect(pageErrors.get(page)).toEqual([]);
+        expect(providerQueries).toBeGreaterThan(0); expect(pageErrors.get(page)).toEqual([]);
     } finally { await page.close(); }
 });
 

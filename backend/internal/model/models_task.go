@@ -28,6 +28,7 @@ type Task struct {
 	// RouteRun 只在用户主动重试时递增；worker 租约恢复不应创建新的路由选择世代。
 	RouteRun                  int                     `json:"-" gorm:"index"`
 	ProviderRequestID         string                  `json:"providerRequestId,omitempty" gorm:"index;size:160"`
+	CanQueryProviderResult    bool                    `json:"canQueryProviderResult" gorm:"-"`
 	ProviderCancelStatus      ProviderCancelStatus    `json:"providerCancelStatus,omitempty" gorm:"index;size:24;index:idx_tasks_provider_cancel,priority:2"`
 	ProviderCancelError       string                  `json:"providerCancelError,omitempty" gorm:"type:text"`
 	ProviderCancelAttempts    int                     `json:"providerCancelAttempts,omitempty"`

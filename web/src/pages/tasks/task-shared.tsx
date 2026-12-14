@@ -19,10 +19,11 @@ export function statusDotClassName(status: TaskStatus) {
     return "task-record-dot is-idle";
 }
 
-export function taskMediaKind(task: GenerationTask): "text" | "image" | "video" {
+export function taskMediaKind(task: GenerationTask): "text" | "image" | "video" | "audio" {
     const value = `${task.type} ${task.operation || ""}`.toLowerCase();
     if (value.includes("video") || value.includes("视频")) return "video";
     if (value.includes("image") || value.includes("图片") || value.includes("画面")) return "image";
+    if (value.includes("audio") || value.includes("speech") || value.includes("音频")) return "audio";
     return "text";
 }
 

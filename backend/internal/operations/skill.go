@@ -54,7 +54,9 @@ func registerSkillOps(r *Registry) {
 	r.Register(Op{AssistantCanvas: true, ID: "skill.catalog", Summary: "列出当前用户常用技能的名称、说明和当前版本；不含正文", ReadOnly: true, Scope: ScopeWorkspaceRead,
 		Params: json.RawMessage(`{"type":"object","properties":{"available":{"type":"boolean"}},"additionalProperties":false}`),
 		Handler: func(ctx *Context, raw json.RawMessage) (any, error) {
-			var args struct { Available bool `json:"available"` }
+			var args struct {
+				Available bool `json:"available"`
+			}
 			if err := decodeParams(raw, &args); err != nil {
 				return nil, err
 			}
@@ -66,7 +68,9 @@ func registerSkillOps(r *Registry) {
 			var err error
 			if args.Available {
 				available, ok := ctx.Domain.(availableSkillCatalog)
-				if !ok { return nil, Unsupported("skill_unavailable", "当前工作区无法读取可用技能") }
+				if !ok {
+					return nil, Unsupported("skill_unavailable", "当前工作区无法读取可用技能")
+				}
 				items, err = available.AgentAvailableSkillCatalog(ctx.UserID)
 			} else {
 				items, err = port.AgentSkillCatalog(ctx.UserID)

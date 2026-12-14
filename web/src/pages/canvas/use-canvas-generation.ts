@@ -7,7 +7,8 @@ import { canvasNodeResourceId } from "@/lib/canvas/canvas-resource-id";
 import { bindBackendCanvasGenerationResult, CanvasGenerationDurableAckError, CanvasGenerationMaterializationError, CanvasGenerationOutputMissingError } from "@/services/canvas-generation-consumer";
 import { captureUserScope, isUserScopeAbandonedError, userScopeMatches } from "@/lib/user-scope-guard";
 import { ensureCanvasNodeAsset, retryCanvasAssetSyncAfterRateLimit } from "@/services/project-asset-sync";
-import { findGenerationTaskByOperation, listGenerationTasks, queryFailedGenerationProviderTask, subscribeGenerationTasks, type GenerationTask } from "@/services/api/task-center";
+import { findGenerationTaskByOperation, listGenerationTasks, queryFailedGenerationProviderTask, queryGenerationTask, subscribeGenerationTasks, type GenerationTask } from "@/services/api/task-center";
+import { canRetrieveProviderResult } from "@/lib/generation-task-display";
 import { useTaskDetails } from "@/hooks/use-task-details";
 import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
 import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
@@ -202,25 +203,6 @@ export function useCanvasGeneration({ projectId, domainProjectId, projectLoaded,
         if (request?.controller === controller) generationRequestsRef.current.delete(targetNodeId);
     }, []);
 
-    const openNodeTaskDetails = useCallback(
-        async (node: CanvasNodeData) => {
-            const taskId = node.metadata?.taskId;
-            if (!taskId) return;
-            setTaskDetail({
-                id: taskId,
-                type: "",
-                status: (node.metadata?.taskStatus as GenerationTask["status"]) || "running",
-                stage: node.metadata?.taskStage,
-                progress: node.metadata?.taskProgress,
-                prompt: node.metadata?.prompt || "",
-                attempts: 1,
-                createdAt: node.metadata?.taskCreatedAt || new Date().toISOString(),
-                updatedAt: node.metadata?.taskUpdatedAt || new Date().toISOString(),
-            });
-        },
-        [],
-    );
-
     const bindGenerationTask = useCallback(
         (targetNodeId: string, task: GenerationTask) => {
             if (projectIdRef.current !== projectId) return;
@@ -285,31 +267,101 @@ export function useCanvasGeneration({ projectId, domainProjectId, projectLoaded,
         const retrieval = {};
         retrievalRef.current = retrieval;
         const signal = consumerControllerRef.current.signal;
+        const expectedScope = captureUserScope();
+        const isCurrent = () => !signal.aborted && projectIdRef.current === projectId && userScopeMatches(expectedScope);
         setRetrievingTaskId(task.id);
         try {
-            const result = await queryFailedGenerationProviderTask(task.id);
-            if (signal.aborted) return;
+            const result = await queryFailedGenerationProviderTask(task.id, expectedScope, signal);
+            if (!isCurrent()) return;
             await queryClient.cancelQueries({ queryKey: QUERY_KEYS.taskDetails(projectId, task.id) });
-            if (signal.aborted) return;
+            if (!isCurrent()) return;
             queryClient.setQueryData(QUERY_KEYS.taskDetails(projectId, task.id), (current: { task: GenerationTask; logs: unknown[] } | undefined) => ({ task: result.task, logs: current?.logs ?? [] }));
+            const targets = nodesRef.current.filter((item) => item.metadata?.taskId === task.id);
+            for (const node of targets) bindGenerationTask(node.id, result.task);
             if (result.recovered) {
-                const node = nodesRef.current.find((item) => item.metadata?.taskId === task.id);
-                if (!node) throw new Error("视频已取回，请在生成历史中查看");
-                await applyGenerationTaskResult(node.id, result.task);
-                if (signal.aborted) return;
+                if (!targets.length) message.info("原任务作品已取回，请在生成历史中查看");
+                let bindingError: unknown;
+                for (const node of targets) {
+                    if (!isCurrent()) return;
+                    if (nodesRef.current.find((item) => item.id === node.id)?.metadata?.taskId !== task.id) continue;
+                    try {
+                        await applyGenerationTaskResult(node.id, result.task);
+                    } catch (error) {
+                        if (!isCurrent()) return;
+                        const failure = canvasTaskFailureMetadata(result.task, node.metadata, error);
+                        setNodes((current) => current.map((item) => item.id === node.id && item.metadata?.taskId === task.id ? { ...item, metadata: { ...item.metadata, ...failure, status: NODE_STATUS_ERROR } } : item));
+                        bindingError ??= error;
+                    }
+                }
+                if (bindingError && isCurrent()) message.error(getErrorMessage(bindingError, "原任务作品已取回，部分结果未放回画布"));
             } else {
-                message.info(/^(failed|cancelled|canceled|expired)$/i.test(result.providerStatus) ? "原任务已确认失败，详情可在日志中查看" : "原任务仍在处理中，请稍后再取回结果");
+                message.info(result.task.stage === "provider_failed" ? "原任务已确认失败，详情可在日志中查看" : "原任务仍在处理中，请稍后再取回结果");
             }
             void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.taskDetails(projectId, task.id) });
         } catch (error) {
-            if (!signal.aborted) message.error(getErrorMessage(error, "暂时无法取回结果，请稍后再试"));
+            if (isCurrent()) message.error(getErrorMessage(error, "暂时无法取回结果，请稍后再试"));
         } finally {
             if (retrievalRef.current === retrieval) {
                 retrievalRef.current = null;
                 setRetrievingTaskId(null);
             }
         }
-    }, [applyGenerationTaskResult, message, nodesRef, projectId, queryClient]);
+    }, [applyGenerationTaskResult, bindGenerationTask, message, nodesRef, projectId, queryClient, setNodes]);
+
+    const openNodeTaskDetails = useCallback(async (node: CanvasNodeData) => {
+        const signal = consumerControllerRef.current.signal;
+        const expectedScope = captureUserScope();
+        const isCurrent = () => !signal.aborted && projectIdRef.current === projectId && userScopeMatches(expectedScope);
+        const taskId = node.metadata?.taskId;
+        if (taskId) {
+            setTaskDetail({
+                id: taskId,
+                type: node.metadata?.taskType || "",
+                status: (node.metadata?.taskStatus as GenerationTask["status"]) || "running",
+                stage: node.metadata?.taskStage,
+                progress: node.metadata?.taskProgress,
+                prompt: node.metadata?.prompt || "",
+                attempts: 1,
+                createdAt: node.metadata?.taskCreatedAt || new Date().toISOString(),
+                updatedAt: node.metadata?.taskUpdatedAt || new Date().toISOString(),
+            });
+            return;
+        }
+        const operationId = node.metadata?.taskClientOperationId;
+        if (!operationId) return;
+        try {
+            const task = await findGenerationTaskByOperation(operationId, projectId, signal);
+            if (!isCurrent()) return;
+            const current = nodesRef.current.find(item => item.id === node.id);
+            if (current?.metadata?.taskClientOperationId !== operationId || current.metadata.taskId) return;
+            if (!task || generationTaskNodeId(task) !== node.id) {
+                message.info("尚未查到原任务，请稍后查询。");
+                return;
+            }
+            bindGenerationTask(node.id, task);
+            setTaskDetail(task);
+            if (task.status === "succeeded") await applyGenerationTaskResult(node.id, task);
+        } catch (error) {
+            if (isCurrent()) message.error(getErrorMessage(error, "暂时无法查询原任务"));
+        }
+    }, [applyGenerationTaskResult, bindGenerationTask, message, nodesRef, projectId]);
+
+    const retrieveNodeProviderResult = useCallback(async (node: CanvasNodeData) => {
+        const taskId = node.metadata?.taskId;
+        if (!taskId || retrievalRef.current) return;
+        const signal = consumerControllerRef.current.signal;
+        const expectedScope = captureUserScope();
+        try {
+            const task = await queryGenerationTask(taskId, { signal, expectedScope });
+            if (signal.aborted || projectIdRef.current !== projectId || !userScopeMatches(expectedScope) || nodesRef.current.find(item => item.id === node.id)?.metadata?.taskId !== taskId) return;
+            bindGenerationTask(node.id, task);
+            if (canRetrieveProviderResult(task)) await retrieveTaskResult(task);
+            else if (task.status === "succeeded") await applyGenerationTaskResult(node.id, task);
+            else setTaskDetail(task);
+        } catch (error) {
+            if (!signal.aborted && userScopeMatches(expectedScope)) message.error(getErrorMessage(error, "暂时无法取回结果"));
+        }
+    }, [applyGenerationTaskResult, bindGenerationTask, message, nodesRef, projectId, retrieveTaskResult]);
 
     const observeSubscribedGenerationTask = useCallback(
         (taskId: string, signal: AbortSignal, onUpdate?: (task: GenerationTask) => void) =>
@@ -567,6 +619,7 @@ export function useCanvasGeneration({ projectId, domainProjectId, projectLoaded,
         finishGenerationRequest,
         openNodeTaskDetails,
         retrieveTaskResult,
+        retrieveNodeProviderResult,
         retrievingTaskId,
         runningNodeId,
         setRunningNodeId,

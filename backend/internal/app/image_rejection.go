@@ -20,15 +20,18 @@ func definiteImageInputRejection(err error) bool {
 	if isImageRecoveryError(err) || errors.As(err, &unknown) || errors.As(err, &pending) || !errors.As(err, &upstream) || upstream.IdempotencyReplayed {
 		return false
 	}
-	if upstream.StatusCode != http.StatusBadRequest && upstream.StatusCode != http.StatusUnprocessableEntity {
-		return false
-	}
 	failure := classifyProviderHTTP(upstream)
 	if failure.Uncertain || failure.TaskID != "" || strings.Contains(upstream.Body, "upstream_task_id:") {
 		return false
 	}
 	var body map[string]any
 	if json.Unmarshal([]byte(upstream.Body), &body) == nil && imageRejectionHasJob(body, 0) {
+		return false
+	}
+	if generation.ExplicitRouteRejection(upstream) {
+		return true
+	}
+	if upstream.StatusCode != http.StatusBadRequest && upstream.StatusCode != http.StatusUnprocessableEntity {
 		return false
 	}
 	// 提交判断只看响应证据：用不含字典关键词的分类，归类变细不改变“是否明确拒绝”。

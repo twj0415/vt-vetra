@@ -370,7 +370,7 @@ func TestImageSubmissionTerminalResponsesNeverRegenerate(t *testing.T) {
 		uncertain bool
 	}{
 		{"unknown", 409, "image_result_unknown", true}, {"expired", 410, "image_result_expired", true}, {"conflict", 409, "idempotency_conflict", true},
-		{"invalid", 400, "invalid_params", false}, {"balance", 402, "insufficient_quota", false}, {"auth", 401, "invalid_api_key", false}, {"moderation", 403, "content_policy_violation", false}, {"throttled", 429, "rate_limit_exceeded", false},
+		{"invalid", 400, "invalid_params", false}, {"balance", 402, "insufficient_quota", false}, {"auth", 401, "invalid_api_key", false}, {"moderation", 403, "content_policy_violation", false}, {"throttled", 429, "rate_limit_exceeded", false}, {"missing-model", 503, "model_not_found", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, _, task, row, _ := imageSubmissionFixture(t, false)

@@ -43,6 +43,7 @@ test.skipIf(!enabled)("所有视频入口按需准备预览，失败可重试，
             const pageErrors: string[] = [];
             page.on("pageerror", (error) => { pageErrors.push(error.message); console.error(error.stack); });
             await page.goto(`${server.url}?surface=${surface}`);
+            if (surface === "attachment") await page.getByRole("button", { name: "查看附件 视频", exact: true }).click();
             if (mode === "retry") {
                 const name = surface === "attachment" ? "重读预览" : surface === "drawer" ? /重\s*试/ : "重新加载";
                 await page.getByRole("button", { name, exact: true }).waitFor({ timeout: 7000 });

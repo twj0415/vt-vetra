@@ -252,6 +252,7 @@ export function generationTaskMetadata(task: GenerationTask): CanvasNodeMetadata
         taskFailureDiagnostics: task.failureDiagnostics,
         taskFailure: task.status === "failed" ? task.failure : undefined,
         taskProviderRequestId: task.providerRequestId,
+        taskCanQueryProviderResult: task.canQueryProviderResult,
         taskOfficialStatus: task.officialStatus,
         taskReceiptRecorded: task.receiptRecorded,
         taskCreatedAt: task.createdAt || task.created_at,
@@ -266,6 +267,7 @@ export function resetGenerationTaskMetadata(metadata: CanvasNodeMetadata | undef
         status,
         errorDetails: undefined,
         generationErrorCode: undefined,
+        generationConfigIssue: undefined,
         generationErrorSummary: undefined,
         generationFailure: undefined,
         resourceReloadAvailable: undefined,
@@ -294,6 +296,7 @@ export function resetGenerationTaskMetadata(metadata: CanvasNodeMetadata | undef
     delete next.taskFailureDiagnostics;
     delete next.taskFailure;
     delete next.taskProviderRequestId;
+    delete next.taskCanQueryProviderResult;
     delete next.taskOfficialStatus;
     delete next.taskReceiptRecorded;
     delete next.taskCreatedAt;

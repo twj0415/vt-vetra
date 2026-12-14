@@ -21,9 +21,13 @@ func imageRejectionDiagnostics(code, message string) *model.TaskFailureDiagnosti
 }
 
 func TestImageHTTPRejectionSurvivesExecutionAndTaskOutput(t *testing.T) {
-	for _, tc := range []struct{ name, code, message, category string }{
-		{"ark-input", "InputTextSensitiveContentDetected", "The request failed because the input text may contain sensitive information.", "moderation_input"},
-		{"image-edit", "invalid_request", "`/v1/images/edits` only supports Grok image models.", "invalid_params"},
+	for _, tc := range []struct {
+		name, code, message, category string
+		status                        int
+	}{
+		{"ark-input", "InputTextSensitiveContentDetected", "The request failed because the input text may contain sensitive information.", "moderation_input", 400},
+		{"image-edit", "invalid_request", "`/v1/images/edits` only supports Grok image models.", "invalid_params", 400},
+		{"missing-model", "model_not_found", "No available channel for model yingce-image-2.5 under group images (distributor)", "model_missing", 503},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, db, task, row, _ := imageSubmissionFixture(t, false)
@@ -35,7 +39,7 @@ func TestImageHTTPRejectionSurvivesExecutionAndTaskOutput(t *testing.T) {
 				t.Fatal(err)
 			}
 			body, _ := json.Marshal(map[string]any{"error": map[string]string{"code": tc.code, "message": tc.message}, "request_id": "req-rejection-123"})
-			cause := providerHTTPError{StatusCode: 400, Body: string(body)}
+			cause := providerHTTPError{StatusCode: tc.status, Body: string(body)}
 			executor := newTaskRouteExecutor(s)
 			adapter := executor.port.(taskRouteServiceAdapter)
 			calls := 0

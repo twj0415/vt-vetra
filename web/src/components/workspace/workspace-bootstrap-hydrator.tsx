@@ -5,10 +5,10 @@ import { FullScreenLoader } from "@/components/ui/aceternity/full-screen-loader"
 import { WorkspaceErrorState } from "@/components/layout/workspace-state";
 import { appPathname } from "@/lib/app-routing";
 import { preloadWorkspaceRoute } from "@/lib/workspace-route-modules";
-import { applyUserSession, localWorkspaceConfig } from "@/lib/user-session";
+import { applyUserSession } from "@/lib/user-session";
 import { getWorkspaceBootstrap, type WorkspaceBootstrapPayload } from "@/services/api/workspace";
-import { commitModelConfig, flushModelConfig, hydrateModelConfig } from "@/services/model-config-repository";
-import { normalizeConfigSnapshot, useConfigStore } from "@/stores/use-config-store";
+import { commitModelConfig, flushModelConfig, hydrateModelConfig, refreshModelConfig, subscribeModelConfig, subscribeModelConfigPersistence } from "@/services/model-config-repository";
+import { useConfigStore } from "@/stores/use-config-store";
 import { useUserStore } from "@/stores/use-user-store";
 
 export function WorkspaceBootstrapHydrator({ children }: { children: ReactNode }) {
@@ -55,10 +55,27 @@ export function WorkspaceBootstrapHydrator({ children }: { children: ReactNode }
 
     useEffect(() => {
         let ready = false;
-        const unsubscribe = useConfigStore.subscribe((state) => {
+        let applyingRemote = false;
+        const unsubscribe = useConfigStore.subscribe((state, previous) => {
+            if (applyingRemote || state.config === previous.config) return;
             if (!shouldSaveLocalModelConfig({ subscriptionReady: ready, modelConfigReady: modelConfigReady.current, channelCount: state.config.channels.length })) return;
             void commitModelConfig(state.config);
         });
+        const unsubscribeConfig = subscribeModelConfig(config => {
+            applyingRemote = true;
+            try { useConfigStore.getState().replaceConfig(config); }
+            finally { applyingRemote = false; }
+        });
+        const notifications = typeof BroadcastChannel !== "undefined" ? new BroadcastChannel("vetra:model-config-revision") : null;
+        let lastRevision = 0;
+        const refresh = () => { if (modelConfigReady.current) void refreshModelConfig().catch(() => { /* Retry on the next focus or revision notification. */ }); };
+        const unsubscribePersistence = subscribeModelConfigPersistence(state => {
+            if (state.status !== "saved" || state.dirty || state.revision <= lastRevision) return;
+            lastRevision = state.revision;
+            notifications?.postMessage(state.revision);
+        });
+        if (notifications) notifications.onmessage = refresh;
+        window.addEventListener("focus", refresh);
         const flush = () => { void flushModelConfig(); };
         window.addEventListener("pagehide", flush);
         const markReady = () => { ready = true; };
@@ -66,6 +83,10 @@ export function WorkspaceBootstrapHydrator({ children }: { children: ReactNode }
         else window.setTimeout(markReady, 0);
         return () => {
             unsubscribe();
+            unsubscribeConfig();
+            unsubscribePersistence();
+            notifications?.close();
+            window.removeEventListener("focus", refresh);
             window.removeEventListener("pagehide", flush);
             void flushModelConfig();
         };
@@ -108,7 +129,7 @@ export function shouldSaveLocalModelConfig({ subscriptionReady, modelConfigReady
 
 async function hydrateLocalModelConfig() {
     const result = await hydrateModelConfig();
-    const normalizedConfig = localWorkspaceConfig(normalizeConfigSnapshot({ config: result.config }).config);
+    const normalizedConfig = result.config;
     useConfigStore.getState().replaceConfig(normalizedConfig);
     if (shouldPersistHydratedModelConfig(result.health)) await commitModelConfig(normalizedConfig);
 }

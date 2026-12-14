@@ -5,7 +5,8 @@ import { useEffect, useState } from "react";
 import { CanvasImagePreview } from "@/components/canvas/canvas-image-preview";
 import { TaskDetailItem } from "./canvas-project-feedback";
 import { generationTaskShowsProgress, generationTaskStageLabel } from "@/lib/generation-task-display";
-import { canRetrieveVideoResult, formatTaskLog, type GenerationTask, type TaskLog } from "@/services/api/task-center";
+import { formatTaskLog, type GenerationTask, type TaskLog } from "@/services/api/task-center";
+import { canRetrieveProviderResult, isGenerationTaskSubmissionUncertain } from "@/lib/generation-task-display";
 import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
 import { VideoPlayer } from "@/components/video-player";
 import { AppModal } from "@/components/ui/product/app-modal";
@@ -63,10 +64,11 @@ export function CanvasProjectStatusDialogs({ theme, task, taskLogs, taskLoading,
                         </div>
                         <TaskGenerationParameters inputJson={task.inputJson} theme={theme} />
                         {task.error ? <p role="status" className="whitespace-pre-wrap break-words">{task.error}</p> : null}
-                        {onRetrieveTask && canRetrieveVideoResult(task) ? (
+                        {isGenerationTaskSubmissionUncertain(task) && !canRetrieveProviderResult(task) && !taskLoading ? <p role="status">{task.providerRequestId ? "原任务协议不支持查询结果，请联系渠道核对。" : "尚未取得可查询的上游任务编号，请保留任务记录并联系渠道核对。"}</p> : null}
+                        {onRetrieveTask && canRetrieveProviderResult(task) ? (
                             <div className="flex flex-wrap items-center justify-between gap-3">
-                                <p>查询原任务并取回视频，不会重新生成。</p>
-                                <Button loading={retrievingTaskId === task.id} onClick={() => onRetrieveTask(task)}>取回结果</Button>
+                                <p>查询并取回原任务的作品。</p>
+                                <Button loading={retrievingTaskId === task.id} onClick={() => onRetrieveTask(task)}>重新获取结果</Button>
                             </div>
                         ) : null}
                         {onCancelTask && (task.status === "queued" || task.status === "running") ? (

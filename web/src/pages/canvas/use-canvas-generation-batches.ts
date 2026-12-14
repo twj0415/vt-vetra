@@ -4,11 +4,11 @@ import { nanoid } from "nanoid";
 
 import { generationBatchStatus, isGenerationSubmissionUncertainError } from "@/lib/canvas/canvas-generation-batch";
 import { buildGenerationConfig } from "@/lib/canvas/canvas-project-generation";
+import { canvasGenerationConfigIssueNode, canvasGenerationConfigIssueTitle } from "@/lib/canvas/canvas-generation-config-issue";
 import { shouldBlockManualRetry } from "@/lib/generation-error";
 import { listGenerationTasks } from "@/services/api/task-center";
-import { useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
+import { generationConfigIssue, useEffectiveConfig } from "@/stores/use-config-store";
 import { useUserStore } from "@/stores/use-user-store";
-import { workspaceCapabilities } from "@/services/workspace-mode";
 import type { CanvasGenerationBatch, CanvasGenerationBatchItem, CanvasGenerationBatchMode, CanvasNodeData } from "@/types/canvas";
 
 import type { CanvasNodeGenerationOptions } from "./use-canvas-generation-executor";
@@ -32,9 +32,7 @@ type UseCanvasGenerationBatchesOptions = {
 export function useCanvasGenerationBatches({ projectId, projectLoaded, nodes, nodesRef, setNodes, handleGenerateNode, handleRetryNode }: UseCanvasGenerationBatchesOptions) {
     const { message, modal } = App.useApp();
     const effectiveConfig = useEffectiveConfig();
-    const isAiConfigReady = useConfigStore((state) => state.isAiConfigReady);
     const activeTaskLimit = useUserStore((state) => state.runtimeLimits.activeTaskLimit);
-    const localMode = workspaceCapabilities().local;
     const schedulingRef = useRef(false);
     const controllersRef = useRef(new Map<string, AbortController>());
 
@@ -75,7 +73,10 @@ export function useCanvasGenerationBatches({ projectId, projectLoaded, nodes, no
                 sourceNodeId,
                 mode,
                 status: "queued",
-                items: availableTargets.map((target) => ({ id: nanoid(), ...target, status: "waiting", retryCount: 0 })),
+                items: availableTargets.map((target) => {
+                    const itemId = nanoid();
+                    return { id: itemId, ...target, clientOperationId: `batch:${projectId}:${sourceNodeId}:${mode}:${itemId}`, status: "waiting", retryCount: 0 };
+                }),
                 concurrency: options?.concurrency ? Math.max(1, Math.min(10, Math.floor(options.concurrency))) : undefined,
                 createdAt: now,
                 updatedAt: now,
@@ -116,6 +117,8 @@ export function useCanvasGenerationBatches({ projectId, projectLoaded, nodes, no
                         let patch: Partial<CanvasGenerationBatchItem> | null = null;
                         if (!node) {
                             patch = { status: "failed", errorDetails: "目标节点已不存在" };
+                        } else if (node.metadata?.generationConfigIssue) {
+                            patch = { status: "failed", errorDetails: canvasGenerationConfigIssueTitle(node.metadata.generationConfigIssue), submissionUncertain: false };
                         } else if (node.metadata?.status === "success" && node.metadata.content) {
                             patch = { status: "succeeded", taskId: node.metadata.taskId, errorDetails: undefined, submissionUncertain: false };
                         } else if (node.metadata?.status === "error") {
@@ -157,7 +160,7 @@ export function useCanvasGenerationBatches({ projectId, projectLoaded, nodes, no
 
     // 仅查询当前画布的活跃任务来安排批次，跨画布并发仍由后端创建任务时原子校验。
     const scheduleWaitingItems = useCallback(async () => {
-        if (localMode || !projectLoaded || schedulingRef.current) return;
+        if (!projectLoaded || schedulingRef.current) return;
         schedulingRef.current = true;
         try {
             const currentNodes = nodesRef.current;
@@ -218,8 +221,10 @@ export function useCanvasGenerationBatches({ projectId, projectLoaded, nodes, no
                 }
                 const generationMode: CanvasNodeGenerationMode = batch.mode === "storyboard_video" ? "video" : "image";
                 const generationConfig = buildGenerationConfig(effectiveConfig, node, generationMode);
-                if (!isAiConfigReady(generationConfig, generationConfig.model)) {
-                    updateBatch(batch.sourceNodeId, batch.id, (current) => withUpdatedItem(current, item.id, { status: "failed", errorDetails: "生成模型未配置，请完成配置后重试" }));
+                const issue = generationConfigIssue(generationConfig, generationConfig.model);
+                if (issue) {
+                    setNodes(current => current.map(target => target.id === node.id ? canvasGenerationConfigIssueNode(target, issue) : target));
+                    updateBatch(batch.sourceNodeId, batch.id, (current) => withUpdatedItem(current, item.id, { status: "failed", errorDetails: canvasGenerationConfigIssueTitle(issue) }));
                     continue;
                 }
                 const prompt = (node.metadata?.composerContent || node.metadata?.prompt || "").trim();
@@ -232,6 +237,7 @@ export function useCanvasGenerationBatches({ projectId, projectLoaded, nodes, no
                 updateBatch(batch.sourceNodeId, batch.id, (current) => withUpdatedItem(current, item.id, { status: "submitting", errorDetails: undefined }));
                 void handleGenerateNode(node.id, generationMode, prompt, {
                     controller,
+                    clientOperationId: item.clientOperationId || `batch:${projectId}:${batch.sourceNodeId}:${batch.mode}:${item.id}`,
                     waitForTaskCapacity: true,
                     skipDuplicateConfirmation: true,
                     retryContext:
@@ -246,7 +252,7 @@ export function useCanvasGenerationBatches({ projectId, projectLoaded, nodes, no
         } finally {
             schedulingRef.current = false;
         }
-    }, [activeTaskLimit, effectiveConfig, handleGenerateNode, handleRetryNode, isAiConfigReady, localMode, nodesRef, projectId, projectLoaded, reconcileBatches, updateBatch]);
+    }, [activeTaskLimit, effectiveConfig, handleGenerateNode, handleRetryNode, nodesRef, projectId, projectLoaded, reconcileBatches, setNodes, updateBatch]);
 
     const retryFailedBatchItems = useCallback(
         (sourceNodeId: string, batchId: string, itemId?: string) => {
@@ -279,7 +285,7 @@ export function useCanvasGenerationBatches({ projectId, projectLoaded, nodes, no
                             return { ...node, metadata: { ...node.metadata, generationBatches: batches } };
                         }
                         return unsubmittedNodeIds.has(node.id)
-                            ? { ...node, metadata: { ...node.metadata, status: undefined, errorDetails: undefined, generationErrorCode: undefined, taskErrorCode: undefined } }
+                            ? { ...node, metadata: { ...node.metadata, status: undefined, errorDetails: undefined, generationErrorCode: undefined, generationConfigIssue: undefined, taskErrorCode: undefined } }
                             : node;
                     }),
                 );

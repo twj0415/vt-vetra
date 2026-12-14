@@ -164,7 +164,6 @@
 .creation-chat-user-group { display: flex; flex-direction: column; align-items: flex-end; gap: 10px; min-width: 0; margin-bottom: 26px; }
 .creation-chat-user-group .assistant-attachments-compact { justify-content: flex-end; flex-wrap: wrap; overflow: visible; }
 .creation-chat-user-group > .assistant-message-attachments { max-width: 76%; }
-.creation-chat .assistant-message-attachment.is-image { width: 80px; height: 80px; }
 .creation-chat .canvas-assistant-composer-chat > .assistant-attachments-compact { flex-shrink: 0; }
 .creation-chat-user { width: fit-content; max-width: 85%; padding: 12px 18px; background: var(--user-message-bg); border-radius: var(--r-lg) var(--r-lg) var(--r-xs) var(--r-lg); font-size: var(--fs-body); line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
 .creation-user-message-footer { display: flex; width: 100%; min-width: 0; align-items: center; justify-content: flex-end; }

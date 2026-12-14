@@ -25,7 +25,8 @@ describe("处理未完成仍保留可检查的结果", () => {
         expect(html).toContain("撤销这一轮");
         expect(html).toContain("尚未完成");
         expect(html).toContain("继续处理");
-        expect(html).toContain('class="canvas-assistant-incomplete"');
+        expect(html).toContain('class="canvas-assistant-change"');
+        expect(html).toContain("查看处理详情");
         expect(html).not.toContain("canvas-assistant-failed");
         expect(html).not.toContain("raw provider error");
     });
@@ -34,6 +35,17 @@ describe("处理未完成仍保留可检查的结果", () => {
             expect((html.match(/<button\b[^>]*>[\s\S]*?<\/button>/g) || []).some(button => button.includes("继续处理"))).toBe(false);
         }
         expect(render(interrupted, { undone: true })).toContain("画布改动已撤销");
+    });
+    test("停止后将实际改动和状态归在一起，失败步骤在处理详情内", () => {
+        const html = render({ ...interrupted, error: null, errorReason: null, cancelled: true,
+            contentParts: [{ type: "tool", id: "failed", toolCallId: "failed", toolName: "canvas.something.new", state: "failed" }],
+        });
+        expect(html).toContain('class="canvas-assistant-change-heading"><strong>已新建 2 个节点</strong><span class="canvas-assistant-meta">本轮已停止</span>');
+        expect(buttons(html)).toContain("在画布上查看");
+        expect(buttons(html)).toContain("撤销这一轮");
+        expect(html).toContain('aria-expanded="false"');
+        expect(html.slice(html.indexOf('aria-label="处理过程详情"'))).toContain("未能修改画布");
+        expect(html).not.toContain('title="未能修改画布"');
     });
     test("不可继续的配置错误仍明确失败，不冒充已恢复", () => {
         const html = render({ ...interrupted, errorReason: "forbidden" });

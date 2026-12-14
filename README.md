@@ -51,7 +51,7 @@ Vetra 使用 Tauri 桌面壳、React 界面、Go 本地服务和 SQLite 工作�
 
 ## 贡献与许可
 
-欢迎报告问题和贡献代码。[Issue](https://github.com/twj0415/vt-canvas/issues/new/choose) · [贡献指南](CONTRIBUTING.md) · [安全报告](SECURITY.md)
+欢迎报告问题和贡献代码。[Issue](https://github.com/twj0415/vt-vetra/issues/new/choose) · [贡献指南](CONTRIBUTING.md) · [安全报告](SECURITY.md)
 
 Vetra 自研代码和沿用的 MIT 代码可以使用、修改、分发和商用。复制这些代码的全部或实质性部分时，须随副本保留原版权声明和 MIT 许可文本。请保留完整的 `LICENSE`，其中包含 `Vetra contributors`、`basketikun` 和 `ddcat and Open AI Canvas contributors` 的版权声明。[MIT 许可证](LICENSE)
 

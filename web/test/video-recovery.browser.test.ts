@@ -64,11 +64,11 @@ beforeAll(async () => {
                     canvas: canonicalCanvas, node: canonicalCanvas.nodes.find((node: Record<string, any>) => node.id === body.params.nodeId),
                 } } });
             }
-            if (path === "/api/tasks/original") return Response.json({ code: 0, data: { id: "original", type: "canvas_video", status: "failed", providerRequestId: "upstream-original", prompt: "test", attempts: 1, createdAt: "2026-10-01", updatedAt: "2026-10-01" } });
+            if (path === "/api/tasks/original") return Response.json({ code: 0, data: { id: "original", type: "canvas_video", status: "failed", providerRequestId: "upstream-original", canQueryProviderResult: true, prompt: "test", attempts: 1, createdAt: "2026-10-01", updatedAt: "2026-10-01" } });
             if (/^\/api\/tasks\/[ab](\/logs)?$/.test(path)) {
                 const id = path.split("/")[3];
                 if (id === "a") await Bun.sleep(700);
-                return Response.json({ code: 0, data: path.endsWith("/logs") ? [] : { id, type: "canvas_video", status: "failed", providerRequestId: `provider-${id}`, prompt: `detail ${id}`, attempts: 1, createdAt: "2026-10-01", updatedAt: "2026-10-01" } });
+                return Response.json({ code: 0, data: path.endsWith("/logs") ? [] : { id, type: "canvas_video", status: "failed", providerRequestId: `provider-${id}`, canQueryProviderResult: true, prompt: `detail ${id}`, attempts: 1, createdAt: "2026-10-01", updatedAt: "2026-10-01" } });
             }
             if (path.endsWith("/query-provider")) {
                 await Bun.sleep(300);
@@ -88,12 +88,12 @@ beforeEach(async () => {
     await page?.close(); fail = false; recovered = false; requests = []; canonicalCanvas = undefined;
     page = await browser.newPage();
     await page.goto(server.url.toString());
-    await page.getByRole("button", { name: "取回结果", exact: true }).waitFor();
+    await page.getByRole("button", { name: "重新获取结果", exact: true }).waitFor();
 });
 afterAll(async () => { await browser?.close(); server?.stop(true); });
 
 test("canvas recovery explains query-only behavior and prevents duplicate requests", async () => {
-    expect(await page.getByText("查询原任务并取回视频，不会重新生成。").count()).toBe(1);
+    expect(await page.getByText("查询并取回原任务的作品。").count()).toBe(1);
     expect(await page.getByText("视频下载中断，请取回结果").count()).toBe(1);
     await page.getByRole("button", { name: "double retrieve" }).evaluate((button: HTMLButtonElement) => button.click());
     await page.getByText("原任务仍在处理中，请稍后再取回结果").waitFor();
@@ -102,22 +102,22 @@ test("canvas recovery explains query-only behavior and prevents duplicate reques
 
 test("a failed retrieval remains retryable without creating a generation", async () => {
     fail = true;
-    await page.getByRole("button", { name: "取回结果", exact: true }).click();
+    await page.getByRole("button", { name: "重新获取结果", exact: true }).click();
     await page.getByText("连接中断，请稍后取回").waitFor();
     fail = false;
-    await page.getByRole("button", { name: "取回结果", exact: true }).click();
+    await page.getByRole("button", { name: "重新获取结果", exact: true }).click();
     await page.getByText("原任务仍在处理中，请稍后再取回结果").waitFor();
     expect(requests.filter((request) => request.startsWith("POST"))).toEqual(Array(2).fill("POST /api/tasks/original/query-provider"));
 });
 
 test("missing provider receipt hides retrieval and switching canvas suppresses stale feedback", async () => {
-    await page.getByRole("button", { name: "取回结果", exact: true }).click();
+    await page.getByRole("button", { name: "重新获取结果", exact: true }).click();
     await page.getByRole("button", { name: "switch project" }).evaluate((button: HTMLButtonElement) => button.click());
     await page.waitForTimeout(700);
     expect(await page.getByText("原任务仍在处理中，请稍后再取回结果").count()).toBe(0);
     await page.reload();
     await page.getByRole("button", { name: "missing receipt" }).evaluate((button: HTMLButtonElement) => button.click());
-    expect(await page.getByRole("button", { name: "取回结果", exact: true }).count()).toBe(0);
+    expect(await page.getByRole("button", { name: "重新获取结果", exact: true }).count()).toBe(0);
 });
 
 test("desktop history late detail never reopens a closed drawer or replaces another task", async () => {
@@ -131,12 +131,12 @@ test("desktop history late detail never reopens a closed drawer or replaces anot
     await page.getByRole("dialog").getByText("detail b", { exact: true }).waitFor();
     await page.waitForTimeout(900);
     expect(await page.getByRole("dialog").getByText("detail a", { exact: true }).count()).toBe(0);
-    expect(await page.getByRole("button", { name: "取回结果", exact: true }).count()).toBe(1);
+    expect(await page.getByRole("button", { name: "重新获取结果", exact: true }).count()).toBe(1);
 });
 
 test("retrieved original result is applied and persisted onto the canvas", async () => {
     recovered = true;
-    await page.getByRole("button", { name: "取回结果", exact: true }).click();
+    await page.getByRole("button", { name: "重新获取结果", exact: true }).click();
     await page.waitForFunction(() => JSON.parse(document.getElementById("snapshot")!.textContent!).nodes[0]?.metadata?.status === "success", null, { timeout: 10_000 });
     const snapshot = JSON.parse(await page.locator("#snapshot").innerText());
     expect(snapshot.nodes[0].metadata.storageKey).toBe("resource:test-video");

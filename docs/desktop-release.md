@@ -1,6 +1,6 @@
 # Windows 桌面构建与发布
 
-正式构建面向 Windows x64。安装和自动更新使用同一个安装包。发布按构建、签名、验证、暂存和激活分步执行，更新通道持有独立公钥。
+正式构建面向 Windows x64，生成安装版 `.exe` 和解压即用的免安装 `.zip`。安装版应用内更新继续使用 `.exe` 安装包。免安装版数据保存在 Windows 用户目录，升级时退出应用并将新 ZIP 解压到新目录，再运行其中的 `Vetra.exe`。应用内更新通道持有独立公钥。
 
 ## 构建与安装验收
 
@@ -8,13 +8,14 @@
 
 每次发行构建前，在具备 Node.js 和 `zip` 的 Git Bash 里运行 `bash plugin-packages/build-packages.sh`，生成安装包需要的协议插件。发行脚本把生成包的文件名与官方插件目录中的 manifest 逐一比对。有缺包或残留的旧包时会退出，并列出对应文件名。
 
+打包脚本会预检 UCRT64 GCC，并用 DWARF 5 编译、链接一个测试程序。请通过 MSYS2 安装完整的 `mingw-w64-ucrt-x86_64-gcc` 和 `mingw-w64-ucrt-x86_64-binutils`。MSYS2 安装在自定义目录时设置 `MSYS2_ROOT`，使用独立编译器时将 `CC` 指向其完整的 `gcc.exe` 路径。若预检报告 `cc1.exe` 或 `as.exe` 无法启动，用同一套 MSYS2 软件包修复工具链及运行库后重试。
+
 ```powershell
-& .\scripts\assert-windows-dwarf5-cgo.ps1
 .\scripts\build-vetra-tauri-windows.ps1 -NodeRuntime .local/cache/node-runtime/node-v24.15.0-win-x64 -MakeNsis <makensis路径>
 .\scripts\test-vetra-tauri-installer.ps1 -ReleaseDirectory <候选目录> -MakeNsis <makensis路径>
 ```
 
-构建脚本返回 `desktop/src-tauri/target/releases/<版本>-<构建标识>/` 下的候选目录，内含完整安装包、`payload/vetra-components.json` 和 `payload/vetra-dependencies.json`。依赖清单记录 Windows Rust 运行依赖、两个 Go 程序的实际构建依赖、助手锁文件及随包 Node 和媒体工具版本。上游 Node 运行时目录需包含 `LICENSE`。构建提交只表示当前 HEAD。正式候选从提交后的源码构建。同一源码目录的构建顺序执行。
+构建脚本返回 `desktop/src-tauri/target/releases/<版本>-<构建标识>/` 下的候选目录，内含安装包 `.exe`、便携 ZIP、两个附件各自的 SHA-256 文件、`payload/vetra-components.json` 和 `payload/vetra-dependencies.json`。ZIP 根目录可直接运行 `Vetra.exe`，安装包和便携 ZIP 都从同一经过清单校验的 payload 生成。依赖清单记录 Windows Rust 运行依赖、两个 Go 程序的实际构建依赖、助手锁文件及随包 Node 和媒体工具版本。上游 Node 运行时目录需包含 `LICENSE`。构建提交只表示当前 HEAD。正式候选从提交后的源码构建。同一源码目录的构建顺序执行。
 
 ### 桌面夹具与随包运行时验证
 
@@ -79,7 +80,7 @@ py -3 scripts/publish-desktop-ssh.py activate --channel tauri-acceptance --manif
 
 ### GitHub 下载安装包
 
-安装包作为对应版本 Release 的 **Assets** 上传。候选目录里的 `vetra-vX.Y.Z-windows-amd64-tauri-setup.exe` 和同名 `.sha256` 校验文件是用户下载的附件。GitHub 会按版本标签生成源码归档。安装包留在本地候选目录或 GitHub Release 附件中。[仓库 Releases](https://github.com/twj0415/vt-canvas/releases)
+安装版 `.exe`、便携版 `.zip` 和两份 SHA-256 校验文件一起上传到对应版本 Release 的 **Assets**。GitHub 会按版本标签额外生成源码归档。若配置 HTTPS 更新服务器，服务器需要安装版 `.exe` 和已签名更新清单。便携 ZIP 可另外同步用于国内直接下载，应用内更新当前只支持安装版。 [仓库 Releases](https://github.com/twj0415/vt-vetra/releases)
 
 正式候选完成验收和暂存后，确认远程版本标签指向构建提交，且 `CHANGELOG.md` 包含该版本说明。使用已登录且有 Release 发布权限的 GitHub CLI，在仓库根目录运行：
 
@@ -87,7 +88,7 @@ py -3 scripts/publish-desktop-ssh.py activate --channel tauri-acceptance --manif
 .\scripts\publish-vetra-github-release.ps1 -ReleaseDirectory $release
 ```
 
-脚本使用同一正式候选，重新验证安装包签名、SHA-256 和版本提交，生成校验文件并上传两个附件。核对公开下载的摘要后，按上一节激活应用内更新。
+脚本重新验证两个附件的 SHA-256 和版本提交，并对配置了更新通道的候选重新验证安装包签名。仅发布手动下载时可使用未配置更新通道的候选，并传入 `-DownloadOnly`。配置更新通道的版本在核对公开下载摘要后，按上一节激活应用内更新。
 
 ### 工作区归档恢复
 
