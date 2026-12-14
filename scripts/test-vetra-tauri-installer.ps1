@@ -98,7 +98,7 @@ Section
     SetErrorLevel 0
     Quit
   FileOpen $0 "$EXEDIR\relaunched.txt" w
-  FileWrite $0 "$EXEDIR"
+  FileWriteUTF16LE $0 "$EXEDIR"
   FileClose $0
 SectionEnd
 '@ | Set-Content -LiteralPath $scriptPath -Encoding utf8NoBOM
@@ -117,7 +117,13 @@ SectionEnd
 
     Build-Installer $probePayload $probeRootFiles $installer $version
     Run-Installer $installer '/S /UPDATE'
-    if ((Get-Content -Raw -LiteralPath $marker) -ne $install) { throw 'Installer did not relaunch from the registered directory.' }
+    $deadline = [DateTime]::UtcNow.AddSeconds(10)
+    do {
+        $launchedFrom = Get-Content -Raw -Encoding Unicode -LiteralPath $marker -ErrorAction SilentlyContinue
+        if ($launchedFrom -ceq $install) { break }
+        Start-Sleep -Milliseconds 100
+    } while ([DateTime]::UtcNow -lt $deadline)
+    if ($launchedFrom -cne $install) { throw 'Installer did not relaunch from the registered directory.' }
 
     Set-Content -LiteralPath $probe -Value 'not a Windows executable'
     $failureInstaller = Join-Path $root 'relaunch-failure-setup.exe'

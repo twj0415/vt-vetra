@@ -214,6 +214,27 @@ class TauriPublicationTests(unittest.TestCase):
                 self.publisher.activate(self.manifest, self.root)
         self.assertNotIn(self.publisher.latest_key, self.store.objects)
 
+    def test_mirror_publishes_downloads_without_activating_the_feed(self):
+        portable = self.root / f"vetra-{self.version}-windows-amd64-portable.zip"
+        portable.write_bytes(b"portable fixture")
+        for file in (self.root / self.name, portable):
+            digest = release.fingerprint(file)[1]
+            file.with_suffix(file.suffix + ".sha256").write_text(f"{digest}  {file.name}\n", encoding="utf-8")
+        archive = self.root / "vetra-windows-media-source.zip"
+        archive.write_bytes(b"corresponding source fixture")
+        media = self.root / "payload/media-runtime/manifest.json"
+        media.parent.mkdir()
+        media.write_text(json.dumps({"sourceArchive": archive.name,
+                                     "sourceArchiveSha256": release.fingerprint(archive)[1]}), encoding="utf-8")
+        self.assertEqual(self.publisher.mirror(self.version, self.root, archive), self.version)
+        self.assertIn(f"vetra/{self.version}/{portable.name}", self.store.objects)
+        self.assertIn(f"vetra/{self.version}/{archive.name}", self.store.objects)
+        self.assertNotIn(self.publisher.latest_key, self.store.objects)
+
+        portable.write_bytes(b"changed bytes")
+        with self.assertRaisesRegex(release.PublishError, "Mirror checksum mismatch"):
+            self.publisher.mirror(self.version, self.root, archive)
+
     @unittest.skipUnless(all(os.getenv(name) for name in (
         "VETRA_TEST_TAURI_RELEASE", "VETRA_TEST_TAURI_VERIFIER", "VETRA_TEST_OPENSSL",
     )), "requires an existing signed candidate, Rust verifier and OpenSSL")

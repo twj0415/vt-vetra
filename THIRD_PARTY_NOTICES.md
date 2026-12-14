@@ -28,9 +28,9 @@ licenses are MIT or Apache-2.0 and can be inspected after `bun install`.
 
 `@ffmpeg/core` 0.12.10 declares `GPL-2.0-or-later`. Its package metadata points
 to the [FFmpeg.wasm project](https://github.com/ffmpegwasm/ffmpeg.wasm). The
-[v0.12.10 source tree](https://github.com/ffmpegwasm/ffmpeg.wasm/tree/v0.12.10)
-is the starting point for matching the exact shipped core and its build
-inputs. Builds that bundle this core must preserve the GPL notice and satisfy
+[v12.15 source tree](https://github.com/ffmpegwasm/ffmpeg.wasm/tree/v12.15)
+contains the `@ffmpeg/core` 0.12.10 package definition, Dockerfile and build
+scripts for the shipped WASM core. Builds that bundle this core must preserve the GPL notice and satisfy
 the GPL source-distribution requirements.
 The Windows payload includes the GPL v2 text at
 `third-party-licenses/FFmpeg-WASM-GPL-2.0.txt`.
@@ -102,12 +102,17 @@ and cgo bindings distributed under their package license.
 | `web/public/three/basis/*` | Basis Universal transcoder distributed with three.js; Apache-2.0 |
 | `web/public/canvas/models/facecap.glb` | three.js example face-cap model; distributed with the MIT-licensed three.js examples |
 
-The Windows installer also ships the Gyan FFmpeg 8.0.1 Essentials build under
+Development can use the Gyan FFmpeg 8.0.1 Essentials build under
 GPL-3.0-or-later. The upstream `LICENSE` and `README.txt` are included in
 `media-runtime/`. The manifest records the archive and binary digests and
 points to [the FFmpeg source revision](https://github.com/FFmpeg/FFmpeg/commit/894da5ca7d).
 The corresponding source for the shipped build also covers linked libraries
 and the build instructions required by its license.
+
+The public Windows desktop artifacts use the Vetra build of FFmpeg 8.0.1
+with x264 and x265 under GPL-3.0-or-later. The release includes the matching
+source archives and build script in `vetra-windows-media-source.zip`. The
+runtime manifest identifies the archive by SHA-256.
 
 ## Images and demonstration media
 

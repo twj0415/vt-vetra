@@ -2,6 +2,45 @@
 
 正式构建面向 Windows x64，生成安装版 `.exe` 和解压即用的免安装 `.zip`。安装版应用内更新继续使用 `.exe` 安装包。免安装版数据保存在 Windows 用户目录，升级时退出应用并将新 ZIP 解压到新目录，再运行其中的 `Vetra.exe`。应用内更新通道持有独立公钥。
 
+## 正式发版顺序
+
+GitHub Release 和服务器提供同一份 EXE、免安装 ZIP、各自的 SHA-256 文件和 Windows 媒体对应源码归档。正式更新地址固定为 `https://vtcode.online/vetra-updates/tauri/desktop-update-tauri.json`，对应服务器目录 `/srv/vetra-updates/tauri/`。旧版 `desktop-update.json` 使用 `1.7.x` 版本号和旧 ZIP 更新格式。已安装旧版的用户先手动安装新通道的 EXE，此后的升级使用新通道，并要求新版本号大于当前安装版本。
+
+1. 更新 `VERSION` 和 `CHANGELOG.md`，提交全部发行源码。从同一个提交构建安装版和免安装版。用已签名候选验证安装、应用内升级和重启。
+2. 更新地址与公钥在构建前写入环境变量。正式私钥留在受控发布机，每次更新沿用同一把密钥。对它及解密方式做离线备份，避免已安装客户端失去后续验签能力。
+3. 用下面的 `stage` 上传签好的 EXE 和版本清单，再用 `mirror` 补齐便携 ZIP、摘要和对应源码。服务器回读前先核对版本路径和哈希。版本文件一经暂存即保持原字节。
+4. 推送指向该候选构建提交的版本标签，在 GitHub 创建 Release 并核对附件。确认服务器与 GitHub 可下载后，再用 `activate` 切换应用内更新清单。用公开 HTTPS 地址核对活动清单、完整下载摘要和 EXE 的 `206` 分段下载响应。
+
+### 维护者命令
+
+以下命令在仓库根目录的 PowerShell 7 运行。`$nodeRuntime`、`$makeNsis`、`$mediaRuntime` 分别指向随包 Node 目录、NSIS 可执行文件和已构建的 `media-runtime` 目录。`VETRA_RELEASE_SIGNING_KEY` 指向本机的正式私钥文件。加密密钥的密码由维护者从本机凭据存储加载到 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`，用完后清除。SSH 参数使用下面列出的 `VETRA_SSH_*` 变量和 `VETRA_RELEASE_DIR`。
+
+```powershell
+$version = (Get-Content -Raw VERSION).Trim()
+$base = 'https://vtcode.online/vetra-updates/tauri'
+$env:VETRA_TAURI_UPDATE_FEED = "$base/desktop-update-tauri.json"
+$env:VETRA_TAURI_UPDATE_PUBLIC_KEY = (Get-Content -Raw "$($env:VETRA_RELEASE_SIGNING_KEY).pub").Trim()
+$env:VETRA_RELEASE_DIR = '/srv/vetra-updates'
+
+$release = .\scripts\build-vetra-tauri-windows.ps1 -NodeRuntime $nodeRuntime -MakeNsis $makeNsis -MediaRuntimeDirectory $mediaRuntime
+$feed = .\scripts\prepare-vetra-tauri-update.ps1 -ReleaseDirectory $release -PublicBase $base -SigningKeyPath $env:VETRA_RELEASE_SIGNING_KEY
+.\scripts\test-vetra-tauri-installer.ps1 -ReleaseDirectory $release -MakeNsis $makeNsis
+
+cargo build --manifest-path desktop/src-tauri/Cargo.toml --locked --release --no-default-features --features update-integrity --bin vetra-verify-update
+$verify = (Resolve-Path 'desktop/src-tauri/target/release/vetra-verify-update.exe').Path
+$assets = Join-Path $release 'vetra-windows-media-source.zip'
+python scripts/publish-desktop-ssh.py stage --channel tauri --manifest $feed --public-base $base --verifier $verify
+python scripts/publish-desktop-ssh.py mirror --channel tauri --version $version --assets-dir $release --source-archive $assets --public-base $base --verifier $verify
+
+$commit = (Get-Content -Raw (Join-Path $release 'payload/vetra-components.json') | ConvertFrom-Json).commit
+git tag $version $commit
+git push origin "refs/tags/$version"
+.\scripts\publish-vetra-github-release.ps1 -ReleaseDirectory $release
+python scripts/publish-desktop-ssh.py activate --channel tauri --manifest $feed --public-base $base --verifier $verify
+```
+
+新服务器的 Nginx 精确匹配正式活动清单，返回 `application/json` 和 `Cache-Control: no-store`。版本目录可长缓存并应支持字节范围请求。禁止访问 `.incoming`、`.publish.lock` 和 `latest-backups`。配置变更先备份并运行 `nginx -t`，再重载。
+
 ## 构建与安装验收
 
 维护者构建和验收 Windows x64 安装包时，需要 PowerShell 7、Rust MSVC、Go、Bun、UCRT64 GCC、NSIS 和钉选的 Node 运行时。安装器通过随包程序的 `--check-webview-runtime` 入口调用 WebView2 加载器，在写入程序与安装登记之前确认运行库可用。若机器缺少可加载的 WebView2，先安装 Microsoft Edge WebView2 Runtime，再重试 Vetra 安装；残留注册信息不会单独作为通过依据。
@@ -39,6 +78,8 @@ node web/scripts/tauri-workspace-smoke.mjs --verify-packaged-runtime
 发布前，从实际安装器确认根目录的 `LICENSE`、`NOTICE`、`THIRD_PARTY_NOTICES.md`，以及 `third-party-licenses/` 和 `media-runtime/` 中的许可文件。公开源码保留相同提交的锁文件、上游署名和构建说明。官网部署时保留构建产物中的许可和图片来源文件。[第三方许可说明](../THIRD_PARTY_NOTICES.md)
 
 Windows 本机 FFmpeg 与前端 `@ffmpeg/core` 的 WASM 构建分别核对。每套发布字节都需要可取得的对应源码，范围含适用的构建脚本、修改和链接库。将经核验的源码获取方式与二进制发布在同一发行页。`media-runtime/manifest.json` 里的 FFmpeg 提交号用于追踪版本，核验时还要对照实际编译配置和所含组件。
+
+公开 Windows 发行使用 `-MediaRuntimeDirectory` 指定已归档对应源码的本机运行时。`media-runtime` 的同级目录保留 `vetra-windows-media-source.zip`。原生运行时的源代码、编码依赖和编译命令随源码归档提供。先按归档 README 用 `scripts/build-windows-media-source.sh` 编译，再运行 `.\scripts\stage-windows-media-source.ps1 -BuildDirectory $mediaBuild -SourceArchive $mediaSourceZip` 生成 `media-runtime`。桌面构建脚本验证所用 EXE 和源码归档的 SHA-256，并把源码归档放在候选目录。前端 WASM 对应源码使用上游 `v12.15` 标签。 [FFmpeg.wasm 构建说明](https://github.com/ffmpegwasm/ffmpeg.wasm/tree/v12.15)
 
 Tauri 更新清单为 `desktop-update-tauri.json`。构建前将 `VETRA_TAURI_UPDATE_FEED` 和 `VETRA_TAURI_UPDATE_PUBLIC_KEY` 成对设置为独立的 HTTPS 更新地址和新通道公钥。公钥输入是 Tauri CLI 生成的 `.pub` 文件文本。构建记录这两项配置。生成签名时传入对应私钥文件，脚本核对同源 URL，并用与桌面端相同的 Rust 验签逻辑检查完整安装包、签名中的文件名和公钥。按发行方策略启用 Windows 代码签名时，先完成 Authenticode，再加 `-RequireAuthenticode` 生成更新签名。
 

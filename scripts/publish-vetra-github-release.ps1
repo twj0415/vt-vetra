@@ -3,6 +3,7 @@
 param(
     [Parameter(Mandatory)][string] $ReleaseDirectory,
     [string] $Repository = 'twj0415/vt-vetra',
+    [string] $MediaSourceArchive,
     [switch] $DownloadOnly
 )
 
@@ -20,6 +21,18 @@ $filename = "vetra-$version-windows-amd64-tauri-setup.exe"
 $installer = Join-Path $release $filename
 $portable = Join-Path $release "vetra-$version-windows-amd64-portable.zip"
 $assets = @($installer, "$installer.sha256", $portable, "$portable.sha256")
+$media = Get-Content -Raw -LiteralPath (Join-Path $release 'payload/media-runtime/manifest.json') | ConvertFrom-Json
+if (-not $MediaSourceArchive -and $media.sourceArchive) {
+    $MediaSourceArchive = Join-Path $release $media.sourceArchive
+}
+if ($MediaSourceArchive) {
+    $source = Get-Item -LiteralPath $MediaSourceArchive
+    if ($source.PSIsContainer -or $source.Name -cne 'vetra-windows-media-source.zip' -or
+        (Get-FileHash -LiteralPath $source.FullName).Hash.ToLowerInvariant() -cne $media.sourceArchiveSha256) {
+        throw 'Corresponding-source archive does not match the media runtime manifest.'
+    }
+    $assets += $source.FullName
+}
 foreach ($assetPath in $assets) {
     if (-not (Test-Path -LiteralPath $assetPath -PathType Leaf)) { throw "Missing release asset: $assetPath" }
 }
@@ -74,6 +87,13 @@ $temporary = [IO.Directory]::CreateTempSubdirectory('vetra-github-release-').Ful
 $notes = Join-Path $temporary 'release-notes.md'
 try {
     Set-Content -LiteralPath $notes -Value $section.Groups[1].Value.Trim() -Encoding utf8NoBOM
+    if ($MediaSourceArchive) {
+        Add-Content -LiteralPath $notes -Value @'
+
+Windows FFmpeg 及编码依赖的对应源码和构建脚本见附件 `vetra-windows-media-source.zip`。
+[FFmpeg.wasm 0.12.10 源码与构建脚本](https://github.com/ffmpegwasm/ffmpeg.wasm/tree/v12.15)
+'@ -Encoding utf8NoBOM
+    }
     & gh release create $version @assets --repo $Repository --verify-tag --title $version --notes-file $notes --latest
     if ($LASTEXITCODE -ne 0) { throw 'GitHub Release publication failed.' }
 } finally {

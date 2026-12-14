@@ -308,6 +308,31 @@ class TauriPublisher(Publication):
             self.public_check(payload, manifest)
         return payload["version"]
 
+    def mirror(self, version, assets_dir, source_archive=None):
+        version_tuple(version)
+        names = (
+            f"vetra-{version}-windows-amd64-tauri-setup.exe",
+            f"vetra-{version}-windows-amd64-portable.zip",
+        )
+        files = []
+        for name in names:
+            artifact = assets_dir / name
+            checksum = assets_dir / f"{name}.sha256"
+            if checksum.read_text(encoding="utf-8").strip() != f"{fingerprint(artifact)[1]}  {name}":
+                raise PublishError(f"Mirror checksum mismatch for {name}")
+            files.extend((artifact, checksum))
+        if source_archive is not None:
+            media = json.loads((assets_dir / "payload/media-runtime/manifest.json").read_text(encoding="utf-8-sig"))
+            if (source_archive.name != "vetra-windows-media-source.zip"
+                    or media["sourceArchive"] != source_archive.name
+                    or fingerprint(source_archive)[1] != media["sourceArchiveSha256"]):
+                raise PublishError("Corresponding-source archive differs from the media runtime manifest")
+            files.append(source_archive)
+        for path in files:
+            self.immutable_put(f"{PREFIX}/{version}/{path.name}", path)
+            self.public.check(f"{self.public_base}/{version}/{path.name}", *fingerprint(path), version=version)
+        return version
+
     def activate(self, manifest, installer_dir=None):
         payload = self.load(manifest)
         if installer_dir is None:
@@ -319,10 +344,11 @@ class TauriPublisher(Publication):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["preflight", "stage", "activate"])
+    parser.add_argument("command", choices=["preflight", "stage", "activate", "mirror"])
     parser.add_argument("--manifest", type=Path)
     parser.add_argument("--version")
     parser.add_argument("--assets-dir", type=Path)
+    parser.add_argument("--source-archive", type=Path)
     parser.add_argument("--channel", choices=CHANNEL_FEEDS, required=True)
     parser.add_argument("--verifier", type=Path, required=True, help="Tauri vetra-verify-update binary")
     parser.add_argument("--public-base", required=True, help="Public HTTPS base served from the SSH release directory")
@@ -341,6 +367,11 @@ def main():
                                    os.getenv("VETRA_TAURI_UPDATE_PUBLIC_KEY", "").strip())
         if args.command == "preflight":
             print(f"preflight verified: {publisher.preflight(args.version)}")
+            return 0
+        if args.command == "mirror":
+            if not args.version or args.assets_dir is None:
+                raise PublishError("mirror requires --version and --assets-dir")
+            print(f"mirror verified: {publisher.mirror(args.version, args.assets_dir, args.source_archive)}")
             return 0
         if args.manifest is None:
             raise PublishError("stage and activate require --manifest")

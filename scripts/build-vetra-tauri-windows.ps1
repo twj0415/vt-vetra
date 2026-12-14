@@ -3,6 +3,7 @@
 param(
     [Parameter(Mandatory)][string] $NodeRuntime,
     [string] $MediaArchive,
+    [string] $MediaRuntimeDirectory,
     [string] $MakeNsis = 'makensis',
     [string] $Version,
     [switch] $PayloadOnly
@@ -20,6 +21,10 @@ $pluginRoot = Join-Path $repo 'plugin-packages'
 $plugins = & (Join-Path $PSScriptRoot 'resolve-official-plugin-archives.ps1') -PluginRoot $pluginRoot
 $NodeRuntime = (Resolve-Path -LiteralPath $NodeRuntime).Path
 if ($MediaArchive) { $MediaArchive = (Resolve-Path -LiteralPath $MediaArchive).Path }
+if ($MediaRuntimeDirectory) {
+    if ($MediaArchive) { throw 'Select one Windows media runtime source.' }
+    $MediaRuntimeDirectory = (Resolve-Path -LiteralPath $MediaRuntimeDirectory).Path
+}
 $repoVersion = ([IO.File]::ReadAllText((Join-Path $repo 'VERSION'))).Trim()
 if (-not $Version) { $Version = $repoVersion }
 if ($Version -notmatch '^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$') { throw 'Expected a stable v-prefixed version.' }
@@ -97,7 +102,12 @@ try {
     Invoke-Checked bun @((Join-Path $PSScriptRoot 'package-agent-host.mjs'), 'windows/amd64', (Join-Path $payload 'agent-host'))
     $mediaArgs = @{ Destination = (Join-Path $payload 'media-runtime') }
     if ($MediaArchive) { $mediaArgs.ArchivePath = $MediaArchive }
+    if ($MediaRuntimeDirectory) { $mediaArgs.RuntimeDirectory = $MediaRuntimeDirectory }
     & (Join-Path $PSScriptRoot 'package-media-runtime-windows.ps1') @mediaArgs
+    if ($MediaRuntimeDirectory -and -not $PayloadOnly) {
+        $sourceArchive = Join-Path (Split-Path -Parent $MediaRuntimeDirectory) 'vetra-windows-media-source.zip'
+        Copy-Item -LiteralPath $sourceArchive -Destination $output
+    }
 
     $pluginOutput = (New-Item -ItemType Directory -Path (Join-Path $payload 'plugin-packages')).FullName
     foreach ($plugin in $plugins) { Copy-Item -LiteralPath $plugin -Destination $pluginOutput }
