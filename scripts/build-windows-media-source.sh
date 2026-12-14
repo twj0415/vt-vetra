@@ -27,6 +27,8 @@ cmake -S "$native_root/x265-4.1/source" -B "$native_root/build-x265" -G Ninja \
     -DENABLE_LIBVMAF=OFF -DENABLE_HDR10_PLUS=OFF -DSTATIC_LINK_CRT=ON
 cmake --build "$native_root/build-x265" --parallel "$jobs"
 cmake --install "$native_root/build-x265"
+# The static x265 archive still declares GCC's shared exception runtime.
+sed -i 's/-lgcc_s\>/-lgcc_eh/g' "$root/prefix/lib/pkgconfig/x265.pc"
 
 cd "$root/ffmpeg-8.0.1"
 export PKG_CONFIG_LIBDIR="$prefix/lib/pkgconfig" PKG_CONFIG_PATH=''
