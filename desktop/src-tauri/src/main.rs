@@ -14,6 +14,8 @@ use vetra_desktop::{Build, Launch, StartupStage, Status, Supervisor, Timing};
 
 #[cfg(all(windows, feature = "workspace"))]
 mod canvas_window;
+#[cfg(all(windows, feature = "workspace", not(feature = "workspace-dev")))]
+mod canvas_html_preview;
 #[cfg(feature = "workspace")]
 mod close_gate;
 #[cfg(feature = "windows-release")]
@@ -242,6 +244,10 @@ fn main() {
         std::process::exit(2);
     };
     let builder = tauri::Builder::default();
+    #[cfg(all(windows, feature = "workspace", not(feature = "workspace-dev")))]
+    let builder = builder.register_uri_scheme_protocol("vetra-preview", |_, request| {
+        canvas_html_preview::respond(request)
+    });
     #[cfg(feature = "workspace")]
     let builder = builder.invoke_handler(tauri::generate_handler![
         runtime_status,

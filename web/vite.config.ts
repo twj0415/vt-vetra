@@ -1,5 +1,6 @@
-import { dirname, resolve } from "node:path";
+import { dirname, extname, join, resolve } from "node:path";
 import { existsSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import { defineConfig, normalizePath, type Plugin } from "vite";
@@ -11,6 +12,76 @@ const versionFile = normalizePath(resolve(webDir, "../VERSION"));
 const versionOverride = process.env.CANVAS_BUILD_VERSION?.trim();
 const appVersion = versionOverride || readFileSync(versionFile, "utf8").trim();
 const heavyMediaEnabled = resolveHeavyMediaEnabled(process.env.VETRA_FULL_MEDIA_RESOURCES);
+
+function pdfPreviewAssets(): Plugin {
+    const pdfDist = dirname(createRequire(import.meta.url).resolve("pdfjs-dist/package.json"));
+    const prefix = "/pdf-preview/";
+    const assets = new Map([[`${prefix}pdf.worker.js`, join(pdfDist, "build/pdf.worker.min.mjs")]]);
+    for (const directory of ["cmaps", "iccs", "standard_fonts", "wasm"]) {
+        for (const file of readdirSync(join(pdfDist, directory))) {
+            assets.set(`${prefix}${directory}/${file}`, join(pdfDist, directory, file));
+        }
+    }
+    return {
+        name: "vetra-pdf-preview-assets",
+        configureServer(server) {
+            server.middlewares.use((request, response, next) => {
+                const url = request.url?.split("?", 1)[0] ?? "";
+                const file = assets.get(url);
+                if (!file) return next();
+                const extension = extname(url);
+                const type = extension === ".js" ? "text/javascript" : extension === ".wasm" ? "application/wasm" : "application/octet-stream";
+                response.setHeader("Content-Type", type);
+                response.end(readFileSync(file));
+            });
+        },
+        generateBundle() {
+            for (const [url, file] of assets) this.emitFile({ type: "asset", fileName: url.slice(1), source: readFileSync(file) });
+        },
+    };
+}
+
+function excalidrawFontBindings(): Plugin {
+    const invoker = /function (\w+)\(\s*(\w+),\s*(\w+),\s*(\w+),\s*(\w+),\s*(\w+)\s*\)\s*\{\s*(?:let|const) \w+\s*=\s*\3\.length;[\s\S]*?argTypes array size mismatch![\s\S]*?\w+\(Function,\s*\w+\)\.apply\(null,\s*\w+\)[\s\S]*?\}\s*(?=function )/;
+    const createInvoker = `function $1(humanName, argTypes, classType, cppInvoker, target) {
+        if (argTypes.length < 2) throw new TypeError("Invalid Excalidraw font binding");
+        const [returnType, thisType, ...parameterTypes] = argTypes;
+        const isClassMethod = thisType !== null && classType !== null;
+        const wiredTypes = isClassMethod ? [thisType, ...parameterTypes] : parameterTypes;
+        const needsDestructorStack = argTypes.slice(1).some(type => type !== null && type.destructorFunction === undefined);
+        return Object.defineProperty(function (...args) {
+            if (args.length !== parameterTypes.length) throw new TypeError(humanName + " expected " + parameterTypes.length + " arguments");
+            const values = isClassMethod ? [this, ...args] : args;
+            const destructors = needsDestructorStack ? [] : null;
+            const wired = wiredTypes.map((type, index) => type.toWireType(destructors, values[index]));
+            const result = cppInvoker(target, ...wired);
+            if (destructors) {
+                while (destructors.length) {
+                    const value = destructors.pop();
+                    destructors.pop()(value);
+                }
+            } else {
+                wiredTypes.forEach((type, index) => type.destructorFunction?.(wired[index]));
+            }
+            if (returnType.name !== "void") return returnType.fromWireType(result);
+        }, "name", { value: humanName, configurable: true });
+    }`;
+    return {
+        name: "vetra-excalidraw-font-bindings",
+        enforce: "pre",
+        config: () => ({ optimizeDeps: { exclude: ["@excalidraw/excalidraw"] } }),
+        transform(source, id) {
+            if (!/\/node_modules\/@excalidraw\/excalidraw\/dist\/(?:dev\/chunk-OKSO7T74|prod\/chunk-EIO257PC)\.js$/.test(normalizePath(id))) return;
+            // The bundled Emscripten glue uses string compilation for its JS wrappers.
+            const namedFunction = /new Function\(\s*"body",\s*`return function \$\{(\w+)\}\(\) \{[\s\S]*?return body\.apply\(this, arguments\);\s*\};\s*`\s*\)\(\s*(\w+)\s*\)/;
+            const dynCall = /new Function\(\s*"dynCall",\s*"rawFunction",\s*\w+\s*\)\(\s*(\w+)\s*,\s*(\w+)\s*\)/;
+            if (!namedFunction.test(source) || !dynCall.test(source) || !invoker.test(source)) this.error("Excalidraw font bindings changed. Recheck CSP compatibility.");
+            return source.replace(namedFunction, 'Object.defineProperty(function (...args) { return $2.apply(this, args); }, "name", { value: $1, configurable: true })')
+                .replace(dynCall, "((...args) => $1($2, ...args))")
+                .replace(invoker, createInvoker);
+        },
+    };
+}
 
 function pruneOptionalMediaPlugin(): Plugin {
     let dist: string;
@@ -38,6 +109,8 @@ function pruneOptionalMediaPlugin(): Plugin {
 export default defineConfig({
     plugins: [
         react(),
+        pdfPreviewAssets(),
+        excalidrawFontBindings(),
         pruneOptionalMediaPlugin(),
         {
             name: "vetra-watch-version",

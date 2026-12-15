@@ -1,4 +1,8 @@
+import { useRef } from "react";
+import { TAURI_WORKSPACE_ORIGIN } from "@/lib/app-routing";
 import type { CanvasTheme } from "@/lib/canvas-theme";
+
+const DESKTOP_PREVIEW_URL = "http://vetra-preview.localhost/canvas.html";
 
 type SandboxedFrameProps = {
     /** 完整的 HTML 文档字符串，作为 iframe 的 srcDoc */
@@ -21,12 +25,25 @@ type SandboxedFrameProps = {
  * 所以两种节点都不走 innerHTML，统一塞进沙箱 iframe 渲染。
  */
 export function SandboxedFrame({ srcDoc, theme, allowScripts = false }: SandboxedFrameProps) {
+    const desktopScriptPreview = allowScripts && window.location.origin === TAURI_WORKSPACE_ORIGIN;
+    return <PreviewFrame key={desktopScriptPreview ? srcDoc : undefined} srcDoc={srcDoc} theme={theme} allowScripts={allowScripts} desktopScriptPreview={desktopScriptPreview} />;
+}
+
+function PreviewFrame({ srcDoc, theme, allowScripts, desktopScriptPreview }: SandboxedFrameProps & { desktopScriptPreview: boolean }) {
+    const sent = useRef(false);
     return (
         <iframe
             title="节点预览"
             className="h-full w-full border-0"
             sandbox={allowScripts ? "allow-scripts" : ""}
-            srcDoc={srcDoc}
+            src={desktopScriptPreview ? DESKTOP_PREVIEW_URL : undefined}
+            srcDoc={desktopScriptPreview ? undefined : srcDoc}
+            onLoad={desktopScriptPreview ? ({ currentTarget }) => {
+                if (sent.current || !currentTarget.contentWindow) return;
+                sent.current = true;
+                // The sandbox gives the frame an opaque origin. Send once to the fixed preview document.
+                currentTarget.contentWindow.postMessage(srcDoc, "*");
+            } : undefined}
             data-canvas-no-zoom
             style={{ background: theme.node.fill }}
             // 指针交给文档自己处理，但按下时别让画布把它当成拖拽节点。

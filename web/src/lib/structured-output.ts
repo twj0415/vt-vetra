@@ -1,9 +1,9 @@
-import Ajv, { type ValidateFunction } from "ajv";
+import { Validator } from "@cfworker/json-schema";
 import schemas from "../../../backend/internal/structured/schemas.json";
 
 export type OutputContractId = keyof typeof schemas;
-const validator = new Ajv({ allErrors: false, strict: false, coerceTypes: false, useDefaults: false, removeAdditional: false });
-const compiled = new Map<object, ValidateFunction>();
+const validators = new WeakMap<object, Validator>();
+const wrapperKeywords = new Set(["properties", "items", "additionalProperties"]);
 
 export class StructuredOutputError extends Error {
     constructor(readonly reason: "structured_result_missing" | "structured_result_invalid_json" | "structured_result_schema_invalid" | "structured_tool_result_missing" | "structured_tool_result_duplicate", readonly contract: string, readonly field?: string) {
@@ -27,12 +27,18 @@ export function parseStructuredJson(raw: string, contract: string): Record<strin
 }
 
 export function validateStructuredValue(value: unknown, schema: Record<string, unknown>, contract: string): void {
-    let validate = compiled.get(schema);
-    if (!validate) { validate = validator.compile(schema); compiled.set(schema, validate); }
-    if (!validate(value)) {
-        const error = validate.errors?.[0];
-        const suffix = error?.keyword === "required" ? `/${String(error.params.missingProperty)}` : error?.keyword === "additionalProperties" ? `/${String(error.params.additionalProperty)}` : "";
-        throw new StructuredOutputError("structured_result_schema_invalid", contract, `${error?.instancePath || ""}${suffix}` || undefined);
+    let validator = validators.get(schema);
+    if (!validator) {
+        validator = new Validator(schema);
+        validators.set(schema, validator);
+    }
+    const result = validator.validate(value);
+    if (!result.valid) {
+        const error = result.errors.find((item) => !wrapperKeywords.has(item.keyword)) ?? result.errors[0];
+        const location = error?.instanceLocation;
+        const missing = error?.keyword === "required" ? error.error.match(/^Instance does not have required property "(.*)"\.$/)?.[1] : undefined;
+        const field = `${location?.slice(1) ?? ""}${missing ? `/${missing.replaceAll("~", "~0").replaceAll("/", "~1")}` : ""}`;
+        throw new StructuredOutputError("structured_result_schema_invalid", contract, field || undefined);
     }
 }
 

@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync } from "node:fs";
+import { createRequire } from "node:module";
 import { chromium, type Browser, type ElementHandle, type Page } from "playwright";
 import { zipSync, strToU8 } from "fflate";
 import { productCss } from "./fixtures/product-css";
@@ -56,6 +57,8 @@ let recordStatuses: Record<string, Record<string, unknown>> = {};
 beforeEach(() => { recordStatuses = {}; });
 const videoBytes = new Uint8Array(await Bun.file(import.meta.dir + "/../../backend/internal/app/testdata/reference-fragmented-30fps.mp4").arrayBuffer());
 const pageErrors = new Map<Page, string[]>();
+const pdfWorker = Bun.file(createRequire(import.meta.url).resolve("pdfjs-dist/build/pdf.worker.min.mjs"));
+const desktopCsp = (await Bun.file(import.meta.dir + "/../../desktop/src-tauri/tauri.conf.json").json()).app.security.csp as string;
 const skillFixture = (id: string, version = "1") => ({ skillId: id, skillName: `创作技能${id}`, description: `剧本分镜用途${id}`, versionId: `version-${version}`, version, contentHash: "a".repeat(64), status: 1, sourceType: "markdown", fileCount: 1, totalBytes: 10, createdAt: "", updatedAt: "", tag: "creative", isOwner: true });
 let availableSkills: ReturnType<typeof skillFixture>[] = [], skillsFailure = false, loadedSkills: any[] = [];
 let favoriteSkillIds = new Set<string>();
@@ -94,6 +97,7 @@ beforeAll(async () => {
         const url = new URL(req.url), path = url.pathname;
         if (path === "/app.js") return new Response(js, { headers: { "content-type": "text/javascript" } });
         if (path === "/style.css") return new Response(css, { headers: { "content-type": "text/css" } });
+        if (path === "/pdf-preview/pdf.worker.js") return new Response(pdfWorker, { headers: { "content-type": "text/javascript", "content-security-policy": desktopCsp } });
         if (path === "/api/inspirations") return ok({ inspirations: [] });
         if (path === "/api/workspace/model-config") {
             if (req.method === "PUT") { const body = await req.json() as any; savedModelConfig = body.config; return ok({ saved: true, revision: body.expectedRevision + 1 }); }
@@ -235,15 +239,17 @@ beforeAll(async () => {
             return ok({ skill: availableSkills.find(skill => skill.skillId === path.split("/")[3]) });
         }
         if (path.startsWith("/api/")) return ok({ items: [] });
-        return new Response('<html><head><link rel="stylesheet" href="/style.css"></head><body><div id="root"></div><script type="module" src="/app.js"></script></body></html>', { headers: { "content-type": "text/html" } });
+        const headers = new Headers({ "content-type": "text/html" });
+        if (url.searchParams.has("desktop-csp")) headers.set("content-security-policy", desktopCsp);
+        return new Response('<html><head><link rel="stylesheet" href="/style.css"></head><body><div id="root"></div><script type="module" src="/app.js"></script></body></html>', { headers });
     } });
     const executablePath = [process.env.CHROME_PATH, "C:/Program Files/Google/Chrome/Application/chrome.exe"].find((path): path is string => Boolean(path && existsSync(path)));
     browser = await chromium.launch({ executablePath, headless: true });
 }, 60000);
 afterAll(async () => { for (const controller of streams) { try { controller.close(); } catch {} } await browser?.close(); server?.stop(true); });
-async function open(width = 1280, dark = false, hasTouch = false, nativeResources = false, commonSkillIds: string[] = []) { favoriteSkillIds = new Set(commonSkillIds); const page = await browser.newPage({ viewport: { width, height: 850 }, reducedMotion: "reduce", hasTouch }); await page.addInitScript(({ config }) => {
+async function open(width = 1280, dark = false, hasTouch = false, nativeResources = false, commonSkillIds: string[] = [], useDesktopCsp = false) { favoriteSkillIds = new Set(commonSkillIds); const page = await browser.newPage({ viewport: { width, height: 850 }, reducedMotion: "reduce", hasTouch }); await page.addInitScript(({ config }) => {
     (window as any).creationFixtureConfig = config;
-}, { config: fixtureConfig, ids: commonSkillIds }); pageErrors.set(page, []); page.on("pageerror", error => pageErrors.get(page)!.push(error.message)); page.setDefaultTimeout(7000); await page.goto((nativeResources ? server.url.toString().replace("localhost", "127.0.0.1") : server.url.toString()) + (dark ? "?dark" : ""), { waitUntil: "domcontentloaded" }); await page.getByRole("heading", { name: "猫的创作", exact: true }).waitFor(); await page.getByRole("textbox", { name: "给助手的消息" }).waitFor({ state: "visible" }); await page.waitForFunction(() => document.querySelector('[aria-label="给助手的消息"]')?.getAttribute("contenteditable") === "true"); return page; }
+}, { config: fixtureConfig, ids: commonSkillIds }); pageErrors.set(page, []); page.on("pageerror", error => pageErrors.get(page)!.push(error.message)); page.setDefaultTimeout(7000); const url = new URL(nativeResources ? server.url.toString().replace("localhost", "127.0.0.1") : server.url.toString()); if (dark) url.searchParams.set("dark", ""); if (useDesktopCsp) url.searchParams.set("desktop-csp", ""); await page.goto(url.href, { waitUntil: "domcontentloaded" }); await page.getByRole("heading", { name: "猫的创作", exact: true }).waitFor(); await page.getByRole("textbox", { name: "给助手的消息" }).waitFor({ state: "visible" }); await page.waitForFunction(() => document.querySelector('[aria-label="给助手的消息"]')?.getAttribute("contenteditable") === "true"); return page; }
 async function setCommonSkills(page: Page, ids: string[]) {
     await page.evaluate(async ids => {
         const current = await fetch("/api/skills/favorites").then(response => response.json()) as { data: { skillIds: string[] } };
@@ -1202,27 +1208,28 @@ test("message attachments: image preview recovers after an unavailable original"
     } finally { await page.close(); }
 });
 
-test("message attachments: Word PDF and large text show bounded previews and download originals", async () => {
+test("message attachments: Word PDF and large text show bounded previews and download originals under desktop CSP", async () => {
     const docx = zipSync({
         "[Content_Types].xml": strToU8('<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'),
         "_rels/.rels": strToU8('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'),
         "word/document.xml": strToU8('<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>猫和狗的 Word 资料</w:t></w:r></w:p></w:body></w:document>'),
     });
     attachmentFiles["word"] = { resource: { id: "word", kind: "file", status: "ready", mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", size: docx.length }, content: docx };
-    const pdfContent = "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Count 0/Kids[]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF";
+    const pdfContent = "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Count 2/Kids[3 0 R 4 0 R]>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 300]>>endobj\n4 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 200]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF";
     attachmentFiles["pdf"] = { resource: { id: "pdf", kind: "file", status: "ready", mimeType: "application/pdf", size: pdfContent.length }, content: pdfContent };
     const largeText = "A".repeat(300 * 1024);
     attachmentFiles["large"] = { resource: { id: "large", kind: "file", status: "ready", mimeType: "text/plain", size: largeText.length }, content: largeText };
     history = [{ ...initialTurn, attachments: [["word", "资料.docx"], ["pdf", "资料.pdf"], ["large", "资料.txt"]].map(([resourceId, name]) => ({ resourceId, name, kind: "file", mimeType: attachmentFiles[resourceId].resource.mimeType, bytes: attachmentFiles[resourceId].resource.size, purpose: "analysis" })) }];
-    const page = await open(1280, false, false, true);
+    const page = await open(1280, false, false, true, [], true);
     try {
         await page.getByRole("button", { name: "查看附件 资料.docx", exact: true }).click();
         const dialog = page.getByRole("dialog");
         await dialog.locator("pre").filter({ hasText: "猫和狗的 Word 资料" }).waitFor();
         await dialog.getByRole("button", { name: "下一个附件" }).click();
-        const frame = dialog.locator('iframe[title="预览 资料.pdf"]');
-        await frame.waitFor();
-        expect(await frame.getAttribute("src")).toStartWith("blob:");
+        const pdf = dialog.getByRole("region", { name: "预览 资料.pdf" });
+        await pdf.getByRole("img", { name: "PDF 第 1 页" }).waitFor();
+        await pdf.getByRole("button", { name: "下一页 PDF" }).click();
+        await pdf.getByRole("img", { name: "PDF 第 2 页" }).waitFor();
         await dialog.getByRole("button", { name: "下一个附件" }).click();
         await dialog.getByRole("status").filter({ hasText: "仅预览前 256 KB" }).waitFor();
         expect((await dialog.locator("pre").textContent())?.length).toBe(256 * 1024);

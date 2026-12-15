@@ -10,16 +10,17 @@ import { ASSISTANT_ATTACHMENT_PURPOSES } from "@/services/assistant-attachments"
 import { getCachedResourceBlob } from "@/services/resource-blob-cache";
 import { downloadOwnedOrBrowserMedia, supportsNativeOwnedMediaSave, saveOwnedOrBrowserBlob } from "@/services/desktop-media-save";
 import { AttachmentPreview } from "./assistant-attachments";
+import { AssistantPdfPreview } from "./assistant-pdf-preview";
 import "./assistant-message-attachments.css";
 import { getErrorMessage } from "@/lib/errors";
 
 const MAX_TEXT_BYTES = 256 * 1024;
 
 function AttachmentFileContent({ attachment }: { attachment: AssistantAttachment }) {
-    const [content, setContent] = useState<{ text?: string; url?: string; notice?: string; error?: string } | null>(null);
+    const [content, setContent] = useState<{ text?: string; pdf?: Blob; notice?: string; error?: string } | null>(null);
     const [retry, setRetry] = useState(0);
     useEffect(() => {
-        let active = true, objectUrl = "";
+        let active = true;
         const expected = captureUserScope();
         setContent(null);
         const load = async () => {
@@ -32,10 +33,7 @@ function AttachmentFileContent({ attachment }: { attachment: AssistantAttachment
             assertUserScope(expected);
             if (!blob) throw new Error("文件暂时无法读取，请重试。");
             if (!active) return null;
-            if (isPdf) {
-                objectUrl = URL.createObjectURL(new Blob([blob], { type: "application/pdf" }));
-                return { url: objectUrl };
-            }
+            if (isPdf) return { pdf: blob };
             if (isDocx) {
                 if (blob.size > 16 * 1024 * 1024) return { notice: "文档较大，请下载后查看完整内容。" };
                 const { extractRawText } = await import("mammoth");
@@ -47,11 +45,11 @@ function AttachmentFileContent({ attachment }: { attachment: AssistantAttachment
         void load().then(value => { if (active && userScopeMatches(expected) && value) setContent(value); }).catch(() => {
             if (active && userScopeMatches(expected)) setContent({ error: "文件暂时无法读取，请重试或下载后查看。" });
         });
-        return () => { active = false; if (objectUrl) URL.revokeObjectURL(objectUrl); };
+        return () => { active = false; };
     }, [attachment.resourceId, attachment.name, attachment.mimeType, retry]);
     if (!content) return <p role="status">正在读取文件…</p>;
     if (content.error) return <div role="alert">{content.error}<Button aria-label="重试文件预览" onClick={() => setRetry(value => value + 1)}>重试</Button></div>;
-    return <>{content.notice ? <p role="status">{content.notice}</p> : null}{content.url ? <iframe src={content.url} title={`预览 ${attachment.name}`} className="assistant-message-pdf" /> : content.text !== undefined ? <pre className="assistant-message-file-text thin-scrollbar">{content.text || "文件内容为空"}</pre> : <FileText size={40} aria-hidden />}</>;
+    return <>{content.notice ? <p role="status">{content.notice}</p> : null}{content.pdf ? <AssistantPdfPreview file={content.pdf} name={attachment.name} /> : content.text !== undefined ? <pre className="assistant-message-file-text thin-scrollbar">{content.text || "文件内容为空"}</pre> : <FileText size={40} aria-hidden />}</>;
 }
 
 export function AssistantMessageAttachments({ attachments, showPurpose = false }: { attachments: AssistantAttachment[]; showPurpose?: boolean }) {

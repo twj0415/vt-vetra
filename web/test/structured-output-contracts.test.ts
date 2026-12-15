@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { parseSkillDraft } from "../src/lib/canvas/skill-drafting";
 import { parseSubtitleHighlightResponse } from "../src/lib/timeline/subtitle-highlight-service";
+import { validateStructuredValue } from "../src/lib/structured-output";
 
 const entry = { index: 1, startMs: 0, endMs: 1000, text: "hello world" };
 
@@ -19,4 +20,14 @@ test("subtitle highlight accepts genuine empty result and rejects corrupt ranges
     expect(() => parseSubtitleHighlightResponse({ highlights: [{ ...selected, highlightText: "wrong" }] }, [entry])).toThrow();
     expect(() => parseSubtitleHighlightResponse({ highlights: [selected, selected] }, [entry])).toThrow();
     expect(() => parseSubtitleHighlightResponse({ highlights: [{ ...selected, shouldHighlight: false }] }, [entry])).toThrow();
+});
+
+test("structured validation reports paths for missing and extra nested fields", () => {
+    const schema = {
+        type: "object", properties: {
+            item: { type: "object", required: ["a/b"], additionalProperties: false, properties: { "a/b": { type: "string" } } },
+        },
+    };
+    expect(() => validateStructuredValue({ item: {} }, schema, "test")).toThrow("字段 /item/a~1b");
+    expect(() => validateStructuredValue({ item: { "a/b": "yes", "extra/key": true } }, schema, "test")).toThrow("字段 /item/extra~1key");
 });
