@@ -89,8 +89,7 @@ func TestConnectUserCanvasNodesEnforcesInputCapacity(t *testing.T) {
 	}
 }
 
-// 一次批量创建里混排不同类型时必须按累计宽度排布，不能按「序号 × 自身宽度」，
-// 否则窄节点后面的宽节点会压在前一个节点上。
+// 混合比例按实际宽高排布，允许换行。
 func TestCreateUserCanvasNodesLayoutDoesNotOverlap(t *testing.T) {
 	svc := newCanvasHistoryTestService(t)
 	created, err := svc.UpsertUserCanvasProject("owner", json.RawMessage(`{"id":"canvas-layout","revision":0,"title":"排布","nodes":[],"connections":[]}`))
@@ -99,9 +98,9 @@ func TestCreateUserCanvasNodesLayoutDoesNotOverlap(t *testing.T) {
 	}
 	if _, _, err := svc.CreateUserCanvasNodes("owner", "canvas-layout", []NodeDraft{
 		{Title: "文本", Type: "text"},
-		{Title: "图片", Type: "image"},
+		{Title: "图片", Type: "image", Size: "9:16"},
 		{Title: "音频", Type: "audio"},
-	}, created.Revision); err != nil {
+	}, created.Revision, NodePlacement{}); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := svc.UserCanvasProject("owner", "canvas-layout")
@@ -109,13 +108,7 @@ func TestCreateUserCanvasNodesLayoutDoesNotOverlap(t *testing.T) {
 		t.Fatal(err)
 	}
 	var doc struct {
-		Nodes []struct {
-			Title    string  `json:"title"`
-			Width    float64 `json:"width"`
-			Position struct {
-				X float64 `json:"x"`
-			} `json:"position"`
-		} `json:"nodes"`
+		Nodes []CreatedNode `json:"nodes"`
 	}
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		t.Fatal(err)
@@ -123,30 +116,58 @@ func TestCreateUserCanvasNodesLayoutDoesNotOverlap(t *testing.T) {
 	if len(doc.Nodes) != 3 {
 		t.Fatalf("节点数 = %d", len(doc.Nodes))
 	}
-	for index := 1; index < len(doc.Nodes); index += 1 {
-		previous := doc.Nodes[index-1]
-		current := doc.Nodes[index]
-		if current.Position.X < previous.Position.X+previous.Width {
-			t.Fatalf("%s(x=%.0f,w=%.0f) 与 %s(x=%.0f) 重叠",
-				previous.Title, previous.Position.X, previous.Width, current.Title, current.Position.X)
+	if doc.Nodes[1].Width != 405 || doc.Nodes[1].Height != 720 {
+		t.Fatalf("竖图占位尺寸错误: %+v", doc.Nodes[1])
+	}
+	for i, a := range doc.Nodes {
+		for _, b := range doc.Nodes[:i] {
+			if a.Position.X < b.Position.X+b.Width && a.Position.Y < b.Position.Y+b.Height {
+				t.Fatalf("%s 与 %s 重叠", a.Title, b.Title)
+			}
 		}
 	}
 }
 
-func TestCreateUserCanvasNodesStartsAfterExistingRightEdge(t *testing.T) {
+func TestPlacementContinuesNearAnchorAtOverviewZoom(t *testing.T) {
+	items := []layoutItem{{id: "source", x: -9800, y: -10100, width: 720, height: 405}}
+	placement := NodePlacement{View: &CanvasView{Left: -12000, Top: -13000, Right: 12000, Bottom: 2000}}
+	for i, id := range []string{"a", "b", "c", "d", "e", "f", "g", "h"} {
+		node := &CreatedNode{ID: id, Width: 720, Height: 405}
+		box, err := placeNewNodes([]*CreatedNode{node}, items, placement, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if box.x < -9008 || box.x > -9008+2*792 || box.y < -10100 || box.y > -10100+2*477 {
+			t.Fatalf("第 %d 个节点未紧凑续排 %+v", i+1, box)
+		}
+		for _, other := range items {
+			if box.overlaps(other) {
+				t.Fatalf("续排碰撞 %+v %+v", box, other)
+			}
+		}
+		box.id = id
+		items = append(items, box)
+		placement.Anchors = []string{"source"}
+		placement.Previous = append(placement.Previous, id)
+	}
+}
+
+func TestCreateUserCanvasNodesStaysNearActiveView(t *testing.T) {
 	svc := newCanvasHistoryTestService(t)
 	created, err := svc.UpsertUserCanvasProject("owner", json.RawMessage(`{"id":"canvas-existing-layout","revision":0,"title":"已有画布","nodes":[
 		{"id":"wide","type":"image","title":"宽节点","position":{"x":600,"y":160},"width":900,"height":220},
-		{"id":"left","type":"text","title":"左侧节点","position":{"x":10,"y":160},"width":320,"height":220}
+		{"id":"left","type":"text","title":"左侧节点","position":{"x":-9810,"y":-10278},"width":320,"height":220,"metadata":{"locked":true}}
 	],"connections":[]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	first, _, err := svc.CreateUserCanvasNodes("owner", created.ID, []NodeDraft{{Title: "新图片", Type: "image"}, {Title: "新文本", Type: "text"}}, created.Revision)
+	placement := NodePlacement{View: &CanvasView{Left: -10600, Right: -8800, Top: -10700, Bottom: -9700}}
+	first, batch, err := svc.CreateUserCanvasNodes("owner", created.ID, []NodeDraft{{Title: "新图片", Type: "image"}, {Title: "新文本", Type: "text"}}, created.Revision, placement)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.CreateUserCanvasNodes("owner", created.ID, []NodeDraft{{Title: "下一批", Type: "text"}}, first.Revision); err != nil {
+	placement.Previous = []string{batch[0].ID, batch[1].ID}
+	if _, _, err := svc.CreateUserCanvasNodes("owner", created.ID, []NodeDraft{{Title: "下一批", Type: "text"}}, first.Revision, placement); err != nil {
 		t.Fatal(err)
 	}
 	doc, err := svc.loadCanvasDoc("owner", created.ID)
@@ -157,13 +178,16 @@ func TestCreateUserCanvasNodesStartsAfterExistingRightEdge(t *testing.T) {
 	if len(nodes) != 5 {
 		t.Fatalf("node count = %d", len(nodes))
 	}
-	right := 1500.0
-	for _, raw := range nodes[2:] {
-		node := raw.(map[string]any)
-		x := node["position"].(map[string]any)["x"].(float64)
-		if x < right+nodePlacementGap {
-			t.Fatalf("node %s at %v overlaps existing edge %v", node["title"], x, right)
+	items := layoutObstacles(nodes, nil)
+	for i, item := range items {
+		if i < 2 {
+			continue
 		}
-		right = x + node["width"].(float64)
+		if item.x < -11500 || item.x > -7800 || item.y < -11700 || item.y > -8600 {
+			t.Fatalf("节点远离负坐标工作区: %+v", item)
+		}
+		if p := nearestVacancy(item, items[:i], nil); p.x != item.x || p.y != item.y {
+			t.Fatalf("节点与之前的内容重叠: %+v", item)
+		}
 	}
 }

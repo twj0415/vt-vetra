@@ -13,9 +13,7 @@ export function canvasNodeDragEndChrome(node: CanvasNodeData | undefined): Canva
             toolbarNodeId: node && isCanvasMediaResultNode(node) ? node.id : undefined,
         };
     }
-    // A drag selects a new node even though it is not a click. Keep the
-    // generation editor bound to the node most recently moved.
-    return { dialogNodeId: node.id };
+    return { dialogNodeId: null };
 }
 
 export function canvasNodeInteractionStartChrome(input: { segmentRunningAudio: boolean; selectionModifier: boolean }) {

@@ -13,6 +13,7 @@ beforeAll(async () => {
             import { createRoot } from 'react-dom/client';
             import { useState } from 'react';
             import { AssistantProcess } from '@/components/assistant/assistant-process';
+            import '@/pages/canvas/canvas-assistant-sidebar.css';
             const fixture = window.fixture;
             function Harness() {
                 const [running, setRunning] = useState(Boolean(fixture.running));
@@ -24,7 +25,11 @@ beforeAll(async () => {
                 ];
                 return <main style={{ maxWidth: 680, margin: '40px auto', padding: 16 }}>
                     <h1 style={{ fontSize: 18, marginBottom: 24 }}>创作助手</h1>
-                    <AssistantProcess parts={parts} plan={fixture.plan} waitingForAnswer={fixture.waiting} running={running} />
+                    <div className={fixture.canvas ? 'canvas-assistant-log' : ''} style={{maxHeight: 360}}>
+                        <div className={fixture.canvas ? 'canvas-assistant-turn' : ''}>
+                            <AssistantProcess canvas={fixture.canvas} parts={parts} plan={fixture.plan} liveSummary={fixture.summary} waitingForAnswer={fixture.waiting} running={running} />
+                        </div>
+                    </div>
                     <p>这是正文，保留完整的创作结果。</p>
                     <button onClick={() => setRunning(false)}>结束本轮</button>
                 </main>;
@@ -69,6 +74,48 @@ test("only readable actions are shown, with one disclosure and responsive layout
             expect(await head.innerText()).toContain("已完成");
         } finally { await page.close(); }
     }
+});
+
+test("canvas keeps the user's disclosure choice across completion and shows plans with actions", async () => {
+    const page = await open({ canvas: true, running: true, plan: [{ id: "one", title: "核对素材", status: "completed" }] }, 320);
+    try {
+        const head = page.locator(".assistant-process-head");
+        expect(await head.getAttribute("aria-expanded")).toBe("false");
+        await head.click();
+        await page.getByRole("button", { name: "结束本轮" }).click();
+        expect(await head.getAttribute("aria-expanded")).toBe("true");
+        expect(await head.innerText()).toContain("思考过程");
+        expect(await page.locator(".assistant-process-steps").count()).toBe(2);
+        expect(await page.locator(".assistant-process").innerText()).not.toContain("private internal");
+    } finally { await page.close(); }
+});
+
+test("long canvas detail scrolls with the conversation in both themes", async () => {
+    const parts = Array.from({ length: 50 }, (_, index) => ({ type: "tool", id: String(index), toolCallId: String(index),
+        toolName: index % 2 ? "canvas_get" : "canvas_node_update", state: "completed" }));
+    const page = await open({ canvas: true, running: true, parts, summary: "已修改 3 个节点", plan: [
+        { id: "read", title: "核对素材", status: "completed" }, { id: "edit", title: "整理分镜", status: "in_progress" },
+    ] }, 320);
+    try {
+        const head = page.locator(".assistant-process-head");
+        expect(await head.innerText()).toContain("正在整理分镜");
+        expect(await page.locator("progress").getAttribute("value")).toBe("1");
+        expect(await page.locator(".assistant-process-progress").innerText()).toContain("已修改 3 个节点");
+        expect(await page.locator(".assistant-process-tool-row").count()).toBe(0);
+        await head.press("Enter");
+        await page.locator(".assistant-process-tool-row").first().waitFor();
+        await page.waitForFunction(() => {
+            const log = document.querySelector(".canvas-assistant-log")!;
+            return log.scrollHeight > log.clientHeight;
+        });
+        for (const dark of [false, true]) {
+            await page.evaluate(value => document.documentElement.classList.toggle("dark", value), dark);
+            expect(await page.locator(".assistant-process-body").evaluate(node => getComputedStyle(node).overflowY)).toBe("visible");
+            const log = page.locator(".canvas-assistant-log");
+            expect(await log.evaluate(node => node.scrollWidth - node.clientWidth)).toBe(0);
+            expect(await log.evaluate(node => { node.scrollTop = 40; return node.scrollTop; })).toBeGreaterThan(0);
+        }
+    } finally { await page.close(); }
 });
 
 test("plan fallback uses one unlabeled timeline when there are no tool events", async () => {

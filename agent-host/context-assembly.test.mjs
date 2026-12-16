@@ -6,6 +6,24 @@ import { CREATION_SYSTEM_PROMPT } from './creation-system-prompt.mjs';
 import { GENERATION_CONTEXT_RULES, GENERATION_POLISH_RULES, GENERATION_POLISH_SKILL_RULE } from './conversation-context.mjs';
 import { runDurableNodeCases } from './durable-node-test-runner.mjs';
 
+test('canvas progress carries targets and step budget without draft or error bodies', () => {
+  const active = { effects: { canvasId: 'a', createdNodeIds: ['first'] }, log: [
+    { tool: 'canvas.node.update', args: { canvasId: 'a', nodeId: 'second', patch: { content: 'private draft' } }, readOnly: false },
+    { tool: 'skill.file', args: { skillId: 'chosen', path: 'references/scene.md' }, readOnly: true },
+    { tool: 'canvas.node.update', args: { nodeId: 'third', patch: { title: 'private title' } }, isError: true, error: 'private error', errorReason: 'revision_conflict' },
+    { tool: 'canvas.nodes.update', args: { canvasId: 'a', updates: [{ nodeId: 'fourth', content: 'private copy' }] }, readOnly: false },
+    { tool: 'canvas.nodes.update', args: { canvasId: 'a', updates: [{ nodeId: 'fifth', seconds: '8' }] }, isError: true, errorReason: 'revision_conflict' },
+  ] };
+  const { text } = taskContext({ active, budget: { toolSteps: 38, maxToolSteps: 40 } });
+  expect(text).toContain('"stepsLeft":2');
+  expect(text).toContain('second');
+  expect(text).toContain('third');
+  expect(text).toContain('fourth');
+  expect(text).toContain('fifth');
+  expect(text).toContain('references/scene.md');
+  expect(text).not.toContain('private');
+});
+
 test('turn context retains the complete configured identity and profile rules', () => {
   for (const [profile, prompt] of [['creation', CREATION_SYSTEM_PROMPT], ['canvas', SYSTEM_PROMPT]]) {
     for (const permissionMode of ['read-only', 'canvas', 'full-access']) {

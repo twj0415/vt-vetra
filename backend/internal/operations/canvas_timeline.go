@@ -38,7 +38,7 @@ func opCanvasTimelineUpdate(ctx *Context, params json.RawMessage) (any, error) {
 		if ctx.WriteBaselineKeys == nil {
 			return nil, Conflict("revision_conflict", "时间线写入缺少原值基线，请重新读取画布", map[string]any{"currentRevision": revision})
 		}
-		revision, err = checkCanvasWriteRevision(*args.ExpectedRevision, doc, args.WriteBaselines, []string{"timeline.bound_sources"}, map[string]any{"field": "timeline.sources"})
+		revision, err = checkCanvasWriteRevision(*args.ExpectedRevision, doc, args.WriteBaselines, []string{"timeline", "timeline.bound_sources"}, map[string]any{"field": "timeline"})
 		if err != nil {
 			return nil, err
 		}

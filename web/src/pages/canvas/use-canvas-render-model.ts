@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from "react";
 
 import { buildNodeGenerationInputs, type NodeGenerationInput } from "@/components/canvas/canvas-node-generation";
-import { isFrameNode } from "@/lib/canvas/canvas-frame";
+import { isCanvasGroup, isFrameNode } from "@/lib/canvas/canvas-frame";
 import { sameNodeSemanticData } from "@/lib/canvas/canvas-project-domain";
 import { canvasNodeRenderBudget, canvasNodeRenderPadding, CANVAS_MAX_RENDERED_CONNECTIONS, shouldReduceCanvasMediaEffects } from "@/lib/canvas/canvas-performance-mode";
 import { canvasOverviewMode, resolveCanvasNodeLOD, type CanvasNodeRenderLOD } from "@/lib/canvas/canvas-node-lod";
@@ -246,27 +246,31 @@ export function useCanvasRenderModel({
     // the explicit focus action that raises a node and highlights its graph.
     const activeNodeId = selectedNodeIds.size === 1 ? Array.from(selectedNodeIds)[0] : null;
 
+    const selectedGroup = isCanvasGroup(toolbarCandidate) ? toolbarCandidate : null;
+    const selectedNodes = useMemo(() => [...selectedNodeIds].map((id) => nodeById.get(id))
+        .filter((node): node is CanvasNodeData => Boolean(node && !renderHiddenNodeIds.has(node.id))), [nodeById, renderHiddenNodeIds, selectedNodeIds]);
+    const canDetachSelection = selectedNodes.length > 1 && selectedNodes.every((node) => {
+        const parent = node.parentId ? nodeById.get(node.parentId) : null;
+        return !node.metadata?.locked && isCanvasGroup(parent) && !parent?.metadata?.locked;
+    });
     const selectedNodeBounds = useMemo(() => {
-        if (selectedNodeIds.size < 2) return null;
-        const selectedNodes = [...selectedNodeIds].map((nodeId) => nodeById.get(nodeId)).filter((node): node is CanvasNodeData => Boolean(node && !renderHiddenNodeIds.has(node.id)));
-        if (selectedNodes.length < 2) return null;
+        if (!selectedNodes.length || (selectedNodes.length < 2 && !selectedGroup)) return null;
         const left = Math.min(...selectedNodes.map((node) => node.position.x));
         const top = Math.min(...selectedNodes.map((node) => node.position.y));
         const right = Math.max(...selectedNodes.map((node) => node.position.x + node.width));
         const bottom = Math.max(...selectedNodes.map((node) => node.position.y + node.height));
         return { left, top, width: right - left, height: bottom - top, count: selectedNodes.length };
-    }, [nodeById, renderHiddenNodeIds, selectedNodeIds]);
+    }, [selectedGroup, selectedNodes]);
     const selectedVideoNodes = useMemo(
         () =>
-            [...selectedNodeIds]
-                .map((nodeId) => nodeById.get(nodeId))
-                .filter((node): node is CanvasNodeData => Boolean(node && node.type === CanvasNodeType.Video && node.metadata?.content && !renderHiddenNodeIds.has(node.id)))
+            selectedNodes
+                .filter((node) => node.type === CanvasNodeType.Video && node.metadata?.content)
                 .sort((a, b) => {
                     const shotA = a.metadata?.shotIndex ?? Number.MAX_SAFE_INTEGER;
                     const shotB = b.metadata?.shotIndex ?? Number.MAX_SAFE_INTEGER;
                     return shotA - shotB || a.position.y - b.position.y || a.position.x - b.position.x;
                 }),
-        [nodeById, renderHiddenNodeIds, selectedNodeIds],
+        [selectedNodes],
     );
     const relatedHighlight = useMemo(() => {
         const nodeIds = new Set<string>();
@@ -407,6 +411,9 @@ export function useCanvasRenderModel({
         relatedHighlight,
         resourceReferenceByNodeId,
         selectedNodeBounds,
+        canDetachSelection,
+        selectedGroup,
+        selectedNodes,
         selectedVideoNodes,
         semanticNodes,
         skillMentionReferences,

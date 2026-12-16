@@ -7,7 +7,7 @@ type WheelSize = { width: number; height: number; position: Position };
 
 /** 按住 Ctrl 滚轮缩放图片节点：保持宽高比，以节点中心为基准，不小于节点最小尺寸。 */
 export function imageWheelSize(node: Pick<CanvasNodeData, "type" | "position" | "width" | "height">, delta: number): WheelSize {
-    const minimum = getNodeMinSize(node.type);
+    const minimum = getNodeMinSize(node.type, node.width, node.height);
     const ratio = node.width / node.height;
     const factor = Math.exp(-Math.max(-240, Math.min(240, delta)) * 0.0015);
     let width = node.width * factor;

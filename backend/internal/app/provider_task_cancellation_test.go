@@ -5,8 +5,40 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 )
+
+func TestMetasoProviderCancellationOnlyForLiveTask(t *testing.T) {
+	t.Setenv("CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS", "127.0.0.1")
+	var deleted atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "GET /api/minimax/v2/query/video_generation/123":
+			w.Write([]byte(`{"task":{"id":"123","status":"running"}}`))
+		case "GET /api/minimax/v2/query/video_generation/456":
+			w.Write([]byte(`{"task":{"id":"456","status":"succeeded"}}`))
+		case "DELETE /api/minimax/v2/video_generation/123":
+			deleted.Add(1)
+			w.Write([]byte(`{"action":"cancelled"}`))
+		default:
+			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	for _, protocol := range []string{"metaso-video", "metaso-h3-ir"} {
+		config := providerConfig{InterfaceType: protocol, BaseURL: server.URL + "/api/minimax", APIKey: "test-key"}
+		for _, id := range []string{"123", "456"} {
+			if err := cancelProviderTask(context.Background(), config, id); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if deleted.Load() != 2 {
+		t.Fatalf("got %d cancel requests", deleted.Load())
+	}
+}
 
 func TestGeminiProviderCancellationAndConfirmation(t *testing.T) {
 	t.Setenv("CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS", "127.0.0.1")

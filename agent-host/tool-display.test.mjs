@@ -30,6 +30,11 @@ test('tool outcome exposes only whitelisted counts', async () => {
   expect(toolOutcome('document_read', result({ text: '正文' }))).toBe('');
   expect(toolOutcome('skill_catalog', { ...result({ total: 2 }), isError: true })).toBe('');
   expect(toolOutcome('canvas_get', result({ nodes: [] }))).toBe('');
+  expect(toolOutcome('canvas_assets_import', result({ created:[{id:'private'}], reusedNodeIds:['a','b'] }))).toBe('1 个节点已创建，2 个节点已复用');
+  const error = reason => ({isError:true, content:[{type:'text', text:`${reason}: private`}]});
+  expect(toolOutcome('canvas_node_delete', error('node_in_use'))).toContain('解除引用');
+  expect(toolOutcome('canvas_node_create', error('duplicate_node_title'))).toContain('名称');
+  expect(toolOutcome('canvas_assets_import', error('ops_timeout'))).toContain('超时');
   expect(toolOutcome('skill_catalog', { role: 'toolResult', content: [{ type: 'text', text: 'not json' }] })).toBe('');
 });
 

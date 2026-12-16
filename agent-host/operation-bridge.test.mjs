@@ -26,6 +26,47 @@ test('media version stays required when projecting tool schemas for both assista
   }
 });
 
+test('workspace catalogs receive only their declared arguments from model tools', async () => {
+  const descriptors = JSON.parse(readFileSync(new URL('./operation-descriptors.fixture.json', import.meta.url), 'utf8'));
+  const catalogs = descriptors.filter(op => ['skill.catalog', 'model.catalog'].includes(op.id));
+  const calls = [];
+  const server = createServer(async (req, res) => {
+    if (req.url === '/ops') {
+      res.end(JSON.stringify({ code: 0, data: { ops: catalogs } }));
+      return;
+    }
+    let raw = '';
+    for await (const chunk of req) raw += chunk;
+    const { params } = JSON.parse(raw);
+    calls.push({ path: req.url, params });
+    const catalog = catalogs.find(op => req.url === `/ops/${op.id}`);
+    if (Object.keys(params).some(key => !Object.hasOwn(catalog.params.properties, key))) {
+      res.writeHead(400);
+      res.end(JSON.stringify({ code: 400, reason: 'unknown_field' }));
+      return;
+    }
+    res.end(JSON.stringify({ code: 0, data: { result: {} } }));
+  });
+  const port = await listen(server);
+  try {
+    const bridge = createOperationBridge({ opsUrl: `http://127.0.0.1:${port}`, hostToken: 'test-only', turnBudgetContext: new AsyncLocalStorage() });
+    await bridge.loadDescriptors();
+    const canvas = bridge.buildTools('canvas-1', [], { profile: 'canvas' }, newTurnAccumulator(), 'session');
+    const creation = bridge.buildTools('creation:thread', [], { profile: 'creation' }, newTurnAccumulator(), 'session');
+    await canvas.find(tool => tool.name === 'skill_catalog').execute('skills', {});
+    await creation.find(tool => tool.name === 'skill_catalog').execute('available', { available: true });
+    await canvas.find(tool => tool.name === 'model_catalog').execute('models', {});
+    expect(calls).toEqual([
+      { path: '/ops/skill.catalog', params: {} },
+      { path: '/ops/skill.catalog', params: { available: true } },
+      { path: '/ops/model.catalog', params: {} },
+    ]);
+  } finally {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+  }
+});
+
 describe('操作桥', () => {
   test('任务绑定与自动交付共用产物身份，跨会话重试不制造第二次效果', async () => {
     const seen = [];
@@ -376,7 +417,7 @@ const DOCUMENT_COMMIT_PARAMS = {
 
 // Fake ops server with a real revision CAS: each accepted write advances the revision by one.
 async function withCasBridge(run, { revision = 9 } = {}) {
-  const state = { revision, seen: [] };
+  const state = { revision, seen: [], writes: [] };
   const opsServer = createServer(async (req, res) => {
     res.setHeader('content-type', 'application/json');
     let body = '';
@@ -387,11 +428,14 @@ async function withCasBridge(run, { revision = 9 } = {}) {
         { id: 'canvas.edge.create', summary: '连接两个节点', assistantModes: ['canvas', 'full-access'], replay: 'safe', readOnly: false, params: EDGE_CREATE_PARAMS },
         { id: 'canvas.node.update', summary: '局部修改一个节点', assistantModes: ['canvas', 'full-access'], replay: 'safe', readOnly: false, params: NODE_UPDATE_PARAMS },
         { id: 'canvas.nodes.create', summary: '批量创建节点', assistantModes: ['canvas', 'full-access'], replay: 'safe', readOnly: false, params: NODE_CREATE_PARAMS },
+        { id: 'canvas.nodes.configure', summary: '批量配置', assistantModes: ['canvas', 'full-access'], replay: 'safe', readOnly: false,
+          params: { type: 'object', properties: { canvasId: { type: 'string' }, expectedRevision: { type: 'integer' }, nodeIds: { type: 'array' }, patch: { type: 'object' } } } },
         { id: 'canvas.document.commit', summary: '提交整份画布文档', assistantModes: ['canvas', 'full-access'], replay: 'safe', readOnly: false, params: DOCUMENT_COMMIT_PARAMS },
       ] } }));
       return;
     }
     const op = req.url.slice('/ops/'.length);
+    state.writes.push(parsed);
     state.seen.push({ op, expectedRevision: parsed.params?.expectedRevision });
     if (parsed.params?.expectedRevision !== state.revision) {
       res.writeHead(409);
@@ -402,7 +446,7 @@ async function withCasBridge(run, { revision = 9 } = {}) {
     const result = op === 'canvas.edge.create'
       ? { revision: state.revision, created: true, edgeId: `e${state.revision}` }
       : op === 'canvas.nodes.create'
-        ? { revision: state.revision, created: [{ id: `n${state.revision}` }] }
+        ? { revision: state.revision, created: parsed.params.nodes.map((_, i) => ({ id: i ? `n${state.revision}-${i}` : `n${state.revision}`, configurationBaseline: 'baseline' })) }
         : { revision: state.revision, nodeId: parsed.params?.nodeId };
     res.end(JSON.stringify({ code: 0, data: { op, replayed: false, result } }));
   });
@@ -413,10 +457,11 @@ async function withCasBridge(run, { revision = 9 } = {}) {
     await bridge.loadDescriptors();
     const turn = resetTurnAccumulator(newTurnAccumulator(), state.revision, 'turn-cas');
     const log = [];
-    const tools = bridge.buildTools('canvas-1', log, { aborted: false, permissionMode: 'full-access' }, turn, 'sess-C');
+    const generation = { aborted: false, permissionMode: 'full-access' };
+    const tools = bridge.buildTools('canvas-1', log, generation, turn, 'sess-C');
     const budget = createTurnBudget({ maxToolSteps: 20 });
     const call = (name, toolCallId, args) => turnBudgetContext.run(budget, () => tools.find((tool) => tool.name === name).execute(toolCallId, args));
-    await run({ state, turn, log, call });
+    await run({ state, turn, log, call, generation });
   } finally {
     opsServer.closeAllConnections();
     await new Promise((resolve) => opsServer.close(resolve));
@@ -424,6 +469,39 @@ async function withCasBridge(run, { revision = 9 } = {}) {
 }
 
 describe('同一轮的并行写入', () => {
+  test('按画布带上真实视野、选择与前批节点，仅保留用户明确给出的坐标', async () => {
+    await withCasBridge(async ({ state, call, generation }) => {
+      const view = { left: -10500, top: -10500, right: -8500, bottom: -9500 };
+      Object.assign(generation, { canvasView: view, selectedNodeIds: ['source'], placementText: '建 8 个视频，分辨率 (1920,1080)。封面放在（-30，20）' });
+      const nodes = Array.from({ length: 8 }, (_, i) => ({ title: `视频${i}`, type: 'video', size: '9:16', position: { x: -6900, y: i * 620 } }));
+      await call('canvas_nodes_create', 'batch', { nodes, expectedRevision: 9 });
+      const [first] = state.writes;
+      expect(first.placement).toEqual({ view, selected: ['source'], previous: [] });
+      expect(first.params.nodes.every(item => !item.position && item.size === '9:16')).toBe(true);
+      await call('canvas_nodes_create', 'cover', { expectedRevision: 10, nodes: [
+        { type: 'image', title: '封面', position: { x: -30, y: 20 } },
+        { type: 'image', title: '附图', position: { x: 1920, y: 1080 } },
+      ] });
+      expect(state.writes[1].placement.previous).toEqual(['n10', 'n10-1', 'n10-2', 'n10-3', 'n10-4', 'n10-5', 'n10-6', 'n10-7']);
+      expect(state.writes[1].params.nodes[0].position).toEqual({ x: -30, y: 20 });
+      expect(state.writes[1].params.nodes[1].position).toBeUndefined();
+      await call('canvas_nodes_create', 'other', { canvasId: 'other', nodes, expectedRevision: 11 });
+      expect(state.writes[2].placement).toEqual({ previous: [] });
+    });
+  });
+
+  test('仅紧接自动创建的批量比例配置可重排，后续编辑沿用手动位置', async () => {
+    await withCasBridge(async ({ state, call }) => {
+      const nodes = ['一', '二'].map(title => ({ title, type: 'video' }));
+      await call('canvas_nodes_create', 'new', { nodes, expectedRevision: 9 });
+      const params = { kind: 'video', nodeIds: ['n10', 'n10-1'], patch: { size: '9:16' } };
+      await call('canvas_nodes_configure', 'ratio', { ...params, expectedRevision: 10 });
+      expect(state.writes[1].placement.previous).toEqual(params.nodeIds);
+      await call('canvas_nodes_configure', 'later', { ...params, expectedRevision: 11 });
+      expect(state.writes[2].placement).toBeUndefined();
+    });
+  });
+
   test('同一条消息里三次连线都带旧版本 9，按本轮最新版本依次落地', async () => {
     await withCasBridge(async ({ state, turn, log, call }) => {
       for (const [id, to] of [['c1', 'b'], ['c2', 'c'], ['c3', 'd']]) {

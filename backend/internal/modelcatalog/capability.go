@@ -56,6 +56,14 @@ func videoDurationSupported(value *VideoCapabilityConfig) bool {
 }
 
 func DefaultImageCapabilityConfig(protocol string, modelName string) *ImageCapabilityConfig {
+	if protocol == "metaso-h3-image" {
+		return &ImageCapabilityConfig{
+			References: ImageReferenceConfig{PromptMaxChars: 32000, MaxImages: 0, MaxImageBytes: 30 * 1024 * 1024},
+			Size:       ImageSizeConfig{Parameter: "size", Values: []string{"1024x1024"}, Default: "1024x1024", AllowCustom: true},
+			Quality:    ImageQualityConfig{Default: "auto"},
+			MaxOutputs: 1,
+		}
+	}
 	if protocol == "302-qwen-image-layered" {
 		generation, layers := false, true
 		return &ImageCapabilityConfig{
@@ -334,7 +342,7 @@ func NormalizeModelCapabilityConfigForModel(capability string, protocol string, 
 			streaming := true
 			text.Streaming = &streaming
 		}
-		value := &ModelCapabilityConfig{Version: 1, Text: &text}
+		value := &ModelCapabilityConfig{Version: 1, Text: &text, Parameters: input.Parameters}
 		if err := validateTextCapabilityConfig(value.Text); err != nil {
 			return nil, err
 		}
@@ -345,7 +353,7 @@ func NormalizeModelCapabilityConfigForModel(capability string, protocol string, 
 		if input == nil || input.Image == nil {
 			return nil, kernel.BadAuthRequest("请配置图片模型能力参数")
 		}
-		value := &ModelCapabilityConfig{Version: 1, Image: applyModelSpecificImageCapability(input.Image, protocol, modelName, "")}
+		value := &ModelCapabilityConfig{Version: 1, Image: applyModelSpecificImageCapability(input.Image, protocol, modelName, ""), Parameters: input.Parameters}
 		if err := validateImageCapabilityConfig(value.Image); err != nil {
 			return nil, err
 		}
@@ -354,7 +362,7 @@ func NormalizeModelCapabilityConfigForModel(capability string, protocol string, 
 	if input == nil || input.Video == nil {
 		return nil, kernel.BadAuthRequest("请配置视频模型能力参数")
 	}
-	value := &ModelCapabilityConfig{Version: 1, Video: applyModelSpecificVideoCapability(input.Video, protocol, modelName)}
+	value := &ModelCapabilityConfig{Version: 1, Video: applyModelSpecificVideoCapability(input.Video, protocol, modelName), Parameters: input.Parameters}
 	if err := validateVideoCapabilityConfig(value.Video); err != nil {
 		return nil, err
 	}
@@ -627,7 +635,7 @@ func validateImageCapabilityConfig(value *ImageCapabilityConfig) error {
 		if ew != nil || eh != nil || w <= 0 || h <= 0 || w > 100000 || h > 100000 || max(w, h) > min(w, h)*3 {
 			return kernel.BadAuthRequest("图片预设比例无效")
 		}
-		if preset.Width <= 0 || preset.Height <= 0 || max(preset.Width, preset.Height) > 3840 || max(preset.Width, preset.Height) > min(preset.Width, preset.Height)*3 || preset.Width*preset.Height < 655360 || preset.Width*preset.Height > 8294400 || preset.Size != fmt.Sprintf("%dx%d", preset.Width, preset.Height) {
+		if !validPixelDimensions(preset.Width, preset.Height, value.Size.MaxPixels) || preset.Size != fmt.Sprintf("%dx%d", preset.Width, preset.Height) {
 			return kernel.BadAuthRequest("图片预设像素尺寸无效")
 		}
 		// 容许像素取整误差，但不能将横屏尺寸标记成竖屏或其他比例。
@@ -843,6 +851,10 @@ func validateVideoTaskParameters(profile *VideoCapabilityConfig, input TaskInput
 	if !allowed {
 		return kernel.BadAuthRequest("视频时长不在当前模型支持范围内")
 	}
+	resolution := kernel.FirstNonEmpty(videoResolutionNameRequest(profile, input.Config.VQuality), profile.DefaultResolution)
+	if limit := profile.MaxDurationByResolution[resolution]; limit > 0 && seconds > float64(limit) {
+		return kernel.BadAuthRequest(fmt.Sprintf("%s 视频最长支持 %d 秒", resolution, limit))
+	}
 	if input.Config.Size != "" && !videoRatioAllowed(profile.Ratios, input.Config.Size) {
 		return kernel.BadAuthRequest("画面比例不在当前模型支持范围内")
 	}
@@ -861,6 +873,16 @@ func validateVideoTaskParameters(profile *VideoCapabilityConfig, input TaskInput
 		return kernel.BadAuthRequest("当前视频模型不支持该生成模式")
 	}
 	return nil
+}
+
+func validPixelDimensions(width, height, limit int) bool {
+	if limit == 0 {
+		if max(width, height) > 3840 {
+			return false
+		}
+		limit = 8294400
+	}
+	return min(width, height) > 0 && max(width, height) <= 100000 && max(width, height) <= min(width, height)*3 && width*height >= 655360 && width*height <= limit
 }
 
 func validateImageTask(profile *ImageCapabilityConfig, input TaskInput) error {
@@ -895,6 +917,14 @@ func validateImageTask(profile *ImageCapabilityConfig, input TaskInput) error {
 	}
 	if err := validateImageOutputFormat(profile, input); err != nil {
 		return err
+	}
+	if profile.Size.MaxPixels > 0 {
+		w, h, _ := strings.Cut(kernel.FirstNonEmpty(input.Config.Size, profile.Size.Default), "x")
+		width, _ := strconv.Atoi(w)
+		height, _ := strconv.Atoi(h)
+		if !validPixelDimensions(width, height, profile.Size.MaxPixels) {
+			return kernel.BadAuthRequest(fmt.Sprintf("图片需为宽x高，像素总数在 655360 至 %d 之间，宽高比在 1:3 至 3:1 之间", profile.Size.MaxPixels))
+		}
 	}
 	if profile.Size.Parameter != "none" && !profile.Size.AllowCustom && strings.TrimSpace(input.Config.Size) != "" && !containsCapabilityString(profile.Size.Values, input.Config.Size) {
 		return kernel.BadAuthRequest("图片尺寸不在当前模型支持范围内")

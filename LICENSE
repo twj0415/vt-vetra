@@ -1,3 +1,49 @@
+Vetra 个人自用许可 / Vetra Personal Use License
+Copyright (c) 2026 Vetra contributors
+
+仅限个人自用，禁止商用。
+
+本许可适用于本版本中 Vetra 权利人有权按本条款授权的原创代码、文档和素材，
+以下统称“受许可内容”。个人可以在自己的设备上免费下载、复制、编译、运行
+和修改受许可内容，仅供本人非商业使用。副本须保留版权和许可声明。
+
+禁止将受许可内容或其修改版用于商业目的，包括销售、出租、企业内部业务
+和有偿项目。禁止向他人分发、再许可或提供托管服务。允许向 Vetra 官方仓库
+提交修改以供评审。权利人保留本许可未明确授予的权利。
+
+此前已按 MIT 许可获得的权利继续有效。上游代码、第三方组件和素材适用
+各自的许可。受许可内容按现状提供。在适用法律允许的范围内，权利人不提供
+任何明示或默示的担保，也不承担因使用受许可内容产生的损失。
+
+Personal use only. Commercial use is prohibited.
+
+This license applies to the original code, documentation, and assets in this
+version that the Vetra rights holders are entitled to license on these terms
+(the "Covered Material"). Individuals may download, copy, build, run, and
+modify the Covered Material free of charge on their own devices solely for
+their own personal, noncommercial use. Keep copyright and license notices
+with all copies.
+
+Commercial use of the Covered Material or modified versions is prohibited,
+including sale, rental, internal business use, and paid client work. You may
+not redistribute, sublicense, or host it for others. You may submit proposed
+changes to the official Vetra repository for review. The rights holders
+reserve all rights not expressly granted.
+
+Rights previously granted under MIT remain in effect. Upstream code,
+third-party components, and assets are governed by their respective licenses.
+The Covered Material is provided as is. To the extent permitted by applicable
+law, the rights holders disclaim all express and implied warranties and
+liability for damages arising from use of the Covered Material.
+
+此前已按 MIT 授权的内容及上游 MIT 代码 / Previously MIT-licensed material
+------------------------------------------------------------------------
+
+The following notice applies only to material already licensed under MIT,
+including MIT-licensed material in Vetra v0.1.0 and v0.1.1 and the upstream
+MIT code identified in NOTICE. It does not grant MIT rights to new material
+released solely under the Vetra Personal Use License above.
+
 MIT License
 
 Copyright (c) 2026 Vetra contributors

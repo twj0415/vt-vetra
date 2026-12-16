@@ -13,16 +13,18 @@ describe("LibTV canvas navigation dock", () => {
         const dock = readFileSync(resolve(root, "src/components/ui/aceternity/floating-dock.tsx"), "utf8");
         const styles = readFileSync(resolve(root, "src/styles/globals.css"), "utf8");
 
-        expect(dock).toContain("libtv: { base: 32, magnified: 32, icon: 18, iconMagnified: 18, distance: 0 }");
-        expect(styles).toContain("height: 44px !important;");
-        expect(styles).toContain("padding: 4px !important;");
+        expect(dock).toContain("navigation: { base: 32, magnified: 32, icon: 18, iconMagnified: 18, distance: 0 }");
+        const bar = styles.match(/^    \.canvas-command-bar \{([^}]+)\}/m)?.[1];
+        expect(bar).toContain("height: var(--canvas-dock-height, 44px) !important;");
+        expect(bar).toContain("padding: 4px !important;");
     });
 
-    test("uses a black plus glyph on the white prominent add button", () => {
+    test("the prominent add button pairs the action background with its foreground token", () => {
         const styles = readFileSync(resolve(import.meta.dir, "../src/styles/globals.css"), "utf8");
 
-        expect(styles).toContain(".libtv-main-dock .aceternity-dock-command.is-prominent > span:first-child svg");
-        expect(styles).toContain("stroke: rgb(17 17 17) !important;");
+        const add = styles.match(/\.canvas-command-bar \.aceternity-dock-command\.is-prominent \{([^}]+)\}/)?.[1];
+        expect(add).toContain("background: var(--canvas-composer-submit-action);");
+        expect(add).toContain("color: var(--canvas-composer-submit-action-fg);");
     });
 
     test("sizes the LibTV main rail to its controls instead of reserving a blank tail", () => {

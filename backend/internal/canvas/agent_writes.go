@@ -22,11 +22,12 @@ import (
 // 规格来自真实 capability，revision 前置条件由仓储原子谓词裁决，调用方不自行拼文档形状。
 
 // NodeDraft 是创建节点所需的最小输入；尺寸与 metadata 由 capability 描述符决定。
-// Position 是节点左上角的画布坐标；为空时排在现有节点右侧。
+// Position 是节点左上角的画布坐标；留空时按整批节点的实际尺寸就近排布。
 type NodeDraft struct {
 	Title    string
 	Type     string
 	Prompt   string
+	Size     string
 	Position *NodePosition
 }
 
@@ -72,9 +73,6 @@ func CreatableAgentNodeTypes() []string {
 	}
 	return types
 }
-
-// nodePlacementGap 是自动排布时相邻节点的水平间距。
-const nodePlacementGap = 60.0
 
 func canvasDocNodes(doc map[string]any) []any {
 	if nodes, ok := doc["nodes"].([]any); ok {
@@ -147,7 +145,7 @@ func requireExpectedRevision(expectedRevision int64) error {
 
 // CreateUserCanvasNodes 整批校验后一次写入；节点规格来自 capability 描述符。
 // 返回值带上每个新节点的 id/标题/类型，调用方不需要（也不允许）用标题回找。
-func (s *Service) CreateUserCanvasNodes(userID, canvasID string, drafts []NodeDraft, expectedRevision int64) (UserDataSummary, []CreatedNode, error) {
+func (s *Service) CreateUserCanvasNodes(userID, canvasID string, drafts []NodeDraft, expectedRevision int64, placement NodePlacement) (UserDataSummary, []CreatedNode, error) {
 	if err := requireExpectedRevision(expectedRevision); err != nil {
 		return UserDataSummary{}, nil, err
 	}
@@ -160,23 +158,10 @@ func (s *Service) CreateUserCanvasNodes(userID, canvasID string, drafts []NodeDr
 	}
 	nodes := canvasDocNodes(doc)
 	existingTitles := map[string]bool{}
-	cursorX := 120.0
 	for _, rawNode := range nodes {
 		if node, ok := rawNode.(map[string]any); ok {
 			if title, _ := node["title"].(string); title != "" {
 				existingTitles[normalizeNodeTitle(title)] = true
-			}
-			position, _ := node["position"].(map[string]any)
-			x, _ := position["x"].(float64)
-			width, _ := node["width"].(float64)
-			if width <= 0 {
-				width = 320
-				if descriptor, ok := canvasCapabilityRegistry.Resolve(canvasNodeType(node)); ok && descriptor.DefaultWidth > 0 {
-					width = descriptor.DefaultWidth
-				}
-			}
-			if right := x + width + nodePlacementGap; right > cursorX {
-				cursorX = right
 			}
 		}
 	}
@@ -186,13 +171,15 @@ func (s *Service) CreateUserCanvasNodes(userID, canvasID string, drafts []NodeDr
 		if title == "" {
 			return UserDataSummary{}, nil, kernel.NewAppError(http.StatusBadRequest, "每个节点都需要标题")
 		}
-		if seen[title] {
-			return UserDataSummary{}, nil, kernel.NewAppError(http.StatusBadRequest, "同一批次内标题重复: "+title)
+		if seen[title] || existingTitles[title] {
+			err := kernel.NewAppError(http.StatusConflict, "标题已存在: "+title)
+			if seen[title] {
+				err = kernel.BadAuthRequest("同一批次内标题重复: " + title)
+			}
+			err.Reason = "duplicate_node_title"
+			return UserDataSummary{}, nil, err
 		}
 		seen[title] = true
-		if existingTitles[title] {
-			return UserDataSummary{}, nil, kernel.NewAppError(http.StatusConflict, "标题已存在: "+title)
-		}
 		if _, ok := canvasCapabilityRegistry.Resolve(draft.Type); !ok {
 			return UserDataSummary{}, nil, kernel.NewAppError(http.StatusBadRequest,
 				"不支持的节点类型: "+draft.Type+"（可用: "+strings.Join(CreatableAgentNodeTypes(), "|")+"）")
@@ -201,39 +188,46 @@ func (s *Service) CreateUserCanvasNodes(userID, canvasID string, drafts []NodeDr
 			return UserDataSummary{}, nil, kernel.NewAppError(http.StatusBadRequest, "position.x 和 position.y 必须是有效坐标: "+title)
 		}
 	}
-	// 没给位置的节点从既有节点最右边缘开始，再按本批节点的累计宽度推进。
-	created := make([]CreatedNode, 0, len(drafts))
-	for _, draft := range drafts {
+	created := make([]CreatedNode, len(drafts))
+	metadata := make([]map[string]any, len(drafts))
+	automatic := make([]*CreatedNode, 0, len(drafts))
+	obstacles := layoutObstacles(nodes, nil)
+	for i, draft := range drafts {
 		descriptor, _ := canvasCapabilityRegistry.Resolve(draft.Type)
-		width, height := descriptor.DefaultWidth, descriptor.DefaultHeight
-		if width <= 0 {
-			width = 320
+		item := &created[i]
+		*item = CreatedNode{ID: newCanvasNodeID(), Title: draft.Title, Type: draft.Type, Width: descriptor.DefaultWidth, Height: descriptor.DefaultHeight}
+		metadata[i] = descriptor.Metadata(draft.Prompt)
+		if strings.TrimSpace(draft.Prompt) != "" {
+			metadata[i]["prompt"] = draft.Prompt
 		}
-		if height <= 0 {
-			height = 220
+		if draft.Size != "" {
+			w, h, ok := mediaFrameForRatio(draft.Size)
+			if !ok || (draft.Type != "image" && draft.Type != "video") {
+				return UserDataSummary{}, nil, kernel.BadAuthRequest("请为图片或视频填写有效的宽高比")
+			}
+			item.Width, item.Height = w, h
+			metadata[i]["size"] = draft.Size
 		}
-		metadata := descriptor.Metadata(draft.Prompt)
-		if err := canvasdocument.ValidateNodeCreation(draft.Type, metadata); err != nil {
+		if err := canvasdocument.ValidateNodeCreation(draft.Type, metadata[i]); err != nil {
 			return UserDataSummary{}, nil, err
 		}
-		if strings.TrimSpace(draft.Prompt) != "" {
-			metadata["prompt"] = draft.Prompt
-		}
-		position := NodePosition{X: cursorX, Y: 160}
 		if draft.Position != nil {
-			position = *draft.Position
+			item.Position = *draft.Position
+			obstacles = append(obstacles, layoutItem{id: item.ID, x: item.Position.X, y: item.Position.Y, width: item.Width, height: item.Height})
+		} else {
+			automatic = append(automatic, item)
 		}
-		nodeID := newCanvasNodeID()
+	}
+	if len(automatic) > 0 {
+		if _, err := placeNewNodes(automatic, obstacles, placement, false); err != nil {
+			return UserDataSummary{}, nil, err
+		}
+	}
+	for i, item := range created {
 		nodes = append(nodes, map[string]any{
-			"id": nodeID, "type": draft.Type, "title": draft.Title,
-			"position": map[string]any{"x": position.X, "y": position.Y},
-			"width":    width, "height": height, "metadata": metadata,
+			"id": item.ID, "type": item.Type, "title": item.Title,
+			"position": item.Position, "width": item.Width, "height": item.Height, "metadata": metadata[i],
 		})
-		created = append(created, CreatedNode{ID: nodeID, Title: draft.Title, Type: draft.Type, Position: position, Width: width, Height: height})
-		// 指定位置的节点也推进游标，后面自动排布的节点不会压在它上面。
-		if right := position.X + width + nodePlacementGap; right > cursorX {
-			cursorX = right
-		}
 	}
 	doc["nodes"] = nodes
 	summary, err := s.saveCanvasDocWithRevision(userID, canvasID, doc, expectedRevision)
@@ -267,8 +261,16 @@ func (s *Service) UpdateUserCanvasNodeFields(userID, canvasID, nodeID string, pa
 		return UserDataSummary{}, err
 	}
 	node := findCanvasNode(doc, nodeID)
+	if err := ApplyNodeFields(node, nodeID, patch); err != nil {
+		return UserDataSummary{}, err
+	}
+	return s.saveCanvasDocWithRevision(userID, canvasID, doc, expectedRevision)
+}
+
+// ApplyNodeFields applies the same editor rules to a private single or batch document.
+func ApplyNodeFields(node map[string]any, nodeID string, patch map[string]any) error {
 	if node == nil {
-		return UserDataSummary{}, kernel.NewAppError(http.StatusNotFound, "目标节点不存在: "+nodeID)
+		return kernel.NewAppError(http.StatusNotFound, "目标节点不存在: "+nodeID)
 	}
 	nodeType := canvasNodeType(node)
 	descriptor, hasDescriptor := canvasCapabilityRegistry.Resolve(nodeType)
@@ -280,13 +282,23 @@ func (s *Service) UpdateUserCanvasNodeFields(userID, canvasID, nodeID string, pa
 		metadata = map[string]any{}
 	}
 	node["metadata"] = metadata
+	if metadata["locked"] == true {
+		return lockedNodeError()
+	}
+	if metadata["workflowKind"] == "character" && patch["content"] != nil {
+		return unsupportedNodeField("角色卡", nodeType, "content")
+	}
 
 	if title, present := patch["title"]; present {
 		text, isString := title.(string)
 		if !isString {
-			return UserDataSummary{}, kernel.NewAppError(http.StatusBadRequest, "title 必须是字符串")
+			return kernel.NewAppError(http.StatusBadRequest, "title 必须是字符串")
 		}
 		node["title"] = text
+		if metadata["workflowKind"] == "character" && metadata["characterAssetId"] == nil {
+			definition, _ := metadata["characterDefinition"].(map[string]any)
+			metadata["content"] = CharacterPrompt(text, definition)
+		}
 	}
 
 	declared := map[string]any{}
@@ -299,7 +311,7 @@ func (s *Service) UpdateUserCanvasNodeFields(userID, canvasID, nodeID string, pa
 			// 保留直接写入语义，避免既有 CLI/MCP 入口失效。
 			text, isString := value.(string)
 			if !isString {
-				return UserDataSummary{}, kernel.NewAppError(http.StatusBadRequest, "prompt 必须是字符串")
+				return kernel.NewAppError(http.StatusBadRequest, "prompt 必须是字符串")
 			}
 			metadata["prompt"] = text
 		case "content":
@@ -308,44 +320,49 @@ func (s *Service) UpdateUserCanvasNodeFields(userID, canvasID, nodeID string, pa
 					declared[key] = value
 					continue
 				}
-				return UserDataSummary{}, unsupportedNodeField(label, nodeType, key)
+				return unsupportedNodeField(label, nodeType, key)
 			}
 			// 未知类型没有描述符可用：沿用最小直写行为。
 			text, isString := value.(string)
 			if !isString {
-				return UserDataSummary{}, kernel.NewAppError(http.StatusBadRequest, "content 必须是字符串")
+				return kernel.NewAppError(http.StatusBadRequest, "content 必须是字符串")
 			}
 			metadata["content"] = text
 		default:
 			if !hasDescriptor {
-				return UserDataSummary{}, unsupportedNodeField(label, nodeType, key)
+				return unsupportedNodeField(label, nodeType, key)
 			}
 			if _, ok := descriptor.PatchFields[key]; ok {
 				declared[key] = value
 				continue
 			}
-			return UserDataSummary{}, unsupportedNodeField(label, nodeType, key)
+			return unsupportedNodeField(label, nodeType, key)
 		}
 	}
 	if len(declared) > 0 {
+		oldContent, hasContent := metadata["content"].(string)
+		oldPrompt, hasPrompt := metadata["prompt"].(string)
 		if err := descriptor.ApplyPatch(node, declared); err != nil {
-			return UserDataSummary{}, kernel.NewAppError(http.StatusBadRequest, err.Error())
+			return kernel.NewAppError(http.StatusBadRequest, err.Error())
+		}
+		if nodeType == "markdown" && declared["content"] != nil && patch["prompt"] == nil && hasContent && hasPrompt && oldPrompt == oldContent {
+			metadata["prompt"] = metadata["content"]
 		}
 		// ApplyPatch 只写声明过的路径（形如 metadata.xxx），不会替换整个 metadata 对象；
 		// 这里把同一个 map 回写一次，保证节点上挂的就是刚改过的那个。
 		node["metadata"] = metadata
 		if size, ok := declared["size"].(string); ok {
-			resizeEmptyMediaFrame(node, nodeType, descriptor, size)
+			resizeEmptyMediaFrame(node, nodeType, size)
 		}
 	}
-	return s.saveCanvasDocWithRevision(userID, canvasID, doc, expectedRevision)
+	return nil
 }
 
-var mediaRatioPattern = regexp.MustCompile(`(?i)^(\d+(?:\.\d+)?)(?:x|:)(\d+(?:\.\d+)?)`)
+var mediaRatioPattern = regexp.MustCompile(`(?i)^(\d+(?:\.\d+)?)\s*[x×:]\s*(\d+(?:\.\d+)?)`)
 
 // resizeEmptyMediaFrame 让空的图片/视频占位框随目标比例改尺寸并保持中心，
 // 与画布编辑器里改比例一致（web applyNodeConfigPatch）；已有成品、自由拉伸或锁定的节点不动。
-func resizeEmptyMediaFrame(node map[string]any, nodeType string, descriptor capability.Descriptor, size string) {
+func resizeEmptyMediaFrame(node map[string]any, nodeType string, size string) {
 	if nodeType != "image" && nodeType != "video" {
 		return
 	}
@@ -353,13 +370,10 @@ func resizeEmptyMediaFrame(node map[string]any, nodeType string, descriptor capa
 	if content, _ := metadata["content"].(string); strings.TrimSpace(content) != "" {
 		return
 	}
-	if freeResize, _ := metadata["freeResize"].(bool); freeResize {
+	if metadata["freeResize"] == true || metadata["manualSize"] == true || metadata["locked"] == true {
 		return
 	}
-	if locked, _ := metadata["locked"].(bool); locked {
-		return
-	}
-	width, height, ok := mediaFrameForRatio(size, descriptor.DefaultWidth, descriptor.DefaultHeight)
+	width, height, ok := mediaFrameForRatio(size)
 	if !ok {
 		return
 	}
@@ -379,10 +393,9 @@ func resizeEmptyMediaFrame(node map[string]any, nodeType string, descriptor capa
 }
 
 // mediaFrameForRatio 与前端 nodeSizeFromRatio 同一规则（web/src/lib/canvas/canvas-node-size.ts）：
-// 按目标比例算出占位框，且不小于媒体节点最小尺寸 420×236；认不出比例时返回 false。
-func mediaFrameForRatio(size string, baseWidth, baseHeight float64) (float64, float64, bool) {
+func mediaFrameForRatio(size string) (float64, float64, bool) {
 	raw := strings.TrimSpace(size)
-	if raw == "" || strings.EqualFold(raw, "auto") || baseWidth <= 0 || baseHeight <= 0 {
+	if raw == "" || strings.EqualFold(raw, "auto") {
 		return 0, 0, false
 	}
 	var width, height float64
@@ -411,19 +424,19 @@ func mediaFrameForRatio(size string, baseWidth, baseHeight float64) (float64, fl
 	if !(width > 0 && height > 0) || math.IsInf(width, 0) || math.IsInf(height, 0) {
 		return 0, 0, false
 	}
-	ratio := width / math.Max(1, height)
+	ratio := width / height
 	if ratio < 0.25 || ratio > 4 {
-		return baseWidth, baseHeight, true
+		return 0, 0, false
 	}
-	candidateWidth, candidateHeight := baseWidth, baseWidth/ratio
-	if ratio < baseWidth/baseHeight {
-		candidateWidth, candidateHeight = baseHeight*ratio, baseHeight
-	}
-	const minWidth, minHeight = 420.0, 236.0
-	preferred := math.Min(1, math.Min(baseWidth/candidateWidth, baseHeight/candidateHeight))
-	minimum := math.Max(minWidth/candidateWidth, minHeight/candidateHeight)
-	scale := math.Max(preferred, minimum)
-	return candidateWidth * scale, candidateHeight * scale, true
+	w, h := fitMediaNodeSize(width, height)
+	return w, h, true
+}
+
+func fitMediaNodeSize(width, height float64) (float64, float64) {
+	base, _ := canvasCapabilityRegistry.Resolve("image")
+	ratio := width / height
+	w := min(base.DefaultWidth, base.DefaultWidth*ratio, math.Sqrt(base.DefaultWidth*base.DefaultHeight*ratio))
+	return w, w / ratio
 }
 
 // unsupportedNodeField 是「该节点类型没有这个可编辑字段」的结构化错误：
@@ -446,17 +459,39 @@ func (s *Service) ConnectUserCanvasNodesAtRevision(userID, canvasID, fromNodeID,
 	if err != nil {
 		return UserDataSummary{}, err
 	}
+	edgeID, err := AppendReferenceConnection(doc, fromNodeID, toNodeID)
+	if err != nil {
+		return UserDataSummary{}, err
+	}
+	if edgeID != "" {
+		return s.saveCanvasDocWithRevision(userID, canvasID, doc, expectedRevision)
+	}
+	summary, err := s.canvasSummary(userID, canvasID)
+	if err != nil {
+		return UserDataSummary{}, err
+	}
+	if summary.Revision != expectedRevision {
+		return UserDataSummary{}, kernel.NewAppError(http.StatusConflict, "画布已更新，请重新读取后再连接")
+	}
+	return summary, nil
+}
+
+// AppendReferenceConnection returns an empty ID for an existing edge.
+func AppendReferenceConnection(doc map[string]any, fromNodeID, toNodeID string) (string, error) {
+	if fromNodeID == "" || toNodeID == "" || fromNodeID == toNodeID {
+		return "", kernel.BadAuthRequest("连线需要两个不同的节点")
+	}
 	fromNode := findCanvasNode(doc, fromNodeID)
 	if fromNode == nil {
-		return UserDataSummary{}, kernel.NewAppError(http.StatusNotFound, "起点节点不存在: "+fromNodeID)
+		return "", kernel.NewAppError(http.StatusNotFound, "起点节点不存在: "+fromNodeID)
 	}
 	toNode := findCanvasNode(doc, toNodeID)
 	if toNode == nil {
-		return UserDataSummary{}, kernel.NewAppError(http.StatusNotFound, "终点节点不存在: "+toNodeID)
+		return "", kernel.NewAppError(http.StatusNotFound, "终点节点不存在: "+toNodeID)
 	}
 	// 方向判定交给共享能力校验：来源可作输入、目标可接收、类型被目标放行。
 	if err := canvasCapabilityRegistry.ValidateReferenceConnection(canvasNodeType(fromNode), canvasNodeType(toNode)); err != nil {
-		return UserDataSummary{}, kernel.NewAppError(http.StatusBadRequest, err.Error())
+		return "", kernel.NewAppError(http.StatusBadRequest, err.Error())
 	}
 	connections, _ := doc["connections"].([]any)
 	for _, rawEdge := range connections {
@@ -467,15 +502,7 @@ func (s *Service) ConnectUserCanvasNodesAtRevision(userID, canvasID, fromNodeID,
 		from, _ := edge["fromNodeId"].(string)
 		to, _ := edge["toNodeId"].(string)
 		if from == fromNodeID && to == toNodeID {
-			summary, err := s.canvasSummary(userID, canvasID)
-			if err != nil {
-				return UserDataSummary{}, err
-			}
-			// 无写入的返回路径也必须满足观察前提，不能将外部推进的版本记成本次新建。
-			if summary.Revision != expectedRevision {
-				return UserDataSummary{}, kernel.NewAppError(http.StatusConflict, "画布已更新，请重新读取后再连接")
-			}
-			return summary, nil
+			return "", nil
 		}
 	}
 	if maxInputs := canvasCapabilityRegistry.MaxReferenceInputCount(canvasNodeType(toNode)); maxInputs > 0 {
@@ -493,14 +520,15 @@ func (s *Service) ConnectUserCanvasNodesAtRevision(userID, canvasID, fromNodeID,
 		inputs[fromNodeID] = true
 		if len(inputs) > maxInputs {
 			label := canvasCapabilityRegistry.LabelFor(canvasNodeType(toNode))
-			return UserDataSummary{}, kernel.NewAppError(http.StatusBadRequest,
+			return "", kernel.NewAppError(http.StatusBadRequest,
 				label+"最多连接 "+strconv.Itoa(maxInputs)+" 个输入")
 		}
 	}
+	id := "edge-" + newCanvasNodeID()
 	doc["connections"] = append(connections, map[string]any{
-		"id": "edge-" + strconv.FormatInt(time.Now().UnixNano(), 36), "fromNodeId": fromNodeID, "toNodeId": toNodeID,
+		"id": id, "fromNodeId": fromNodeID, "toNodeId": toNodeID,
 	})
-	return s.saveCanvasDocWithRevision(userID, canvasID, doc, expectedRevision)
+	return id, nil
 }
 
 // canvasSummary 取回指定画布摘要（幂等情形返回既有状态）。

@@ -1,6 +1,6 @@
 import { Button, Tooltip } from "antd";
 import { ChevronLeft, ChevronRight, Download, FileText } from "lucide-react";
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { AppDialog } from "@/components/ui/product/app-modal";
 import { getActiveUserScope, getActiveUserScopeEpoch, subscribeUserScope } from "@/lib/user-scope";
 import { assertUserScope, captureUserScope, userScopeMatches } from "@/lib/user-scope-guard";
@@ -52,15 +52,19 @@ function AttachmentFileContent({ attachment }: { attachment: AssistantAttachment
     return <>{content.notice ? <p role="status">{content.notice}</p> : null}{content.pdf ? <AssistantPdfPreview file={content.pdf} name={attachment.name} /> : content.text !== undefined ? <pre className="assistant-message-file-text thin-scrollbar">{content.text || "文件内容为空"}</pre> : <FileText size={40} aria-hidden />}</>;
 }
 
-export function AssistantMessageAttachments({ attachments, showPurpose = false }: { attachments: AssistantAttachment[]; showPurpose?: boolean }) {
+export function AssistantMessageAttachments({ attachments, showPurpose = false, renderTriggers }: {
+    attachments: AssistantAttachment[];
+    showPurpose?: boolean;
+    renderTriggers?: (select: (position: number) => void) => ReactNode;
+}) {
     const accountIdentity = useSyncExternalStore(subscribeUserScope, () => JSON.stringify([getActiveUserScope(), getActiveUserScopeEpoch()]), () => "");
     const expected = useMemo(() => captureUserScope(), [accountIdentity]);
-    const [selection, setSelection] = useState<{ account: string; resourceId: string } | null>(null);
+    const [selection, setSelection] = useState<{ account: string; resourceId: string; position: number } | null>(null);
     const [saving, setSaving] = useState(false), [error, setError] = useState("");
     useEffect(() => { setSaving(false); setError(""); setSelection(null); }, [accountIdentity]);
-    const index = selection?.account === accountIdentity ? attachments.findIndex(item => item.resourceId === selection.resourceId) : -1;
+    const index = selection?.account === accountIdentity && attachments[selection.position]?.resourceId === selection.resourceId ? selection.position : -1;
     const attachment = attachments[index];
-    const select = (value: number) => { setSelection({ account: accountIdentity, resourceId: attachments[value].resourceId }); setError(""); };
+    const select = (value: number) => { setSelection({ account: accountIdentity, resourceId: attachments[value].resourceId, position: value }); setError(""); };
     const download = async () => {
         if (!attachment || saving) return;
         setSaving(true); setError("");
@@ -77,7 +81,7 @@ export function AssistantMessageAttachments({ attachments, showPurpose = false }
         } catch (cause) { if (userScopeMatches(expected)) setError(getErrorMessage(cause, "下载失败，请重试。")); }
         finally { if (userScopeMatches(expected)) setSaving(false); }
     };
-    if (!attachments.length) return null;
+    if (!attachments.length && !renderTriggers) return null;
     const previewMetadata = attachment && showPurpose ? [
         attachment.bytes > 0 ? `${Math.max(1, Math.round(attachment.bytes / 1024))} KB` : "已保存素材",
         ASSISTANT_ATTACHMENT_PURPOSES.find(item => item.value === attachment.purpose)?.label || "仅分析",
@@ -85,10 +89,10 @@ export function AssistantMessageAttachments({ attachments, showPurpose = false }
         attachment.start !== undefined || attachment.end !== undefined ? `${attachment.start ?? 0} — ${attachment.end ?? "末尾"} 秒` : "",
     ].filter(Boolean).join(" · ") : undefined;
     return <>
-        <div className="assistant-message-attachments" aria-label="随消息发送的附件">{attachments.map((item, position) => <button type="button" key={`${item.resourceId}:${position}`} className={`assistant-message-attachment is-${item.kind}`} aria-label={`查看附件 ${item.name}`} onClick={() => select(position)}>
+        {renderTriggers ? renderTriggers(select) : <div className="assistant-message-attachments" aria-label="随消息发送的附件">{attachments.map((item, position) => <button type="button" key={`${item.resourceId}:${position}`} className={`assistant-message-attachment is-${item.kind}`} aria-label={`查看附件 ${item.name}`} onClick={() => select(position)}>
             <span className="assistant-message-attachment-preview"><AttachmentPreview attachment={item} compact /></span>
             <span className="assistant-message-attachment-details"><span className="assistant-message-attachment-name">{item.name}</span><span className="assistant-message-attachment-meta">{item.kind === "file" ? item.name.split(".").pop()?.toUpperCase() || "文件" : item.kind === "image" ? "图片" : item.kind === "video" ? "视频" : "音频"}{item.bytes > 0 ? ` · ${Math.max(1, Math.round(item.bytes / 1024))} KB` : ""}</span></span>
-        </button>)}</div>
+        </button>)}</div>}
         {attachment ? <AppDialog open title={attachment.name} subtitle={previewMetadata} size="wide" onClose={() => setSelection(null)} footer={<div className="assistant-message-preview-footer">
             <div className="assistant-message-preview-navigation">{attachments.length > 1 ? <><Tooltip title="上一个附件"><Button type="text" aria-label="上一个附件" disabled={index === 0} icon={<ChevronLeft size={18} />} onClick={() => select(index - 1)} /></Tooltip><span aria-live="polite">{index + 1} / {attachments.length}</span><Tooltip title="下一个附件"><Button type="text" aria-label="下一个附件" disabled={index === attachments.length - 1} icon={<ChevronRight size={18} />} onClick={() => select(index + 1)} /></Tooltip></> : null}</div>
             <Tooltip title="下载附件"><Button type="text" aria-label="下载附件" loading={saving} icon={<Download size={18} />} onClick={() => void download()} /></Tooltip>

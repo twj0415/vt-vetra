@@ -27,6 +27,9 @@ export type ProcessGeneration = {
 };
 
 export type ProcessInput = {
+    canvas?: boolean;
+    /** Only public stage updates taken from text blocks before a tool call. */
+    stageNotes?: ReadonlyMap<string, string>;
     parts?: AssistantContentPart[];
     tools?: ProcessTool[];
     plan?: CreationPlanStep[];
@@ -47,7 +50,7 @@ export type ProcessPhase = "working" | "writing" | "delegated" | "done";
 
 export type ProcessView = {
     rows: ProcessRow[];
-    /** 计划步骤只在没有观察到任何动作时使用。 */
+    /** 画布保留创作计划，其他入口在没有操作时展示计划。 */
     plan?: Array<{ id: string; title: string; state: AssistantActivityState }>;
     state: AssistantActivityState;
     phase: ProcessPhase;
@@ -63,19 +66,24 @@ export type ProcessView = {
 const unitOf = (kind: "image" | "video") => kind === "video" ? "条" : "张";
 const nounOf = (kind: "image" | "video") => kind === "video" ? "视频" : "图片";
 
-function toolRows(tools: ProcessTool[], running: boolean): ProcessRow[] {
+function toolRows(tools: (ProcessTool | ProcessRow)[], running: boolean, canvas?: boolean): ProcessRow[] {
     const rows: Array<ProcessRow & { merge?: string[] }> = [];
     for (const tool of tools) {
+        if ("label" in tool) {
+            rows.push(tool);
+            continue;
+        }
         if (isPlanTool(tool.toolName) && tool.state !== "failed" && tool.state !== "interrupted") continue;
         // 已结束的轮次里仍显示运行中，说明回执没确认，如实标成中断。
         const state = !running && (tool.state === "running" || tool.state === "pending") ? "interrupted" : tool.state;
         const group = assistantActivityGroup(tool.toolName);
         const last = rows.at(-1);
-        if (group && state === "completed" && last?.state === "completed" && last.activityGroup === group && last.merge) {
+        if (group && state === "completed" && last?.state === "completed" && last.activityGroup === group && last.merge
+            && (!canvas || (last.toolName === tool.toolName && !tool.note && !last.note))) {
             last.count = (last.count || 1) + 1;
             if (tool.subject) last.merge.push(tool.subject);
-            last.label = assistantActivityMany(group, last.count, last.merge) || last.label;
-            last.subjects = [...last.merge];
+            last.label = assistantActivityMany(group, last.count, last.merge, canvas ? tool.toolName : undefined) || last.label;
+            last.subjects = canvas ? [] : [...last.merge];
             // 合并后说不清是哪一次的结果，不保留单次说明。
             last.note = undefined;
             continue;
@@ -110,14 +118,19 @@ function observedRows(input: ProcessInput, live: boolean): { rows: ProcessRow[];
         }
     }
     const retried = (state: AssistantActivityState, id: string) => state === "failed" && resolved.has(id);
-    const tools: ProcessTool[] = parts
-        ? parts.flatMap(part => part.type === "tool" && !retried(part.state, part.toolCallId)
-            ? [{ id: part.id, toolName: part.toolName, subject: part.subject, note: part.note, state: part.state }] : [])
+    const tools: (ProcessTool | ProcessRow)[] = parts
+        ? parts.flatMap<ProcessTool | ProcessRow>(part => {
+            if (part.type === "tool" && !retried(part.state, part.toolCallId)) {
+                return [{ id: part.id, toolName: part.toolName, subject: part.subject, note: part.note, state: part.state }];
+            }
+            const label = part.type === "text" && input.stageNotes?.get(part.id);
+            return label ? [{ id: part.id, state: "completed", label }] : [];
+        })
         : (input.tools || []).filter(tool => !retried(tool.state, tool.id));
     const recovered = parts
         ? parts.filter(part => part.type === "tool" && retried(part.state, part.toolCallId)).length
         : (input.tools || []).filter(tool => retried(tool.state, tool.id)).length;
-    return { rows: toolRows(tools, live), recovered };
+    return { rows: toolRows(tools, live, input.canvas), recovered };
 }
 
 function skillRows(input: ProcessInput, observed: ProcessRow[]): ProcessRow[] {
@@ -172,13 +185,14 @@ export function buildProcessView(input: ProcessInput): ProcessView {
     const live = modelLive || delegated;
     const observed = observedRows(input, modelLive);
     const rows = [...skillRows(input, observed.rows), ...observed.rows, ...generationRows(generation)];
-    const plan = rows.length ? undefined : planRows(input.plan, modelLive, Boolean(input.waitingForAnswer));
+    const plan = rows.length && !input.canvas ? undefined : planRows(input.plan, modelLive, Boolean(input.waitingForAnswer));
 
     const failedRows = rows.filter(row => row.state === "failed");
     const interrupted = rows.filter(row => row.state === "interrupted").length + (plan?.filter(step => step.state === "interrupted").length || 0);
     const pendingPlan = plan?.filter(step => step.state === "pending").length || 0;
     const generationFailed = Boolean(batch && !batch.active && !batch.completed && batch.failed);
     const state: AssistantActivityState = live ? "running"
+        : input.canvas && input.waitingForAnswer ? "pending"
         : input.outcome === "failed" || failedRows.length || generationFailed ? "failed"
         : input.outcome === "interrupted" || input.outcome === "stopped" || interrupted ? "interrupted"
         : input.waitingForAnswer || pendingPlan ? "pending" : "completed";
@@ -193,6 +207,8 @@ export function buildProcessView(input: ProcessInput): ProcessView {
     // 标题只说能确认的事：执行中的那一步；正文在输出时“正在写回复”；其余时间模型在读内容、推理，统称“正在思考”。
     const label = input.syncing ? "正在确认进度"
         : input.waitingForAnswer ? "等待你的回答"
+        : live && input.canvas && runningStep ? progressiveTitle(runningStep.title)
+        : live && input.canvas && !runningRow && phase === "working" ? "正在处理"
         : live ? runningRow ? runningRow.label : runningStep ? progressiveTitle(runningStep.title) : phase === "writing" ? "正在写回复" : "正在思考"
         : state === "failed" ? generationFailed ? `${noun}生成失败` : failedRows.length ? failedLabel(failedRows.at(-1)!) : "处理遇到问题"
         : state === "interrupted" ? input.outcome === "stopped" ? "已停止" : "处理已中断"

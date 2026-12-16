@@ -12,7 +12,7 @@ import { navigateToSettings } from "@/lib/settings-navigation";
 import { generationStateActionLabel, generationStateView, type GenerationStateView } from "@/lib/generation-state-view";
 import { generationProgressDisplay, trackGenerationProgressChange, type GenerationProgressRecord } from "@/lib/generation-task-display";
 import { canvasRichTextHTML } from "@/lib/canvas/canvas-rich-text";
-import { fitNodeSize } from "@/lib/canvas/canvas-node-size";
+import { fitNodeSize, hasFixedMediaSize } from "@/lib/canvas/canvas-node-size";
 import { loadCanvasDrawingPreview } from "@/lib/canvas/canvas-drawing-storage";
 import { canvasNodeVideoPreviewUrl, inferVideoHasAudio } from "@/lib/canvas/canvas-media-preview";
 import { bindCanvasVideoHoverPreview } from "@/lib/canvas/canvas-video-hover-preview";
@@ -21,7 +21,7 @@ import { buildLibTVImagePreviewUrl, buildLibTVVideoSourceUrl } from "@/lib/canva
 import type { CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
 import type { CanvasTheme } from "@/lib/canvas-theme";
 import { formatBytes } from "@/lib/image-utils";
-import { resourceIdFromStorageKey } from "@/services/api/resources";
+import { ownedResourceIdFromMediaRef, resourceIdFromStorageKey, resourceStorageKey } from "@/services/api/resources";
 import type { GenerationTask } from "@/services/api/task-center";
 import { cacheResourceObjectUrl, getCachedResourceObjectUrl, peekCachedResourceObjectUrl, scheduleResourceBlobCache } from "@/services/resource-blob-cache";
 import { useResourceVideoPlayback } from "@/hooks/use-resource-video-playback";
@@ -39,6 +39,8 @@ import { createDefaultSubtitleStyle } from "@/types/timeline";
 import { CanvasResourceMentionTextarea } from "./canvas-resource-mention-textarea";
 import { CanvasAudioPlayer } from "./canvas-audio-player";
 import { useCanvasNodeActions } from "./canvas-node-action-context";
+import { useUpstreamNodes } from "./canvas-node-graph-context";
+import { canvasDocumentSource } from "@/lib/canvas/canvas-document-source";
 import { CanvasSubtitleOverlay } from "./canvas-subtitle-overlay";
 import { GenerationStateLabel } from "@/components/generation/generation-state-label";
 import { MarkdownNodeContent } from "./nodes/markdown-node";
@@ -51,11 +53,14 @@ import { SvgNodeContent } from "./nodes/svg-node";
 import { ArtCritiqueNodeContent } from "./nodes/ai-art-critique-node";
 import { MediaConversionNodeContent } from "./nodes/media-conversion-node";
 import { MEDIA_CONVERSION_NODE_TYPE } from "@/lib/media-conversion/contracts";
+import { isCanvasCharacterCard } from "@/lib/canvas/canvas-node-semantics";
+import { CanvasCharacterReferenceNodeContent } from "./canvas-character-reference-node";
 
 export type CanvasNodeContentProps = {
     node: CanvasNodeData;
     theme: CanvasTheme;
     renderLOD?: CanvasNodeRenderLOD;
+    selected?: boolean;
     isEditingContent: boolean;
     textareaRef: RefObject<HTMLTextAreaElement | null>;
     isBatchRoot: boolean;
@@ -77,8 +82,10 @@ export type CanvasNodeContentProps = {
     onToggleBatch?: () => void;
     reduceMediaEffects?: boolean;
     mediaActive?: boolean;
+    expandedView?: boolean;
     scale?: number;
     onMediaPlayRequest?: (nodeId: string) => void;
+    onEditCharacter?: () => void;
 };
 
 export function CanvasNodeContent(props: CanvasNodeContentProps) {
@@ -101,12 +108,12 @@ export function CanvasNodeContent(props: CanvasNodeContentProps) {
     // 图片、视频、音频沿用已有的轻量媒体渲染（缩略图、视口门控首帧），切档时不重新解码；
     // 其余节点在概览和缓冲档位只画外壳，避免文本排版、表格、沙箱 iframe 和每秒计时器。
     if (props.renderLOD && props.renderLOD !== "full" && !canvasNodeKeepsContentInLightLOD(props.node)) {
-        return <CanvasNodeShellContent node={props.node} theme={props.theme} />;
+        return <CanvasNodeShellContent node={props.node} theme={props.theme} scale={props.scale} />;
     }
+    if (isCanvasCharacterCard(props.node)) return <CanvasCharacterReferenceNodeContent node={props.node} onEdit={props.onEditCharacter} />;
     const hasCustomContent = props.node.type === CanvasNodeType.Config
         || props.node.type === CanvasNodeType.Script
         || props.node.type === CanvasNodeType.BatchTable
-        || (props.node.metadata?.workflowKind === "character" && Boolean(props.node.metadata.characterAssetId))
         || (props.node.metadata?.workflowKind === "story_input" && !props.isEditingContent)
         || (props.node.metadata?.workflowKind === "styleboard" && !props.node.metadata.content);
     if (hasCustomContent && props.renderNodeContent) return <CanvasNodeStatusShell node={props.node}>{props.renderNodeContent(props.node)}</CanvasNodeStatusShell>;
@@ -129,8 +136,14 @@ function canvasNodeKeepsContentInLightLOD(node: CanvasNodeData) {
     return isMedia && Boolean(node.metadata?.content || node.metadata?.storageKey);
 }
 
-function CanvasNodeShellContent({ node, theme }: { node: CanvasNodeData; theme: CanvasTheme }) {
+function CanvasNodeShellContent({ node, theme, scale = 1 }: { node: CanvasNodeData; theme: CanvasTheme; scale?: number }) {
     const status = node.metadata?.status;
+    if (status !== "loading" && status !== "error" && (node.type === CanvasNodeType.Text || node.type === CanvasNodeType.Markdown || node.type === CanvasNodeType.Script)) {
+        if (node.type === CanvasNodeType.Markdown && !node.metadata?.content?.trim()) {
+            return <LinkedDocumentPreview node={node} theme={theme} scale={scale} />;
+        }
+        return <CompactDocument node={node} theme={theme} scale={scale} source={canvasDocumentSource(node, [])} />;
+    }
     const Icon = status === "loading" ? LoaderCircle : status === "error" ? AlertCircle : node.type === CanvasNodeType.Video ? Video : node.type === CanvasNodeType.Audio ? Music2 : node.type === CanvasNodeType.Image ? ImageIcon : FileText;
     return (
         <div data-canvas-node-shell className="flex size-full flex-col items-center justify-center gap-2 rounded-[var(--node-radius)] px-3 text-center" style={{ background: theme.node.fill, color: status === "error" ? theme.accent.danger : theme.node.muted }}>
@@ -138,6 +151,38 @@ function CanvasNodeShellContent({ node, theme }: { node: CanvasNodeData; theme: 
             <span className="max-w-full truncate text-xs font-medium" title={node.title}>{node.title || "画布节点"}</span>
         </div>
     );
+}
+
+type DocumentPreviewProps = Pick<CanvasNodeContentProps, "node" | "theme"> & { scale: number };
+
+function LinkedDocumentPreview(props: DocumentPreviewProps) {
+    const upstream = useUpstreamNodes(props.node.id);
+    return <CompactDocument {...props} source={canvasDocumentSource(props.node, upstream)} />;
+}
+
+function CompactDocument({ node, theme, scale, source }: DocumentPreviewProps & { source: string }) {
+    const { openNode } = useCanvasNodeActions();
+    const rows = node.metadata?.storyboard?.rows;
+    const markdown = node.type === CanvasNodeType.Markdown;
+    const zoom = Math.max(0.05, scale);
+    const height = node.height * zoom;
+    const roomy = height >= 110 && node.width * zoom >= 170;
+    const detail = rows ? `${rows.length} 镜 · ${rows.filter(row => row.imageNodeId).length} 张配图` : `${markdown ? "文档" : "文本"} · ${source.length.toLocaleString()} 字`;
+    const preview = rows ? rows.slice(0, 4).map(row => `${row.shotNumber}　${row.plotDescription || row.videoMotionPrompt || row.dialogue}`).join("\n")
+        : source.slice(0, 360).replace(/^#+\s*/gm, "").replaceAll("**", "").replace(/\n+/g, "\n").trim();
+    return <div data-canvas-node-shell data-canvas-browse className="flex size-full items-center justify-center overflow-hidden rounded-[inherit]" style={{ background: theme.node.fill }}>
+        <div className="flex shrink-0 flex-col justify-center px-2 text-xs" style={{
+            width: `calc(${node.width}px * var(--canvas-live-scale, ${zoom}))`, height: `calc(${node.height}px * var(--canvas-live-scale, ${zoom}))`,
+            transform: `scale(var(--canvas-live-inverse-scale, ${1 / zoom}))`, color: theme.node.text,
+        }}>
+            <div className="truncate font-medium">{node.title}</div>
+            {roomy && preview && <div className="mt-2 max-h-[55%] overflow-hidden whitespace-pre-line break-words leading-5" style={{ color: theme.node.muted }}>{preview}</div>}
+            {height >= 42 && <div className="mt-1 flex items-center justify-between gap-1" style={{ color: theme.node.muted }}>
+                <span className="truncate">{detail}</span>
+                {roomy && openNode && rows && <button type="button" className="shrink-0 rounded-[var(--r-sm)] px-2 py-1 hover:bg-foreground/5 focus-visible:outline-2" onClick={() => openNode(node, "script")}>查看分镜</button>}
+            </div>}
+        </div>
+    </div>;
 }
 
 function PluginCanvasNodeContent({ node, theme, renderer, schema }: CanvasNodeContentProps & { renderer: "declarative" | "sandbox"; schema: Record<string, unknown> }) {
@@ -298,13 +343,13 @@ function UnknownNodeContent({ theme }: Pick<CanvasNodeContentProps, "theme">) {
     return <div className="flex h-full w-full items-center justify-center text-sm" style={{ color: theme.node.placeholder }}>未知节点</div>;
 }
 
-function TextContent({ node, theme, isEditingContent, textareaRef, mentionReferences, onContentChange, onStopEditing }: CanvasNodeContentProps) {
+function TextContent({ node, theme, selected, isEditingContent, textareaRef, mentionReferences, onContentChange, onStopEditing }: CanvasNodeContentProps) {
     const fontSize = node.metadata?.fontSize || 14;
     const textStyle = canvasTextStyle(theme, fontSize);
     const richTextHTML = useMemo(() => canvasRichTextHTML(node.metadata?.richText), [node.metadata?.richText]);
 
     return (
-        <div className={canvasTextContainerClass}>
+        <div className={canvasTextContainerClass} data-canvas-browse={!isEditingContent || undefined}>
             {isEditingContent ? (
                 <CanvasResourceMentionTextarea
                     ref={textareaRef}
@@ -327,10 +372,11 @@ function TextContent({ node, theme, isEditingContent, textareaRef, mentionRefere
                     className="thin-scrollbar block h-full w-full select-text overflow-y-auto break-words bg-transparent px-4 pb-4 font-mono [&_a]:underline [&_blockquote]:my-2 [&_blockquote]:rounded-md [&_blockquote]:bg-foreground/5 [&_blockquote]:px-3 [&_blockquote]:py-2 [&_blockquote]:opacity-70 [&_code]:rounded [&_code]:bg-black/6 [&_code]:px-1 dark:[&_code]:bg-white/8 [&_h1]:my-2 [&_h1]:text-[1.55em] [&_h1]:font-semibold [&_h2]:my-2 [&_h2]:text-[1.3em] [&_h2]:font-semibold [&_h3]:my-2 [&_h3]:text-[1.12em] [&_h3]:font-semibold [&_hr]:my-3 [&_li]:my-0.5 [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:my-1 [&_pre]:my-2 [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:bg-black/90 [&_pre]:p-2 [&_pre]:text-white [&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-5"
                     style={textStyle}
                     onWheel={(event) => event.stopPropagation()}
+                    data-canvas-wheel-scroll={selected || undefined} data-canvas-wheel-intent={selected || undefined}
                     dangerouslySetInnerHTML={{ __html: richTextHTML }}
                 />
             ) : node.metadata?.content ? (
-                <div className={canvasTextViewClass} style={textStyle} onWheel={(event) => event.stopPropagation()}>
+                <div className={canvasTextViewClass} style={textStyle} data-canvas-wheel-scroll={selected || undefined} data-canvas-wheel-intent={selected || undefined} onWheel={(event) => event.stopPropagation()}>
                     {node.metadata.content}
                 </div>
             ) : (
@@ -399,8 +445,9 @@ function skillOutputModeLabel(mode?: string) {
 }
 
 function ImageNodeContent(props: CanvasNodeContentProps) {
+    const hasImage = Boolean(props.node.metadata?.content || props.node.metadata?.storageKey);
     if (props.isBatchRoot && props.batchState) {
-        if (!props.node.metadata?.content) return <BatchFrame batchPreviewNodes={props.batchPreviewNodes} batchCount={props.batchCount} batchExpanded={props.batchExpanded} batchOpening={props.batchOpening} batchRecovering={props.batchRecovering} theme={props.theme} onToggleBatch={props.onToggleBatch}>
+        if (!hasImage) return <BatchFrame batchPreviewNodes={props.batchPreviewNodes} batchCount={props.batchCount} batchExpanded={props.batchExpanded} batchOpening={props.batchOpening} batchRecovering={props.batchRecovering} theme={props.theme} onToggleBatch={props.onToggleBatch}>
             <CanvasNodeStateCard node={props.node} theme={props.theme} scale={props.scale} view={props.batchState} handlers={{ onRetry: props.onRetry, onReloadResource: props.onReloadResource, onOpenTaskDetails: props.onOpenTaskDetails, onCancelTask: props.onCancelTask }} />
         </BatchFrame>;
         return <div className="relative size-full"><ImageContent {...props} /><div className="canvas-batch-state" data-canvas-no-zoom>
@@ -409,7 +456,7 @@ function ImageNodeContent(props: CanvasNodeContentProps) {
             {props.batchState.action === "retry_failed" && props.onRetry ? <button type="button" onPointerDown={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); props.onRetry?.(props.node); }}>{generationStateActionLabel(props.batchState)}</button> : <button type="button" onPointerDown={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); props.onToggleBatch?.(); }}>展开查看</button>}
         </div></div>;
     }
-    if (!props.node.metadata?.content && props.isBatchRoot) {
+    if (!hasImage && props.isBatchRoot) {
         const content = props.node.metadata?.status === "loading"
             ? <LoadingContent node={props.node} theme={props.theme} scale={props.scale} onOpenTaskDetails={props.onOpenTaskDetails} onCancelTask={props.onCancelTask} />
             : props.node.metadata?.status === "error"
@@ -417,7 +464,7 @@ function ImageNodeContent(props: CanvasNodeContentProps) {
                 : <EmptyImageContent {...props} isBatchRoot={false} />;
         return <BatchFrame batchPreviewNodes={props.batchPreviewNodes} batchCount={props.batchCount} batchExpanded={props.batchExpanded} batchOpening={props.batchOpening} batchRecovering={props.batchRecovering} theme={props.theme} onToggleBatch={props.onToggleBatch}>{content}</BatchFrame>;
     }
-    if (!props.node.metadata?.content) return <EmptyImageContent {...props} />;
+    if (!hasImage) return <EmptyImageContent {...props} />;
     return <ImageContent scale={props.scale} batchPreviewNodes={props.batchPreviewNodes} node={props.node} theme={props.theme} isBatchRoot={props.isBatchRoot} batchCount={props.batchCount} batchExpanded={props.batchExpanded} batchOpening={props.batchOpening} batchRecovering={props.batchRecovering} onToggleBatch={props.onToggleBatch} />;
 }
 
@@ -682,7 +729,7 @@ function ImageContent({ node, theme, scale = 1, isBatchRoot, batchCount, batchPr
         updateMediaNode?.(node.id, (current) => {
             const metadata = current.metadata;
             const needsMetadata = metadata?.naturalWidth !== naturalWidth || metadata?.naturalHeight !== naturalHeight;
-            if (current.metadata?.freeResize || current.metadata?.manualSize) {
+            if (hasFixedMediaSize(current) || Math.abs(current.width / current.height - naturalWidth / naturalHeight) < 0.001) {
                 return needsMetadata ? { ...current, metadata: { ...metadata, naturalWidth, naturalHeight } } : current;
             }
             const size = fitNodeSize(naturalWidth, naturalHeight);
@@ -690,7 +737,10 @@ function ImageContent({ node, theme, scale = 1, isBatchRoot, batchCount, batchPr
             if (!needsMetadata && !needsResize) return current;
             return {
                 ...current,
-                ...(needsResize ? size : {}),
+                ...(needsResize ? { ...size, position: {
+                    x: current.position.x + (current.width - size.width) / 2,
+                    y: current.position.y + (current.height - size.height) / 2,
+                } } : {}),
                 metadata: needsMetadata ? { ...metadata, naturalWidth, naturalHeight } : metadata,
             };
         });
@@ -716,7 +766,6 @@ function ImageContent({ node, theme, scale = 1, isBatchRoot, batchCount, batchPr
 }
 
 function useNodeResourceUrl(node: CanvasNodeData, eager: boolean) {
-    const storageKey = node.metadata?.storageKey || "";
     const rawContent = node.metadata?.content || "";
     const content = node.type === CanvasNodeType.Video && node.metadata?.importSource?.provider === "libtv"
         ? buildLibTVVideoSourceUrl(rawContent)
@@ -728,7 +777,12 @@ function useNodeResourceUrl(node: CanvasNodeData, eager: boolean) {
         ? content
         : node.metadata?.previewContent
             || (node.type === CanvasNodeType.Image && node.metadata?.importSource?.provider === "libtv" ? buildLibTVImagePreviewUrl(content) : content);
-    const resourceId = resourceIdFromStorageKey(storageKey);
+    // 部分画布只保存了资源文件地址，预览和展开都需要经鉴权读取。
+    const storedKey = node.metadata?.storageKey;
+    const resourceId = !storedKey && node.type === CanvasNodeType.Image && /^(?:\/|https?:)/i.test(fallback)
+        ? ownedResourceIdFromMediaRef(undefined, fallback)
+        : resourceIdFromStorageKey(storedKey);
+    const storageKey = storedKey || (resourceId ? resourceStorageKey(resourceId) : "");
     const isRemoteResource = Boolean(resourceId);
     // 远程资源接口受登录/桌面令牌保护，原生 `<img>` 无法附带该令牌。
     // 重登后只能先通过 cacheResourceObjectUrl() 走鉴权下载，再挂载 Blob URL。
@@ -843,11 +897,15 @@ export function CanvasNodeImageInfo({ node }: { node: CanvasNodeData }) {
     return <span data-canvas-image-info className="ml-auto max-w-full shrink-0 truncate rounded-[var(--r-sm)] bg-black/55 px-2 py-1 text-[var(--fs-label)] font-medium leading-none text-white tabular-nums backdrop-blur-sm" style={{ transform: "scale(var(--canvas-live-inverse-scale, 1))", transformOrigin: "right bottom" }}>{width} x {height}{size ? ` · ${size}` : ""}</span>;
 }
 
-function BatchPreviewImage({ node }: { node: CanvasNodeData }) {
+export function CanvasPreviewImage({ node, fit = "contain" }: { node: CanvasNodeData; fit?: "contain" | "cover" }) {
     const ref = useRef<HTMLDivElement>(null);
     const nearViewport = useNearViewport(ref);
-    const { url } = useNodeResourceUrl(node, nearViewport);
-    return <div ref={ref} className="h-full w-full overflow-hidden rounded-[inherit]">{url ? <img src={url} alt={`子图预览：${node.title}`} className="h-full w-full object-contain" draggable={false} /> : null}</div>;
+    const { url, error, fail } = useNodeResourceUrl(node, nearViewport);
+    return (
+        <div ref={ref} className="h-full w-full overflow-hidden rounded-[inherit]">
+            {url && !error ? <img src={url} alt={`子图预览：${node.title}`} className="h-full w-full" style={{ objectFit: fit }} onError={fail} draggable={false} /> : null}
+        </div>
+    );
 }
 
 function BatchFrame({ batchCount, batchPreviewNodes, batchExpanded, batchOpening, batchRecovering, theme, onToggleBatch, children }: { batchCount: number; batchPreviewNodes?: CanvasNodeData[]; batchExpanded: boolean; batchOpening: boolean; batchRecovering: boolean; theme: CanvasTheme; onToggleBatch?: () => void; children: ReactNode }) {
@@ -869,7 +927,7 @@ function BatchFrame({ batchCount, batchPreviewNodes, batchExpanded, batchOpening
                                 zIndex: -index - 1,
                             }}
                         >
-                            {batchPreviewNodes?.[index] ? <BatchPreviewImage node={batchPreviewNodes[index]} /> : null}
+                            {batchPreviewNodes?.[index] ? <CanvasPreviewImage node={batchPreviewNodes[index]} /> : null}
                         </div>
                     ))}
                 </div>

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { applyFrameDrop, buildCanvasFrameDropIndex, canFolderContain, canLinkedFolderArchive, findFrameDropTarget, findFrameDropTargetFromIndex, isCanvasFolderNode } from "@/lib/canvas/canvas-frame";
+import { applyFrameDrop, buildCanvasFrameDropIndex, canFolderContain, canLinkedFolderArchive, findFrameDropTarget, findFrameDropTargetFromIndex, isCanvasFolderNode, isCanvasGroup } from "@/lib/canvas/canvas-frame";
 import { resolveCanvasFolderTheme, resolveCanvasFolderThemeCover } from "@/lib/canvas/canvas-folder-theme";
 import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
 
@@ -36,6 +36,44 @@ function image(id: string, content = "resource:image"): CanvasNodeData {
 }
 
 describe("canvas folders", () => {
+    test("普通组、分镜组和引用组共享分组操作，文件夹、其他工作流背板和脚本各自独立", () => {
+        const frame = { ...folder("group"), metadata: {} };
+        expect(isCanvasGroup(frame)).toBe(true);
+        expect(isCanvasGroup({ ...frame, metadata: { workflowKind: "storyboard" } })).toBe(true);
+        expect(isCanvasGroup({ ...frame, metadata: { workflowKind: "reference_set" } })).toBe(true);
+        expect(isCanvasGroup(folder("folder"))).toBe(false);
+        expect(isCanvasGroup({ ...frame, metadata: { workflowKind: "styleboard" } })).toBe(false);
+        expect(isCanvasGroup({ ...frame, type: CanvasNodeType.Script, metadata: { workflowKind: "storyboard" } })).toBe(false);
+    });
+
+    test("跨组拖动和移出只更新分组归属，保留镜号、素材引用和其他成员的顺序", () => {
+        const group: CanvasNodeData = { ...folder("ref"), metadata: { workflowKind: "reference_set", referenceAssetNodeIds: ["b", "a", "c"] } };
+        const storyboard: CanvasNodeData = { ...folder("shots"), metadata: { workflowKind: "storyboard" } };
+        const shot = image("a");
+        shot.metadata = { ...shot.metadata, workflowKind: "shot", shotIndex: 3, referenceAssetNodeIds: ["ref-image"] };
+        const ids = new Set([shot.id]);
+        const grouped = applyFrameDrop([group, storyboard, shot], ids, group.id);
+        expect(grouped[2].metadata?.referenceSetId).toBe(group.id);
+        const moved = applyFrameDrop(grouped, ids, storyboard.id);
+        expect(moved[0].metadata?.referenceAssetNodeIds).toEqual(["b", "c"]);
+        expect(moved[2]).toEqual({ ...shot, parentId: storyboard.id });
+        expect(applyFrameDrop(moved, ids, null)[2]).toEqual(shot);
+    });
+
+    test("普通分组能容纳混合节点，拖入和移出保留颜色、位置和原始内容", () => {
+        const frame = folder("group");
+        const background = { color: "#568AFF", opacity: 30 };
+        frame.metadata = { frame: { collapsed: false, expandedWidth: frame.width, expandedHeight: frame.height, background } };
+        const members = [CanvasNodeType.Audio, CanvasNodeType.Text, CanvasNodeType.Image, CanvasNodeType.Video].map((type) => ({
+            id: type, title: type, type, width: 100, height: 100, position: { x: 60, y: 90 }, metadata: { content: type },
+        }));
+        const ids = new Set(members.map((node) => node.id));
+        const result = applyFrameDrop([frame, ...members], ids, frame.id);
+        expect(result[0].metadata?.frame?.background).toEqual(background);
+        expect(result.slice(1).every((node) => node.parentId === frame.id)).toBe(true);
+        expect(applyFrameDrop(result, ids, null).slice(1)).toEqual(members);
+    });
+
     test("文件夹样式与主题皮肤独立解析", () => {
         expect(resolveCanvasFolderTheme("ember")).toBe("ember");
         expect(resolveCanvasFolderTheme("unknown")).toBe("aurora");

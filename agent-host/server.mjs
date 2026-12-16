@@ -14,7 +14,7 @@ import { preparationStreamArgs, withToolParameterMode } from './tool-parameter-m
 import { createDurableTurnBudget } from './durable-turn-budget.mjs';
 import { durableLifecycleEvent } from './durable-event-view.mjs';
 import { modelLimits, providerRegistration, providerUnavailableReason,
-  turnContextPrefix, unflushedSessionHistory } from './canvas-turn.mjs';
+  turnChange, turnContextPrefix, unflushedSessionHistory } from './canvas-turn.mjs';
 import { budgetError, spendModelRequest } from './request-budget.mjs';
 import { createDurableRequestBudget } from './durable-request-budget.mjs';
 import { createOperationBridge, isOpsServiceFailure } from './operation-bridge.mjs';
@@ -311,6 +311,15 @@ function emitDurable(entry, event) {
     for (const change of event.changes || []) if (change.type === 'text_delta') mapped.push({type:'text_delta',delta:change.delta});
   }
   const lifecycle = durableLifecycleEvent(event, entry.announcedCompactions ||= new Set());
+  if (lifecycle?.phase === 'tool_end' && lifecycle.success && entry.profile === 'canvas' && entry.turn.revisionAfter > entry.announcedRevision) {
+    const change = turnChange(entry.turn);
+    if (change && change.revisionAfter > change.revisionBefore) {
+      delete change.canvasChanges;
+      delete change.operationIds;
+      lifecycle.canvasProgress = change;
+      entry.announcedRevision = change.revisionAfter;
+    }
+  }
   if (lifecycle) mapped.push(lifecycle);
   if (lifecycle?.phase === 'tool_end' && lifecycle.success && event.toolName === 'creation_plan') mapped.push({ type: 'creation_plan', steps: entry.turn.plan || [] });
   for (const payload of mapped) for (const listener of entry.listeners || []) listener(payload);
@@ -318,6 +327,7 @@ function emitDurable(entry, event) {
 function followDurable(entry, submission) {
   if (!entry.running) {
     entry.listeners = new Set();
+    entry.announcedRevision = 0;
     entry.running = durable.wait(entry, submission, {onEvent:event=>emitDurable(entry,event)})
       .finally(()=>{entry.running=null;});
     // Observers may disconnect; the official task and its completion persist.
@@ -618,9 +628,9 @@ const server = http.createServer(async (req, res) => {
           error:'这一轮在发送前出错，本轮未调用模型。',errorReason:reason});
         res.end();
       };
-      const preparedFailure = (await durable.history(canvasId,entry.sessionId)).turns.find(turn => turn.requestId === (body.requestId || turnId) && turn.status === 'failed' && !turn.submissionId);
+      const preparedFailure = await durable.preparationFailure(entry, body.requestId || turnId);
       if (preparedFailure) {
-        endWith(await durable.failPreparation(entry,{...body,userText,turnId,requestId:body.requestId || turnId},preparedFailure.errorReason));
+        endWith(await durable.failPreparation(entry,{...body,userText,turnId,requestId:body.requestId || turnId},preparedFailure));
         return;
       }
       let content;
@@ -646,7 +656,8 @@ const server = http.createServer(async (req, res) => {
             openStream();
             sendLine(res,{type:'assistant_content',parts:hostActionParts([...hostActions,current])});
           };
-          content = await attachmentContent(body,turnId,ops.opsRequest,hostActions,onReading);
+          const local = body.attachments?.length && await durable.planCommand(entry, body);
+          content = local ? [{ type: 'text', text: userText }] : await attachmentContent(body,turnId,ops.opsRequest,hostActions,onReading);
           // 最后一个附件读完到模型首帧之间可能有数秒：先把读取结果定下来，不让它停在“正在读取”。
           if (streamOpen && hostActions.length) sendLine(res,{type:'assistant_content',parts:hostActionParts(hostActions)});
           if (body.generationPreparation) {
@@ -709,6 +720,7 @@ const server = http.createServer(async (req, res) => {
       }
       res.durableTurn = true;
       openStream();
+      if (body.questionAnswer || body.questionAnswers?.length) sendLine(res, { type: 'questions_accepted', turnId });
       const result = followDurable(entry,submission);
       const listener = payload=>{ if (!res.destroyed) sendLine(res,payload); };
       entry.listeners.add(listener);

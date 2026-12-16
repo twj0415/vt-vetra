@@ -17,6 +17,7 @@ export function videoSettingsConstraints(
     const first = metadata?.videoStartFrameNodeId;
     const last = metadata?.videoEndFrameNodeId;
     const resolved = resolveModelRequestConfig(config, config.model);
+    if (resolved.interfaceType === "metaso-video") return {};
     // Native MiniMax maps explicit frame roles to ratio=adaptive. Other
     // protocols keep their own ratio semantics even for the same model name.
     if (resolved.interfaceType === "minimax-video" && isH3Model(model.toLowerCase())) {

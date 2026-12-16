@@ -24,7 +24,7 @@ import {
 } from "@/lib/canvas/canvas-project-generation";
 import { isCanvasWorkflowProvider } from "@/lib/canvas/canvas-workflow";
 import { buildPortraitTexturePrompt } from "@/lib/canvas/canvas-portrait-texture";
-import { resolveCanvasStyleExecution } from "@/lib/canvas/canvas-style-execution";
+import { promptBeforeProjectStyle, resolveCanvasStyleExecution } from "@/lib/canvas/canvas-style-execution";
 import { generationFailureMetadata } from "@/lib/generation-error";
 import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
 import { normalizeImageAnimation } from "@/lib/image-animation";
@@ -142,7 +142,10 @@ export function useCanvasGenerationRetry({
             }
             if (node.metadata?.generationConfigIssue) setNodes(current => current.map(item => item.id === node.id ? clearCanvasGenerationConfigIssue(item) : item));
 
-            const retryPromptSource = sourceNode.metadata?.composerContent || sourceNode.metadata?.prompt || node.metadata?.prompt || "";
+            const sourcePrompt = retryMode === "image"
+                ? promptBeforeProjectStyle(sourceNode.metadata) || promptBeforeProjectStyle(node.metadata)
+                : sourceNode.metadata?.prompt || node.metadata?.prompt;
+            const retryPromptSource = sourceNode.metadata?.composerContent || sourcePrompt || "";
             if (retryMode === "image" && modelCapabilityConfigFor(generationConfig, generationConfig.model).image?.fixedOutputs) {
                 await regenerateImageBatch((batchRoot || node).id, retryPromptSource);
                 return;
@@ -178,7 +181,7 @@ export function useCanvasGenerationRetry({
                     return;
                 }
             }
-            const prompt = (context?.prompt || savedImageMetadata?.prompt || "").trim();
+            const prompt = (context?.prompt || promptBeforeProjectStyle(savedImageMetadata)).trim();
             if (!prompt) {
                 message.warning("找不到提示词，无法重试");
                 return;
@@ -188,10 +191,8 @@ export function useCanvasGenerationRetry({
             if (node.type === CanvasNodeType.Image) {
                 try {
                     const runtime = resolveCanvasStyleExecution(nodesRef.current, sourceNode, prompt, generationConfig, "image");
-                    if (runtime) {
-                        mediaPrompt = runtime.prompt;
-                        styleMetadata = { styleProfileJson: runtime.profileJson, styleExecutionPlan: runtime.plan };
-                    }
+                    mediaPrompt = runtime?.prompt ?? prompt;
+                    styleMetadata = { styleProfileJson: runtime?.profileJson, styleExecutionPlan: runtime?.plan };
                 } catch (error) {
                     message.error(getErrorMessage(error, "作品画风与当前模型不兼容"));
                     return;
@@ -308,6 +309,7 @@ export function useCanvasGenerationRetry({
                                           seconds: generationConfig.videoSeconds,
                                           vquality: generationConfig.vquality,
                                           generateAudio: generationConfig.videoGenerateAudio,
+                                          generationParameters: generationConfig.generationParameters,
                                           watermark: generationConfig.videoWatermark,
                                           ...videoGenerationMetadata,
                                           ...styleMetadata,

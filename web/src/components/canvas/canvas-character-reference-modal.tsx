@@ -5,9 +5,16 @@ import type { ReactNode } from "react";
 
 import type { CanvasNodeData } from "@/types/canvas";
 import { DEFAULT_NAMES } from "@/constants/default-names";
+import { CanvasCharacterReferenceNodeContent } from "./canvas-character-reference-node";
+import { isManualCanvasCharacterCard } from "@/lib/canvas/canvas-node-semantics";
 
 export function CanvasCharacterReferenceModal({ node, open, onClose }: { node: CanvasNodeData | null; open: boolean; onClose: () => void }) {
     if (!node) return null;
+    if (isManualCanvasCharacterCard(node)) return (
+        <AppModal open={open} title={node.title} footer={null} onCancel={onClose}>
+            <CanvasCharacterReferenceNodeContent node={node} showFullDetails />
+        </AppModal>
+    );
     const metadata = node.metadata;
     const definition = metadata?.characterDefinition || {};
     const name = metadata?.characterName || node.title || DEFAULT_NAMES.character;

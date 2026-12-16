@@ -524,14 +524,23 @@ for (const [width, height] of [[375, 844], [844, 375], [1440, 900]]) for (const 
         const editor = page.getByRole("dialog");
         await editor.getByRole("tab", { name: "能力与参数", exact: true }).click();
         const layerSwitch = editor.getByRole("switch", { name: "图片拆层支持", exact: true });
+        const generationSwitch = editor.getByRole("switch", { name: "普通生图支持", exact: true });
         expect(await layerSwitch.getAttribute("aria-checked")).toBe("false");
         await layerSwitch.focus();
-        const saved = page.waitForResponse(response => response.url().endsWith("/api/workspace/model-config") && response.request().method() === "PUT");
         await page.keyboard.press("Space");
+        expect(await layerSwitch.getAttribute("aria-checked")).toBe("true");
+        expect(await generationSwitch.getAttribute("aria-checked")).toBe("true");
+        const saved = page.waitForResponse(response => {
+            const request = response.request();
+            if (!response.url().endsWith("/api/workspace/model-config") || request.method() !== "PUT") return false;
+            const image = request.postDataJSON().config.channels[0].modelProfiles.find((profile: { model: string }) => profile.model === "image-a")?.capabilityConfig?.image;
+            return image?.layerDecomposition === true && image.generation === false;
+        });
+        await generationSwitch.click();
         expect(await layerSwitch.getAttribute("aria-checked")).toBe("true");
         expect(await editor.getByRole("button", { name: "生成测试", exact: true }).isDisabled()).toBe(true);
         await editor.getByRole("button", { name: /完\s*成/ }).click();
-        await saved;
+        expect((await saved).ok()).toBe(true);
         await editor.waitFor({ state: "hidden" });
         const state = await page.evaluate(() => {
             const config = (window as any).settingsFixture.config();
@@ -541,11 +550,13 @@ for (const [width, height] of [[375, 844], [844, 375], [1440, 900]]) for (const 
         await imageGroup.getByRole("button", { name: "配置 image-a", exact: true }).click();
         await editor.getByRole("tab", { name: "能力与参数", exact: true }).click();
         expect(await layerSwitch.getAttribute("aria-checked")).toBe("true");
+        expect(await generationSwitch.getAttribute("aria-checked")).toBe("false");
         await layerSwitch.scrollIntoViewIfNeeded();
         expect(await layerSwitch.isVisible()).toBe(true);
         expect(await editor.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
         await page.screenshot({ path: `${screenshotDir}/image-layer-switch-${width}-${dark}.png`, animations: "disabled" });
+        await generationSwitch.click();
         await layerSwitch.click();
         await editor.getByRole("button", { name: /完\s*成/ }).click();
         await editor.waitFor({ state: "hidden" });

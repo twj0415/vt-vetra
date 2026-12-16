@@ -3,11 +3,13 @@ import { nanoid } from "nanoid";
 import { defaultImageCapabilityConfig } from "@/lib/model-capabilities";
 import { modelOptionName } from "@/stores/use-config-store";
 
-import { getNodeSpec } from "@/constants/canvas-nodes";
+import { connectedNodePosition } from "@/lib/canvas/canvas-connected-node-placement";
 import { applyGenerationTaskResultToNodes, applyMaterializedGenerationTaskResultToNodes, generationTaskMode } from "@/lib/canvas/canvas-generation-task-sync";
 import { failedImageBatchChildren, markImageBatchRetrying, reconcileImageBatchRoot, restoreUnsubmittedImageBatchChild } from "@/lib/canvas/canvas-image-batch-retry";
 import { bindMissingCanvasResourceAssets, canvasNodesMissingResourceAssetBinding } from "@/lib/canvas/canvas-node-asset";
 import { createCanvasNode } from "@/lib/canvas/canvas-project-domain";
+import { placeCanvasBatch } from "@/lib/canvas/canvas-layout";
+import type { CanvasBounds } from "@/lib/canvas/canvas-viewport";
 import { getGenerationCount } from "@/lib/canvas/canvas-project-generation";
 import { shouldBlockManualRetry } from "@/lib/generation-error";
 import { canvasNodeFailureExplanation } from "@/lib/canvas/canvas-node-failure";
@@ -100,13 +102,9 @@ export function createImageNodeFromTextSource(input: {
     if (!prompt) return { ok: false, reason: "empty-prompt" };
     const sourceNode = input.nodes.find((item) => item.id === input.sourceId);
     if (!sourceNode) return { ok: false, reason: "missing-source" };
-    const nodeSize = getNodeSpec(CanvasNodeType.Image);
     const imageNode = createCanvasNode(
         CanvasNodeType.Image,
-        {
-            x: sourceNode.position.x + sourceNode.width + 96 + nodeSize.width / 2,
-            y: sourceNode.position.y + sourceNode.height / 2,
-        },
+        sourceNode.position,
         {
             prompt: "@文本1",
             composerContent: "@文本1",
@@ -117,6 +115,7 @@ export function createImageNodeFromTextSource(input: {
             count: getGenerationCount(input.config.canvasImageCount || input.config.count || ""),
         },
     );
+    imageNode.position = connectedNodePosition(input.nodes, sourceNode, imageNode, "source");
     imageNode.title = "图片生成";
     const connection = { id: input.connectionId || nanoid(), fromNodeId: sourceNode.id, toNodeId: imageNode.id };
     const nextNodes = input.nodes.map((item) => (item.id === sourceNode.id ? { ...item, metadata: { ...item.metadata, content: prompt, richText: undefined, prompt, status: NODE_STATUS_SUCCESS } } : item)).concat(imageNode);
@@ -150,6 +149,7 @@ export async function insertCanvasGenerationHistoryTask(input: {
     projectId: string;
     domainProjectId?: string;
     center: Position;
+    view?: CanvasBounds;
     nodes: CanvasNodeData[];
     assets: Asset[];
     persist: (nodes: CanvasNodeData[]) => Promise<void>;
@@ -163,7 +163,7 @@ export async function insertCanvasGenerationHistoryTask(input: {
     const count = mode === "image" ? Math.max(defaultImageCapabilityConfig("openai-image", modelOptionName(input.task.model || "")).fixedOutputs || 1, ...(input.task.outputs || []).map((output) => output.outputIndex + 1)) : 1;
     const insertedNodes: CanvasNodeData[] = [];
     for (let index = 0; index < count; index++) {
-        const node = createCanvasNode(nodeType, { x: input.center.x + (index % 2) * 400, y: input.center.y + Math.floor(index / 2) * 400 }, {
+        const node = createCanvasNode(nodeType, input.center, {
             prompt: input.task.prompt,
             composerContent: input.task.prompt,
             status: "loading",
@@ -194,7 +194,9 @@ export async function insertCanvasGenerationHistoryTask(input: {
         if (input.canContinueWrite && !input.canContinueWrite()) return { node: inserted, nextNodes: [], abandoned: true };
         insertedNodes.push(inserted);
     }
-    const nextNodes = insertedNodes.reduce((nodes, inserted) => rebaseInsertedCanvasNode(nodes, inserted), input.readLiveNodes());
+    const live = input.readLiveNodes();
+    placeCanvasBatch(insertedNodes, live, input.center, input.view);
+    const nextNodes = insertedNodes.reduce((nodes, inserted) => rebaseInsertedCanvasNode(nodes, inserted), live);
     await input.persist(nextNodes);
     return { node: insertedNodes[0], nextNodes, insertedNodes };
 }
@@ -208,6 +210,7 @@ export async function runOwnedCanvasHistoryInsert(input: {
     projectId: string;
     domainProjectId?: string;
     center: Position;
+    view?: CanvasBounds;
     nodes: CanvasNodeData[];
     assets: Asset[];
     persist: (nodes: CanvasNodeData[]) => Promise<void>;

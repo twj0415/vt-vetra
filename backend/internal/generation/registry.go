@@ -56,6 +56,8 @@ func EnsureOfficialProtocolAdapter(ctx context.Context, interfaceType string) co
 
 func OfficialDeclarativeVideoInterface(interfaceType string) (string, bool) {
 	switch strings.TrimSpace(interfaceType) {
+	case "metaso-video":
+		return "秘塔视频", true
 	case string(model.ChannelInterfaceAgnesVideo):
 		return "Agnes", true
 	case string(model.ChannelInterfaceMiniMaxVideo):
@@ -85,6 +87,8 @@ func OfficialDeclarativeVideoInterface(interfaceType string) (string, bool) {
 
 func OfficialDeclarativeImageInterface(interfaceType string) (string, bool) {
 	switch strings.TrimSpace(interfaceType) {
+	case "metaso-h3-image":
+		return "秘塔图片", true
 	case string(model.ChannelInterfaceGeminiImage):
 		return "Gemini Images", true
 	case string(model.ChannelInterfaceOpenAIImage):

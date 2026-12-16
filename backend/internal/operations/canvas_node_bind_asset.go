@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+
+	"infinite-canvas/backend/internal/model"
 )
 
 func registerCanvasNodeBindAsset(r *Registry) {
@@ -26,56 +28,13 @@ func opCanvasNodeBindAsset(ctx *Context, raw json.RawMessage) (any, error) {
 	if strings.TrimSpace(args.CanvasID) == "" || strings.TrimSpace(args.NodeID) == "" || strings.TrimSpace(args.AssetID) == "" || args.ExpectedRevision == nil || *args.ExpectedRevision < 0 {
 		return nil, InvalidArg("invalid_params", "画布、节点、素材和当前版本必填")
 	}
-	// Binding is also an asset read: canvas mode cannot turn a guessed owned ID
-	// into a new authorization. The scope resolver rechecks project membership.
-	if ctx.Caller.Scope != nil {
-		p, _ := json.Marshal(map[string]string{"assetId": args.AssetID})
-		read := assetGetOperation()
-		if err := ctx.Caller.Scope.Allows(&read, p); err != nil {
-			return nil, err
-		}
-	}
-	asset, err := ctx.Domain.OwnedAsset(ctx.UserID, args.AssetID)
+	binding, err := resolveCanvasAsset(ctx, args.AssetID, args.ResourceID)
 	if err != nil {
-		return nil, mapDomainError(err)
+		return nil, err
 	}
-	if asset == nil {
-		return nil, NotFound("asset_not_found", "素材不存在")
-	}
-	ids, err := ReferencedMediaResourceIDs(json.RawMessage(asset.PayloadJSON))
+	doc, err := readCanvasWriteDocument(ctx, args.CanvasID)
 	if err != nil {
-		return nil, InvalidArg("invalid_asset", "素材资源记录无效")
-	}
-	if args.ResourceID == "" {
-		if len(ids) != 1 {
-			return nil, InvalidArg("ambiguous_asset_resource", "素材没有唯一资源，请选择该素材中的 resourceId")
-		}
-		args.ResourceID = ids[0]
-	}
-	if !slices.Contains(ids, args.ResourceID) {
-		return nil, InvalidArg("asset_resource_mismatch", "资源不属于指定素材")
-	}
-	resource, err := ctx.Domain.OwnedReadyResource(ctx.UserID, args.ResourceID)
-	if err != nil {
-		return nil, mapDomainError(err)
-	}
-	if resource == nil {
-		return nil, NotFound("resource_not_found", "素材资源不存在")
-	}
-	kind := asset.Kind
-	if kind != "image" && kind != "video" && kind != "audio" {
-		return nil, InvalidArg("unsupported_asset_kind", "只能绑定图片、视频或音频素材")
-	}
-	if !strings.HasPrefix(strings.ToLower(resource.MimeType), kind+"/") {
-		return nil, InvalidArg("asset_resource_kind_mismatch", "素材类型与资源类型不一致")
-	}
-	canvasRaw, err := ctx.Domain.UserCanvasProject(ctx.UserID, args.CanvasID)
-	if err != nil {
-		return nil, mapDomainError(err)
-	}
-	var doc map[string]any
-	if err := json.Unmarshal(canvasRaw, &doc); err != nil {
-		return nil, AsError(err)
+		return nil, err
 	}
 	revision := canvasRevision(doc)
 	if revision != *args.ExpectedRevision || len(args.WriteBaselines) > 0 {
@@ -91,7 +50,10 @@ func opCanvasNodeBindAsset(ctx *Context, raw json.RawMessage) (any, error) {
 	if node == nil {
 		return nil, NotFound("node_not_found", "节点不属于指定画布")
 	}
-	if node["type"] != kind {
+	if nodeLocked(node) {
+		return nil, PreconditionFailed("node_locked", "节点已锁定", nil)
+	}
+	if node["type"] != binding.asset.Kind {
 		return nil, InvalidArg("node_kind_mismatch", "素材与参考节点类型不一致")
 	}
 	metadata, _ := node["metadata"].(map[string]any)
@@ -102,7 +64,88 @@ func opCanvasNodeBindAsset(ctx *Context, raw json.RawMessage) (any, error) {
 	if taskID, _ := metadata["taskId"].(string); taskID != "" {
 		return nil, PreconditionFailed("node_has_task", "请使用独立参考节点，不覆盖已有任务节点", nil)
 	}
-	metadata["assetId"] = asset.ID
+	binding.apply(metadata)
+	committedRevision, err := commitCanvasEdit(ctx, args.CanvasID, revision, doc)
+	if err != nil {
+		return nil, err
+	}
+	result := map[string]any{"canvasId": args.CanvasID, "nodeId": args.NodeID, "assetId": binding.asset.ID, "resourceId": binding.resource.ID, "node": node, "revision": committedRevision, "referenceBound": true}
+	if revision != *args.ExpectedRevision {
+		result["previousRevision"] = revision
+	}
+	return result, nil
+}
+
+type canvasAssetBinding struct {
+	asset    *model.Asset
+	resource *model.Resource
+}
+
+func resolveCanvasResource(ctx *Context, assetID, resourceID string) (*canvasAssetBinding, error) {
+	if strings.TrimSpace(assetID) == "" {
+		return nil, InvalidArg("invalid_asset", "缺少素材标识")
+	}
+	// Binding is also an asset read: canvas mode cannot turn a guessed owned ID
+	// into a new authorization. The scope resolver rechecks project membership.
+	if ctx.Caller.Scope != nil {
+		p, _ := json.Marshal(map[string]string{"assetId": assetID})
+		read := assetGetOperation()
+		if err := ctx.Caller.Scope.Allows(&read, p); err != nil {
+			return nil, err
+		}
+	}
+	asset, err := ctx.Domain.OwnedAsset(ctx.UserID, assetID)
+	if err != nil {
+		return nil, mapDomainError(err)
+	}
+	if asset == nil {
+		return nil, NotFound("asset_not_found", "素材不存在")
+	}
+	ids, err := ReferencedMediaResourceIDs(json.RawMessage(asset.PayloadJSON))
+	if err != nil {
+		return nil, InvalidArg("invalid_asset", "素材资源记录无效")
+	}
+	if resourceID == "" {
+		if len(ids) != 1 {
+			return nil, InvalidArg("ambiguous_asset_resource", "素材没有唯一资源，请选择该素材中的 resourceId")
+		}
+		resourceID = ids[0]
+	}
+	if !slices.Contains(ids, resourceID) {
+		return nil, InvalidArg("asset_resource_mismatch", "资源不属于指定素材")
+	}
+	resource, err := ctx.Domain.OwnedReadyResource(ctx.UserID, resourceID)
+	if err != nil {
+		return nil, mapDomainError(err)
+	}
+	if resource == nil {
+		return nil, NotFound("resource_not_found", "素材资源不存在")
+	}
+	return &canvasAssetBinding{asset: asset, resource: resource}, nil
+}
+
+func resolveCanvasAsset(ctx *Context, assetID, resourceID string) (*canvasAssetBinding, error) {
+	binding, err := resolveCanvasResource(ctx, assetID, resourceID)
+	if err != nil {
+		return nil, err
+	}
+	return binding, binding.validateMedia()
+}
+
+func (binding *canvasAssetBinding) validateMedia() error {
+	kind := binding.asset.Kind
+	if kind != "image" && kind != "video" && kind != "audio" {
+		return InvalidArg("unsupported_asset_kind", "只能绑定图片、视频或音频素材")
+	}
+	if !strings.HasPrefix(strings.ToLower(binding.resource.MimeType), kind+"/") {
+		return InvalidArg("asset_resource_kind_mismatch", "素材类型与资源类型不一致")
+	}
+	return nil
+}
+
+func (binding *canvasAssetBinding) apply(metadata map[string]any) {
+	resource := binding.resource
+	metadata["assetId"] = binding.asset.ID
 	metadata["storageKey"] = "resource:" + resource.ID
 	metadata["content"] = "/api/resources/" + resource.ID + "/file"
 	metadata["nodeRole"] = "result"
@@ -126,13 +169,4 @@ func opCanvasNodeBindAsset(ctx *Context, raw json.RawMessage) (any, error) {
 	}
 	delete(metadata, "previewContent")
 	delete(metadata, "fileUpload")
-	committedRevision, err := commitCanvasEdit(ctx, args.CanvasID, revision, doc)
-	if err != nil {
-		return nil, err
-	}
-	result := map[string]any{"canvasId": args.CanvasID, "nodeId": args.NodeID, "assetId": asset.ID, "resourceId": resource.ID, "node": node, "revision": committedRevision, "referenceBound": true}
-	if revision != *args.ExpectedRevision {
-		result["previousRevision"] = revision
-	}
-	return result, nil
 }

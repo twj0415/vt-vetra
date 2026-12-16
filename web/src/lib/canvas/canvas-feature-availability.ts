@@ -6,10 +6,10 @@ export const CANVAS_DEVELOPING_LABEL = "正在开发";
 const developingNodeTypes = new Set<CanvasNodeTypeId>([
     CanvasNodeType.MediaConversion,
     CanvasNodeType.Frame,
-    CanvasNodeType.Script,
 ]);
 
 export function getCanvasNodeCreationDisabledReason(type: CanvasNodeTypeId) {
+    if (type === CanvasNodeType.Script) return "请使用文档节点编写剧本";
     return developingNodeTypes.has(type) ? CANVAS_DEVELOPING_LABEL : undefined;
 }
 

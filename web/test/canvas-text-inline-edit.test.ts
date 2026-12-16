@@ -64,12 +64,13 @@ describe("canvas text inline edit and empty card", () => {
 
     test("keeps inline and expanded text editing paths", () => {
         expect(nodeSource).toContain("setIsEditingContent(true)");
-        expect(nodeSource).toMatch(/if \(readOnly \|\| data\.type !== CanvasNodeType\.Text\) return;[\s\S]*setIsEditingContent\(true\)/);
+        expect(nodeSource).toMatch(/if \(viewOnly \|\| data\.type !== CanvasNodeType\.Text\) return;[\s\S]*setIsEditingContent\(true\)/);
         expect(contextMenuSource).toContain('{isText ? <MenuButton icon={<Maximize2 />} label="放大编辑" onClick={() => runAction(onEditText)} /> : null}');
-        expect(projectSource).toContain("onEditText={openTextNodeEditor}");
+        expect(projectSource).toContain("onOpenNode={openNode}");
+        expect(projectSource).toContain('if (action === "text" && (!viewOnly || isCanvasCharacterCard(node))) return openTextNodeEditor(node)');
         expect(projectSource).toMatch(/node.type === CanvasNodeType.Text\)\s*\{\s*setDialogNodeId\(node.id\)/);
         expect(createNodeSource).toContain(
-            "if (type !== CanvasNodeType.Text && type !== CanvasNodeType.Script && type !== CanvasNodeType.BatchTable && type !== CanvasNodeType.Frame && type !== CanvasNodeType.Drawing && type !== CanvasNodeType.MediaConversion) setDialogNodeId(node.id);",
+            "if (type !== CanvasNodeType.Text && type !== CanvasNodeType.BatchTable && type !== CanvasNodeType.Frame && type !== CanvasNodeType.Drawing && type !== CanvasNodeType.MediaConversion) setDialogNodeId(node.id);",
         );
     });
 });

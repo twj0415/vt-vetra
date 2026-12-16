@@ -10,6 +10,14 @@ import { SYSTEM_PROMPT } from "./system-prompt.mjs";
 const serverSource = readFileSync(new URL("./server.mjs", import.meta.url), "utf8");
 
 describe("本轮画布变更", () => {
+    test("图片分镜组记录所有图片和容器，整批只计一次写入", () => {
+        const turn = resetTurnAccumulator(newTurnAccumulator(), 7);
+        const created = [{ id: "shot1" }, { id: "shot2" }, { id: "group" }];
+        collectTurnEffects(turn, "canvas.storyboard_group.create", { revision: 8, created }, "group-op");
+        expect(turnChange(turn)).toEqual({ revisionBefore: 7, revisionAfter: 8,
+            createdNodeIds: ["shot1", "shot2", "group"], updatedNodeIds: [], createdEdgeIds: [], operationIds: ["group-op"] });
+        expect(SYSTEM_PROMPT).toContain("canvas_storyboard_group_create");
+    });
     test("真实素材绑定回执保留改动节点与撤销操作身份", () => {
         const turn = resetTurnAccumulator(newTurnAccumulator(), 7);
         collectTurnEffects(turn, "canvas.node.bind_asset", { revision: 8, nodeId: "reference", referenceBound: true }, "bind-op");

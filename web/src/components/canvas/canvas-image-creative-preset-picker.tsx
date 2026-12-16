@@ -1,15 +1,16 @@
 import { useRef, useState } from "react";
 import { Dropdown, type MenuProps } from "antd";
-import { Clapperboard, ContactRound, Contrast, FastForward, Film, Grid2x2, Grid3x3, Package, PersonStanding, Rewind, Route, ScanFace, Upload } from "lucide-react";
+import { Clapperboard, ContactRound, Contrast, FastForward, Film, Grid2x2, Grid3x3, Images, Leaf, Moon, Package, PersonStanding, Rewind, Route, ScanFace, Shirt, Smile, Upload, ZoomIn } from "lucide-react";
 
 import { IMAGE_PRESET_TOOLS, type ImagePresetToolId } from "@/lib/canvas/image-preset-tools";
 import "./canvas-grid-split-picker.css";
 
 const presetSections = [
     { label: "分镜", items: [["shortStoryboard", Clapperboard], ["blockingStoryboard", Route], ["storyPitchGrid", Grid2x2], ["storyboard25Grid", Film]] },
-    { label: "设定图", items: [["characterFourView", ContactRound], ["characterThreeView", PersonStanding], ["characterFaceThreeView", ScanFace], ["productThreeView", Package]] },
+    { label: "角色", items: [["characterFourView", ContactRound], ["characterThreeView", PersonStanding], ["characterFaceThreeView", ScanFace], ["characterExpressions", Smile], ["characterWardrobe", Shirt]] },
+    { label: "产品", items: [["productThreeView", Package], ["productPoster", Images], ["productDetails", ZoomIn]] },
+    { label: "场景与时间", items: [["dayAndNight", Moon], ["fourSeasons", Leaf], ["projectionBefore", Rewind], ["projectionAfter", FastForward]] },
     { label: "机位与光影", items: [["multiCameraGrid", Grid3x3], ["cinematicLight", Contrast]] },
-    { label: "时间推演", items: [["projectionBefore", Rewind], ["projectionAfter", FastForward]] },
 ] as const;
 
 function imageCreativePresetMenuItems(onSelect: (presetId: ImagePresetToolId) => void): NonNullable<MenuProps["items"]> {

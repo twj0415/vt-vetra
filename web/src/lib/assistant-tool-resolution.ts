@@ -9,7 +9,7 @@ export const isGenerationContextSubmit = (tool: string) => toolKey(tool) === "ge
 
 const MEDIA_TOOLS = new Set(["mediaoverview", "mediainspect", "mediacheck"]);
 // 重试时必然变化的画布版本和幂等键，不属于这一步的身份。
-const RETRY_KEYS = new Set(["expectedRevision", "operationId"]);
+const RETRY_KEYS = new Set(["expectedRevision", "operationId", "opId"]);
 // 媒体重试可以补上第一次缺的资源或版本；改掉已有的值就是另一份素材或另一个版本。
 const MEDIA_FILLABLE_KEYS = new Set(["resourceId", "expectedVersion"]);
 
@@ -20,7 +20,19 @@ export function assistantToolTarget(call: Pick<AgentToolCall, "tool" | "args">):
     if (MEDIA_TOOLS.has(tool)) return `media:${stableJson(args)}`;
     switch (tool) {
         case "canvasnodeupdate":
-            return `update:${String(args.nodeId ?? "")}`;
+            return `update:${stableJson([args.canvasId, args.nodeId, Object.keys(args.patch ?? {}).sort()])}`;
+        case "canvasassetsimport":
+        case "canvasnodesupdate":
+        case "canvasnodesconfigure":
+        case "canvasscriptrowsappend":
+        case "canvasscriptrowremove":
+        case "canvasnodesarrange":
+        case "canvasedgescreate":
+        case "canvascharactersave":
+        case "canvasscriptcreate":
+        case "canvasbatchrowsappend":
+        case "canvasstoryboardgroupcreate":
+            return `${tool}:${stableJson(withoutRetryKeys(args))}`;
         case "canvasscriptrowupdate":
             return typeof args.nodeId === "string" && Array.isArray(args.patches) && args.patches.length
                 ? `rows:${stableJson([args.canvasId, args.nodeId, args.patches])}`
@@ -52,7 +64,11 @@ function stableJson(value: unknown): string {
 }
 
 function withoutRetryKeys(args: Record<string, unknown>) {
-    return Object.fromEntries(Object.entries(args).filter(([key]) => !RETRY_KEYS.has(key)));
+    const target = Object.fromEntries(Object.entries(args).filter(([key]) => !RETRY_KEYS.has(key)));
+    if (target.readView && typeof target.readView === "object") {
+        target.readView = Object.fromEntries(Object.entries(target.readView).filter(([key]) => key !== "expectedRevision"));
+    }
+    return target;
 }
 
 /** 同一素材补上第一次缺的资源或版本后成功；不合并不同素材、片段或已有版本。 */

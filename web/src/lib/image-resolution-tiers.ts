@@ -17,9 +17,9 @@ export function supportsImageResolutionPresets(size: { parameter: string; values
     return size.parameter === "size" && size.values.some((value) => /^\d+x\d+$/i.test(value.trim()));
 }
 
-export function buildImageResolutionOptions(values: string[]) {
+export function buildImageResolutionOptions(values: string[], maxPixels = 8_294_400) {
     return values
-        .map(parseImageResolutionOption)
+        .map(value => parseImageResolutionOption(value, maxPixels))
         .filter((item): item is ImageResolutionOption => Boolean(item))
         .sort((left, right) => {
             const tierDifference = tierOrder.indexOf(left.tier) - tierOrder.indexOf(right.tier);
@@ -54,14 +54,14 @@ export function formatImageResolutionSize(size: string, options: ImageResolution
     return option ? `${option.ratio} · ${option.tier.toUpperCase()}` : size;
 }
 
-function parseImageResolutionOption(value: string): ImageResolutionOption | null {
+function parseImageResolutionOption(value: string, maxPixels = 8_294_400): ImageResolutionOption | null {
     const match = value.trim().toLowerCase().match(/^(\d+)x(\d+)$/);
     if (!match) return null;
     const width = Number(match[1]);
     const height = Number(match[2]);
     if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width <= 0 || height <= 0) return null;
     const pixels = width * height;
-    const tier: ImageResolutionTier | null = pixels <= 2_000_000 ? "1k" : pixels <= 4_300_000 ? "2k" : pixels <= 8_294_400 ? "4k" : null;
+    const tier: ImageResolutionTier | null = pixels <= 2_000_000 ? "1k" : pixels <= 4_300_000 ? "2k" : pixels <= maxPixels ? "4k" : null;
     if (!tier) return null;
     let a = width, b = height;
     while (b) [a, b] = [b, a % b];

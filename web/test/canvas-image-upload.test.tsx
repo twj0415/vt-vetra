@@ -71,7 +71,7 @@ describe("图片上传占位", () => {
         expect(create).toContain("if (!currentNode)");
         expect(create).toContain("fileUpload: undefined");
         const replace = hook.slice(hook.indexOf('const replaceNodeMedia'), hook.indexOf("const pasteSystemClipboard"));
-        expect(replace).toContain("await createFileNode(file, currentNode.position, nodeId, expectedScope, keepSelection)");
+        expect(replace).toContain("await createFileNode(file, currentNode.position, { replaceId: nodeId, expectedScope, keepSelection })");
         expect(create).toContain("original?.metadata?.content");
         expect(read("components/canvas/canvas-upload-modal.tsx")).toContain("onClose();\n            await pendingUpload;");
         expect(read("styles/globals.css")).toContain("prefers-reduced-motion: reduce");
@@ -92,13 +92,13 @@ test("统一识别图片、视频、音频、纯文本文件，不误收 PDF 或
     for (const [name, type, expected] of [
         ["image.png", "image/png", CanvasNodeType.Image], ["video.mp4", "video/mp4", CanvasNodeType.Video],
         ["sound.ogg", "audio/ogg", CanvasNodeType.Audio], ["sound.wav", "", CanvasNodeType.Audio],
-        ["note.md", "", CanvasNodeType.Text], ["note.txt", "text/plain", CanvasNodeType.Text],
+        ["note.md", "", CanvasNodeType.Markdown], ["note.txt", "text/plain", CanvasNodeType.Text],
         ["document.pdf", "application/pdf", null], ["document.docx", "", null],
     ] as const) expect(uploadNodeType({ name, type })).toBe(expected);
 });
 
 test("音频与文本在传输前就有独立占位，可重试且不带模型生成状态", async () => {
-    for (const [name, type, expected] of [["voice.mp3", "audio/mpeg", CanvasNodeType.Audio], ["note.md", "text/markdown", CanvasNodeType.Text]] as const) {
+    for (const [name, type, expected] of [["voice.mp3", "audio/mpeg", CanvasNodeType.Audio], ["note.md", "text/markdown", CanvasNodeType.Markdown]] as const) {
         const node = await createFileUploadPlaceholder("file", new File(["content"], name, { type }), { x: 0, y: 0 });
         expect(node.type).toBe(expected);
         expect(node.metadata?.fileUpload).toBe("uploading");

@@ -9,6 +9,7 @@ import { getCanvasNodesBounds, viewportAtScale, viewportForBounds, type CanvasVi
 import { shouldRefreshCanvasVirtualization } from "@/lib/canvas/canvas-viewport-render-sync";
 import { CanvasNodeType, type CanvasNodeData, type ContextMenuState, type Position, type ViewportTransform } from "@/types/canvas";
 import { useCanvasViewportTransition } from "./use-canvas-viewport-transition";
+import { canvasSafeArea, canvasViewBounds, viewportForNewNodes } from "./canvas-viewport-safe-area";
 
 type UseCanvasViewportControllerOptions = {
     containerRef: { current: HTMLDivElement | null };
@@ -79,11 +80,53 @@ export function useCanvasViewportController({
         return { left: occlusion.left, width: Math.max(1, size.width - occlusion.left - occlusion.right) };
     }, [containerRef, size.width]);
 
+    const safeArea = useCallback(() => canvasSafeArea({
+        canvasWidth: containerRef.current?.clientWidth || size.width,
+        canvasHeight: containerRef.current?.clientHeight || size.height,
+        occlusion: measureCanvasOcclusion(containerRef.current),
+    }), [containerRef, size]);
+
+    const getCanvasView = useCallback(() => canvasViewBounds(safeArea(), viewportRef.current), [safeArea, viewportRef]);
+    const interaction = useRef(0);
+    useEffect(() => {
+        const record = (event: Event) => {
+            if (event.target instanceof Node && containerRef.current?.contains(event.target)) interaction.current++;
+        };
+        document.addEventListener("pointerdown", record, true);
+        document.addEventListener("keydown", record, true);
+        document.addEventListener("wheel", record, true);
+        return () => {
+            document.removeEventListener("pointerdown", record, true);
+            document.removeEventListener("keydown", record, true);
+            document.removeEventListener("wheel", record, true);
+        };
+    }, [containerRef]);
+
+    const captureView = useCallback(() => {
+        const version = interaction.current;
+        const { x, y, k } = viewportRef.current;
+        const container = containerRef.current;
+        return {
+            bounds: getCanvasView(),
+            stillCurrent: () => Boolean(container && container === containerRef.current && interaction.current === version
+                && !container.dataset.canvasViewportInteracting && !document.hidden
+                && !container.querySelector("input:focus, textarea:focus, [contenteditable=true]:focus")
+                && !document.querySelector('[role="dialog"][aria-modal="true"]:not([aria-hidden="true"])')
+                && viewportRef.current.x === x && viewportRef.current.y === y && viewportRef.current.k === k),
+        };
+    }, [containerRef, getCanvasView, viewportRef]);
     const getCanvasCenter = useCallback(() => {
-        const rect = containerRef.current?.getBoundingClientRect();
-        const frame = visibleFrame();
-        return screenToCanvas((rect?.left || 0) + frame.left + frame.width / 2, (rect?.top || 0) + (rect?.height || size.height) / 2);
-    }, [containerRef, screenToCanvas, size.height, visibleFrame]);
+        const view = getCanvasView();
+        return { x: (view.left + view.right) / 2, y: (view.top + view.bottom) / 2 };
+    }, [getCanvasView]);
+
+    const revealNewNodes = useCallback((targets: CanvasNodeData[]) => {
+        const previous = viewportRef.current;
+        const next = viewportForNewNodes(targets, safeArea(), previous);
+        if (!next) return;
+        transitionViewportTo(next);
+        return () => transitionViewportTo(previous);
+    }, [safeArea, transitionViewportTo, viewportRef]);
 
     const focusNodesInView = useCallback((targetNodes: CanvasNodeData[], maxScale = 1) => {
         const bounds = getCanvasNodesBounds(targetNodes);
@@ -95,6 +138,19 @@ export function useCanvasViewportController({
         return true;
     }, [setContextMenu, size.height, transitionViewportTo, visibleFrame]);
 
+    const beforeFocus = useRef<{ nodeId: string; viewport: ViewportTransform } | null>(null);
+    const focusNodeContent = useCallback((node: CanvasNodeData) => {
+        const previous = beforeFocus.current?.nodeId === node.id ? beforeFocus.current.viewport : viewportRef.current;
+        if (focusNodesInView([node], 2)) beforeFocus.current = { nodeId: node.id, viewport: previous };
+    }, [focusNodesInView, viewportRef]);
+    const restoreNodeFocus = useCallback(() => {
+        const previous = beforeFocus.current;
+        beforeFocus.current = null;
+        if (!previous || !selectedNodeIdsRef.current.has(previous.nodeId)) return false;
+        transitionViewportTo(previous.viewport);
+        return true;
+    }, [selectedNodeIdsRef, transitionViewportTo]);
+
     const fitCanvasContent = useCallback(() => {
         const nodes = nodesRef.current;
         return focusNodesInView(nodes.filter((node) => !isHiddenBatchChild(node, nodes) && !isNodeHiddenByCollapsedFrame(node, nodes)));
@@ -104,6 +160,22 @@ export function useCanvasViewportController({
         const nodes = nodesRef.current;
         return focusNodesInView(nodes.filter((node) => selectedNodeIdsRef.current.has(node.id) && !isHiddenBatchChild(node, nodes) && !isNodeHiddenByCollapsedFrame(node, nodes)), 1.25);
     }, [focusNodesInView, nodesRef, selectedNodeIdsRef]);
+
+    const fitArrangement = useCallback((targets: CanvasNodeData[]) => {
+        const bounds = getCanvasNodesBounds(targets);
+        if (!bounds) return;
+        const frame = visibleFrame();
+        const { x, y, k } = viewportRef.current;
+        // 打组、创建副本等操作只在越界时调整视角。
+        const padding = 48;
+        const toolbarSpace = 90;
+        const dockSpace = 46;
+        if (bounds.left * k + x >= frame.left + padding && bounds.right * k + x <= frame.left + frame.width - padding
+            && bounds.top * k + y >= toolbarSpace + padding && bounds.bottom * k + y <= size.height - dockSpace - padding) return;
+        const available = { width: frame.width, height: Math.max(1, size.height - toolbarSpace - dockSpace) };
+        const next = viewportForBounds(bounds, available, { padding, maxScale: k });
+        transitionViewportTo({ ...next, x: next.x + frame.left, y: next.y + toolbarSpace });
+    }, [size.height, transitionViewportTo, viewportRef, visibleFrame]);
 
     const handleCanvasDoubleClick = useCallback((event: MouseEvent<HTMLDivElement>) => {
         event.preventDefault();
@@ -146,6 +218,7 @@ export function useCanvasViewportController({
     }, [nodesRef, selectFocusedNode, setDialogNodeId, setToolbarNodeId, size.height, transitionViewportTo, viewportRef, visibleFrame]);
 
     const setZoomScale = useCallback((scale: number) => {
+        beforeFocus.current = null;
         cancelViewportTransition();
         const next = viewportAtScale(viewportRef.current, size, scale);
         previewViewport(next);
@@ -162,6 +235,7 @@ export function useCanvasViewportController({
     }, [size, transitionViewportTo, viewportRef]);
 
     const handleViewportChange = useCallback((next: ViewportTransform) => {
+        beforeFocus.current = null;
         cancelViewportTransition();
         commitViewport(next);
         setContextMenu(null);
@@ -178,11 +252,17 @@ export function useCanvasViewportController({
     }, [cancelViewportTransition, setViewport, viewportRef]);
 
     return {
+        captureView,
+        focusNodeContent,
+        restoreNodeFocus,
+        fitArrangement,
         fitCanvasContent,
         fitCanvasSelection,
         focusCanvasImageNode,
         focusCanvasNode,
         getCanvasCenter,
+        getCanvasView,
+        revealNewNodes,
         handleCanvasDoubleClick,
         handleViewportChange,
         handleViewportPreviewChange,

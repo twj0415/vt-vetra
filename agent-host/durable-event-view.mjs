@@ -53,7 +53,7 @@ function publicMessage(message, context) {
 // This is a disposable display projection of official entries, not another
 // transcript. Entry and content indexes retain the SDK's order and identity.
 // Terminal projections retain thinking locations only; text is loaded on demand.
-export function createDurableContentView({ after, before = Infinity, skillName } = {}) {
+export function createDurableContentView({ after, before = Infinity, skillName, liveThinking = true } = {}) {
   const context = { skillName };
   const entries = new Map(), states = new Map();
   let pending = null, generation = 0;
@@ -76,7 +76,7 @@ export function createDurableContentView({ after, before = Infinity, skillName }
         if (!block) return;
         const id = `${prefix}:${index}`;
         if (block.type === 'text' && block.text) output.push({ type: 'text', id, text: block.text });
-        if (block.type === 'thinking' && block.text.trim()) {
+        if (block.type === 'thinking' && (terminal || liveThinking) && block.text.trim()) {
           output.push(terminal
             ? { type: 'thinking', id, length: block.text.trim().length }
             : { type: 'thinking', id, text: block.text.slice(-THINKING_TAIL) });
@@ -104,6 +104,7 @@ export function createDurableContentView({ after, before = Infinity, skillName }
       generation++;
       pending = publicMessage(event.message, context);
     } else if (event.type === 'message_update') {
+      if (!liveThinking && event.changes?.every(change => change.type.startsWith('thinking_'))) return null;
       for (const change of event.changes || []) {
         if (change.type === 'message') { pending = publicMessage(change.message, context); continue; }
         if (!pending) pending = { role: 'assistant', content: [] };

@@ -1,6 +1,7 @@
 // Model-facing reads only. The Go canvas and write/CAS payloads stay intact.
 const MAX_BYTES = 40000;
 const MAX_ITEMS = 50;
+const MAX_TEXT = 8000;
 const pointer = parts => parts.length ? '/' + parts.map(p => String(p).replace(/~/g, '~0').replace(/\//g, '~1')).join('/') : '';
 const bytes = value => Buffer.byteLength(JSON.stringify(value), 'utf8');
 const noisy = new Set(['taskFailureDiagnostics', 'generationFailureDiagnostics']);
@@ -62,15 +63,26 @@ export const CANVAS_READ_VIEW_SCHEMA = {
   type: 'object', additionalProperties: false,
   description: '只读分页。默认返回节点与连线紧凑视图；complete=false 的字段通过 nodeId + fieldPath 读取原文。每页核对 revision，后续页带 expectedRevision；不改变业务画布。',
   properties: {
-    section: { type: 'string', enum: ['nodes', 'connections', 'canvas'] },
+    section: { type: 'string', enum: ['nodes', 'connections', 'canvas', 'layout'], description: 'layout 仅返回节点名称、类型、分组归属、位置和尺寸，适合批量排版和查找组内成员。' },
     nodeId: { type: 'string', description: '按真实节点 ID 定位；可搭配 fieldPath 读取完整字段' },
     fieldPath: { type: 'string', description: 'JSON Pointer，例如 /metadata/prompt、/metadata/taskFailureDiagnostics；相对于指定节点或 section=canvas 的画布' },
     offset: { type: 'integer', minimum: 0, description: '数组或对象字段分页起点' },
-    limit: { type: 'integer', minimum: 1, maximum: MAX_ITEMS },
+    limit: { type: 'integer', minimum: 1, maximum: MAX_ITEMS, description: '仅用于记录条数，最多 50 条。读取正文时省略。' },
+    textLength: { type: 'integer', minimum: 1, maximum: MAX_TEXT, description: '原文字符数，默认 8000。首次读取正文只需 nodeId 和 fieldPath。' },
     textOffset: { type: 'integer', minimum: 0, description: '长字符串原文字符起点，沿 nextTextOffset 续读' },
     expectedRevision: { type: 'integer', minimum: 0 },
   },
 };
+
+// SDK validates after prepareArguments. Repair an unambiguous legacy character
+// count before it can be rejected as an oversized record page.
+export function prepareCanvasRead(args) {
+  const view = args?.readView;
+  if (!view?.fieldPath || view.textOffset === undefined || view.textLength !== undefined ||
+      !Number.isSafeInteger(view.limit) || view.limit <= MAX_ITEMS || view.limit > MAX_TEXT) return args;
+  const { limit, ...rest } = view;
+  return { ...args, readView: { ...rest, textLength: limit } };
+}
 
 export function canvasReadView(data, request = {}) {
   if (!request || typeof request !== 'object' || Array.isArray(request)) throw Error('invalid_canvas_read_view');
@@ -78,7 +90,8 @@ export function canvasReadView(data, request = {}) {
   for (const key of ['offset', 'textOffset', 'expectedRevision', 'limit']) {
     if (request[key] !== undefined && (!Number.isSafeInteger(request[key]) || request[key] < (key === 'limit' ? 1 : 0))) throw Error('invalid_canvas_read_view');
   }
-  if (request.limit > MAX_ITEMS || (request.section !== undefined && !['nodes', 'connections', 'canvas'].includes(request.section))) throw Error('invalid_canvas_read_view');
+  if (request.limit > MAX_ITEMS || (request.section !== undefined && !CANVAS_READ_VIEW_SCHEMA.properties.section.enum.includes(request.section))) throw Error('invalid_canvas_read_view');
+  if (request.textLength !== undefined && (!Number.isSafeInteger(request.textLength) || request.textLength < 1 || request.textLength > MAX_TEXT || !request.fieldPath)) throw Error('invalid_canvas_read_view');
   if (request.nodeId !== undefined && typeof request.nodeId !== 'string' || request.fieldPath !== undefined && typeof request.fieldPath !== 'string') throw Error('invalid_canvas_read_view');
   const doc = data?.result?.canvas;
   if (!doc || typeof doc !== 'object' || Array.isArray(doc)) throw Error('invalid_canvas_read_result');
@@ -106,7 +119,17 @@ export function canvasReadView(data, request = {}) {
   const page = (values, budget, transform, offset = request.offset ?? 0, overflow) =>
     readPage(request, values, budget, transform, offset, overflow);
   let output;
-  if (request.nodeId || request.fieldPath !== undefined || request.section === 'canvas') {
+  if (request.section === 'layout') {
+    if (request.nodeId || request.fieldPath !== undefined || request.textOffset !== undefined) throw Error('invalid_canvas_read_view');
+    const result = page(nodes, 30000, node => ({
+      id: node.id, type: node.type, title: typeof node.title === 'string' ? node.title.slice(0, 120) : undefined,
+      parentId: node.parentId, position: { x: node.position?.x, y: node.position?.y }, width: node.width, height: node.height,
+      locked: node.metadata?.locked === true || undefined, collapsed: node.metadata?.frame?.collapsed === true || undefined,
+      workflowKind: typeof node.metadata?.workflowKind === 'string' ? node.metadata.workflowKind.slice(0, 64) : undefined,
+    }));
+    output = { canvasId: base.canvasId, canvas: { revision, nodes: result.items },
+      readView: { section: 'layout', ...result.page, complete: result.page.recordsComplete } };
+  } else if (request.nodeId || request.fieldPath !== undefined || request.section === 'canvas') {
     let selected = request.nodeId ? nodes.find(node => node?.id === request.nodeId) : doc;
     if (!selected) throw Error('canvas_read_node_missing');
     const parts = request.fieldPath === undefined || request.fieldPath === '' ? [] : request.fieldPath.split('/').slice(1).map(p => p.replace(/~1/g, '/').replace(/~0/g, '~'));
@@ -118,12 +141,14 @@ export function canvasReadView(data, request = {}) {
     let value, pagination;
     if (typeof selected === 'string') {
       const offset = request.textOffset ?? 0;
-      value = selected.slice(offset, offset + 8000);
+      value = selected.slice(offset, offset + (request.textLength ?? MAX_TEXT));
       while (bytes(value) > 30000) value = value.slice(0, Math.floor(value.length * 0.8));
       // UTF-8 can use four bytes per character, safely below official 50KiB.
       const next = offset + value.length;
       pagination = { textOffset: offset, characters: selected.length, recordsComplete: next >= selected.length,
         ...(next < selected.length ? { nextTextOffset: next } : {}) };
+    } else if (request.textLength !== undefined) {
+      throw Error('canvas_read_text_expected: 非字符串字段请用 offset 和 limit 分页');
     } else if (selected && typeof selected === 'object' && request.fieldPath !== undefined) {
       const entries = Array.isArray(selected) ? selected.map((v, i) => [i, v]) : Object.entries(selected);
       const result = page(entries, 30000, ([key, value]) => ({ key, value: compact(value, [...parts, key]) }), request.offset ?? 0,

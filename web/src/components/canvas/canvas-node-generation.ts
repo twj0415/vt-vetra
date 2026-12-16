@@ -12,6 +12,7 @@ import { getNodeResourceKind } from "@/lib/canvas/node-registry";
 import { mediaConversionSourceFingerprint } from "@/lib/media-conversion/contracts";
 import { resolveCanvasDrawingReference } from "@/lib/canvas/canvas-drawing-reference";
 import { compileCharacterReferencePrompt } from "@/lib/canvas/canvas-character-reference";
+import { isManualCanvasCharacterCard } from "@/lib/canvas/canvas-node-semantics";
 import { nodeReferenceImage } from "@/lib/canvas/canvas-project-generation";
 import { isCanvasWorkflowProvider } from "@/lib/canvas/canvas-workflow";
 import { audioFileExtension } from "@/lib/character-voice-formats";
@@ -116,7 +117,7 @@ export function buildNodeGenerationContext(nodeId: string, nodes: CanvasNodeData
 
     const isStoryboardMedia = sourceNode?.type === CanvasNodeType.Image || sourceNode?.type === CanvasNodeType.Video;
     const basePrompt = isStoryboardMedia && storyboardInputs.length ? removeTrailingInputBlocks(prompt, storyboardInputs) : prompt;
-    const textInputs = connectedInputs.filter((input) => input.type === "text");
+    const textInputs = connectedInputs.filter((input) => input.text);
     const characterReferences = connectedInputs.map((input) => input.character).filter((item): item is CharacterGenerationReference => Boolean(item));
     const upstreamText = textInputs
         .map((input) => input.text)
@@ -213,6 +214,7 @@ function buildComposerGenerationContext(
     const selectedInputs: NodeGenerationInput[] = [];
     const labelByNodeId = new Map<string, string>();
     const textBlocks: string[] = [];
+    const describedImages = new Set<string>();
     const counts = { image: 0, drawing: 0, video: 0, audio: 0, text: 0, character: 0 };
     let hasToken = false;
     let lastIndex = 0;
@@ -242,6 +244,10 @@ function buildComposerGenerationContext(
                 labelByNodeId.set(input.nodeId, label);
                 if (input.type === "text") textBlocks.push(`【${label}】\n${input.text || ""}`);
                 else selectedInputs.push(input);
+            }
+            if (input.image && input.text && !describedImages.has(input.nodeId)) {
+                textBlocks.push(`【${label}】\n${input.text}`);
+                describedImages.add(input.nodeId);
             }
             const media = input.image || input.video || input.audio;
             if (preserveMediaBindings && match[1] && media && (input.type === "image" || input.type === "video" || input.type === "audio")) {
@@ -426,6 +432,13 @@ function buildGenerationInputs(resourceNodes: CanvasNodeData[], nodes: CanvasNod
     return resourceNodes.flatMap((node): NodeGenerationInput[] => {
         const character = readCharacterReference(node);
         if (character) return [{ nodeId: node.id, type: "character" as const, title: node.title, character }];
+        if (isManualCanvasCharacterCard(node)) {
+            const text = compileCharacterReferencePrompt(node.title, node.metadata?.characterDefinition || {});
+            const image = node.metadata?.characterImage;
+            return image
+                ? [{ nodeId: node.id, type: "image", title: node.title, text, image: { id: node.id, name: node.title, type: image.mimeType, dataUrl: "", storageKey: image.storageKey } }]
+                : [{ nodeId: node.id, type: "text", title: node.title, text }];
+        }
         const image = readReferenceImage(node, nodes, connections);
         // sourceKind 只是「标签用绘图N而不是参考图N」的覆盖开关，不是来源全集。
         // 调色节点在下游就是一张普通参考图，按 image 标签即正确。

@@ -1,8 +1,10 @@
 package handler
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -30,18 +32,87 @@ const (
 
 // assistantReference 是界面明确引用、并由后端校验归属后的资源。
 type assistantReference struct {
-	Kind string `json:"kind"`
-	ID   string `json:"id"`
+	Kind       string `json:"kind"`
+	ID         string `json:"id"`
+	assetLabel assistantReferenceLabel
+}
+
+// 仅展示用。名称取自发送时已校验的工作区记录，不随节点改名、删除而改变。
+type assistantReferenceLabel struct {
+	Token       string `json:"token"`
+	Title       string `json:"title"`
+	Kind        string `json:"kind"`
+	MemberCount *int   `json:"memberCount,omitempty"`
+}
+
+var assistantMentionPattern = regexp.MustCompile(`@\[(node|asset):([^\]\s]+)\]`)
+
+func assistantReferenceLabels(canvas json.RawMessage, selected []string, refs []assistantReference, message string) ([]assistantReferenceLabel, error) {
+	wanted := make(map[string]bool)
+	for _, id := range selected {
+		wanted[id] = true
+	}
+	for _, match := range assistantMentionPattern.FindAllStringSubmatch(message, -1) {
+		if match[1] == "node" {
+			wanted[match[2]] = true
+		}
+	}
+	var labels []assistantReferenceLabel
+	for _, ref := range refs {
+		if ref.assetLabel.Token != "" && strings.Contains(message, ref.assetLabel.Token) {
+			labels = append(labels, ref.assetLabel)
+		}
+	}
+	if len(wanted) == 0 {
+		return labels, nil
+	}
+	var doc struct {
+		Nodes []struct {
+			ID, Type, Title, ParentID string
+		} `json:"nodes"`
+	}
+	if err := json.Unmarshal(canvas, &doc); err != nil {
+		return nil, errors.New("画布内容无法解析")
+	}
+	counts := make(map[string]int)
+	for _, node := range doc.Nodes {
+		if node.ParentID != "" {
+			counts[node.ParentID]++
+		}
+	}
+	for index, node := range doc.Nodes {
+		if !wanted[node.ID] {
+			continue
+		}
+		delete(wanted, node.ID)
+		title := strings.TrimSpace(node.Title)
+		if title == "" {
+			title = fmt.Sprintf("节点 %d", index+1)
+		}
+		label := assistantReferenceLabel{Token: "@[node:" + node.ID + "]", Title: title, Kind: node.Type}
+		if node.Type == "frame" {
+			count := counts[node.ID]
+			label.MemberCount = &count
+		}
+		labels = append(labels, label)
+	}
+	for _, id := range selected {
+		if id == "" || wanted[id] {
+			return nil, app.BadAuthRequest("选中的对象不属于当前画布: " + id)
+		}
+	}
+	return labels, nil
 }
 
 // normalizeAssistantReferences 校验界面请求的额外引用确实属于当前用户。
 // 对话入口用严格模式：任何一项非法都整轮拒绝，避免界面以为授权生效了却没有。
 func normalizeAssistantReferences(svc *app.Service, userID string, items []assistantReference) ([]assistantReference, error) {
+	return normalizeGenerationReferences(svc, userID, items, assistantMaxReferences)
+}
+
+func normalizeGenerationReferences(svc *app.Service, userID string, items []assistantReference, limit int) ([]assistantReference, error) {
 	if len(items) == 0 {
 		return nil, nil
-	}
-	if len(items) > assistantMaxReferences {
-		return nil, fmt.Errorf("一次对话最多引用 %d 个资源", assistantMaxReferences)
 	}
 	seen := map[string]bool{}
 	out := make([]assistantReference, 0, len(items))
@@ -55,10 +126,20 @@ func normalizeAssistantReferences(svc *app.Service, userID string, items []assis
 		if seen[key] {
 			continue
 		}
+		// chat 和 steer 都会从附件补入引用，同一资源只占一个名额。
+		if len(out) >= limit {
+			return nil, fmt.Errorf("一次对话最多引用 %d 个资源", limit)
+		}
+		ref := assistantReference{Kind: kind, ID: id}
 		switch kind {
 		case "asset":
-			if _, err := svc.UserAsset(userID, id); err != nil {
+			raw, err := svc.UserAsset(userID, id)
+			if err != nil {
 				return nil, errors.New("引用的素材不存在或不属于当前工作区")
+			}
+			var asset struct{ Kind, Title string }
+			if json.Unmarshal(raw, &asset) == nil && asset.Title != "" {
+				ref.assetLabel = assistantReferenceLabel{Token: "@[asset:" + id + "]", Title: asset.Title, Kind: asset.Kind}
 			}
 		case "canvas":
 			if _, err := svc.UserCanvasProject(userID, id); err != nil {
@@ -68,7 +149,7 @@ func normalizeAssistantReferences(svc *app.Service, userID string, items []assis
 			return nil, errors.New("不支持的引用类型: " + kind)
 		}
 		seen[key] = true
-		out = append(out, assistantReference{Kind: kind, ID: id})
+		out = append(out, ref)
 	}
 	return out, nil
 }

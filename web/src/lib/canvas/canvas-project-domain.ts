@@ -2,11 +2,11 @@ import { NODE_DEFAULT_SIZE, getNodeSpec } from "@/constants/canvas-nodes";
 import { PromptTemplateOperation } from "@/lib/prompts";
 import { STORYBOARD_HEADER_HEIGHT, STORYBOARD_ROW_HEIGHT, storyboardTableHeight } from "@/lib/canvas/canvas-storyboard-layout";
 import { normalizeStoryboardAssetBindings } from "@/lib/canvas/canvas-storyboard-assets";
-import { bindingForConnectedNode, storyboardComposerContent, storyboardRowReferenceNodeIds } from "@/lib/canvas/canvas-storyboard-materializer";
+import { bindingForConnectedNode } from "@/lib/canvas/canvas-storyboard-materializer";
 import type { CanvasImageAngleParams } from "@/components/canvas/canvas-node-angle-dialog";
 import type { NodeGenerationInput } from "@/components/canvas/canvas-node-generation";
-import { isFrameNode } from "@/lib/canvas/canvas-frame";
-import { nodeSizeFromRatio } from "@/lib/canvas/canvas-node-size";
+import { isFrameNode, removeReferenceGroupMembers, withFrameParent } from "@/lib/canvas/canvas-frame";
+import { fitNodeSize, hasFixedMediaSize, nodeSizeFromRatio } from "@/lib/canvas/canvas-node-size";
 import { canvasNodeResourceId } from "@/lib/canvas/canvas-resource-id";
 import { canvasNodeMentionToken, canvasResourceMentionToken, type CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
 import { getNodeDefinition } from "@/lib/canvas/node-registry";
@@ -22,6 +22,11 @@ export function createCanvasNode(type: CanvasNodeTypeId, position: Position, met
     if (!spec) throw new Error(`未注册的画布节点类型：${type}`);
     const id = `${type}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     const now = new Date().toISOString();
+    const media = type === CanvasNodeType.Image || type === CanvasNodeType.Video;
+    const size = media && metadata?.naturalWidth && metadata.naturalHeight
+        ? fitNodeSize(metadata.naturalWidth, metadata.naturalHeight)
+        : media && metadata?.size ? nodeSizeFromRatio(metadata.size) : null;
+    const { width, height } = size ?? spec;
 
     return normalizeCanvasMediaNodeSemantics({
         id,
@@ -30,11 +35,11 @@ export function createCanvasNode(type: CanvasNodeTypeId, position: Position, met
         createdAt: now,
         updatedAt: now,
         position: {
-            x: position.x - spec.width / 2,
-            y: position.y - spec.height / 2,
+            x: position.x - width / 2,
+            y: position.y - height / 2,
         },
-        width: spec.width,
-        height: spec.height,
+        width,
+        height,
         metadata: type === CanvasNodeType.Script
             ? { ...spec.metadata, ...metadata, storyboard: metadata?.storyboard || { rows: [1, 2, 3].map((shotNumber) => createStoryboardRow(shotNumber)), visibleColumns: ["shotNumber", "durationSeconds", "videoMotionPrompt", "dialogue", "assets"], referenceNodeIds: [] } }
             : { ...spec.metadata, ...metadata, ...(type === CanvasNodeType.Drawing ? { drawingId: metadata?.drawingId || `${id}-document` } : {}) },
@@ -189,8 +194,7 @@ export function applyNodeConfigPatch(node: CanvasNodeData, patch: Partial<Canvas
     const safePatch = patch || {};
     const nextPatch = resetGenerationParamsOnModelSwitch(node, safePatch);
     const next = { ...node, metadata: { ...node.metadata, ...nextPatch } };
-    const spec = node.type === CanvasNodeType.Video ? NODE_DEFAULT_SIZE[CanvasNodeType.Video] : NODE_DEFAULT_SIZE[CanvasNodeType.Image];
-    const size = typeof safePatch.size === "string" && !node.metadata?.content ? nodeSizeFromRatio(safePatch.size, spec.width, spec.height) : null;
+    const size = typeof safePatch.size === "string" && !node.metadata?.content && !hasFixedMediaSize(node) ? nodeSizeFromRatio(safePatch.size) : null;
     return size && (node.type === CanvasNodeType.Image || node.type === CanvasNodeType.Video) ? { ...next, ...size, position: { x: node.position.x + node.width / 2 - size.width / 2, y: node.position.y + node.height / 2 - size.height / 2 } } : next;
 }
 
@@ -249,14 +253,8 @@ export function attachNodeToStoryboardRow(nodes: CanvasNodeData[], connection: P
     const linkedNode = nodes.find((node) => node.id === linkedNodeId);
     const scriptNode = nodes.find((node) => node.id === scriptNodeId && node.type === CanvasNodeType.Script);
     if (!scriptNodeId || !linkedNode || !scriptNode) return nodes;
-    const row = rowId ? scriptNode.metadata?.storyboard?.rows.find((item) => item.id === rowId) : undefined;
-    const videoPrompt = row ? (row.videoMotionPrompt || row.plotDescription).trim() : "";
-    const videoComposerContent = row ? storyboardComposerContent(videoPrompt, storyboardRowReferenceNodeIds(scriptNode, row, nodes, [], false), nodes) : "";
-
+    // 关联只改镜头的指向。已有生成器的标题、输入和参数由用户显式同步。
     return nodes.map((node) => {
-        if (row && node.id === linkedNode.id && scriptNodeId === connection.fromNodeId && node.type === CanvasNodeType.Video) {
-            return { ...node, title: `镜头 ${row.shotNumber} · 视频`, metadata: { ...node.metadata, prompt: videoPrompt, composerContent: videoComposerContent, ...storyboardPromptTemplateMetadata(row, "video"), workflowKind: "shot" as const, workflowTitle: `镜头 ${row.shotNumber} 视频`, shotIndex: row.shotNumber, generationMode: "video" as const, videoEditOperation: node.metadata?.videoEditOperation || "text_to_video", seconds: String(row.durationSeconds) } };
-        }
         if (node.id !== scriptNodeId || node.type !== CanvasNodeType.Script) return node;
         const storyboard = node.metadata?.storyboard;
         const binding = bindingForConnectedNode(linkedNode);
@@ -265,6 +263,7 @@ export function attachNodeToStoryboardRow(nodes: CanvasNodeData[], connection: P
             metadata: {
                 ...node.metadata,
                 storyboard: {
+                    ...storyboard,
                     rows: (storyboard?.rows || []).map((item) => item.id !== rowId ? item : scriptNodeId === connection.fromNodeId
                         ? { ...item, imageNodeId: linkedNode.type === CanvasNodeType.Image ? linkedNode.id : item.imageNodeId, videoNodeId: linkedNode.type === CanvasNodeType.Video ? linkedNode.id : item.videoNodeId }
                         : binding && !(item.assetBindings || []).some((candidate) => candidate.nodeId === linkedNode.id)
@@ -430,7 +429,8 @@ export function removeCanvasNodes(nodes: CanvasNodeData[], requestedIds: Set<str
     });
     const remainingNodes = nodes.filter((node) => !removedIds.has(node.id));
     const nextNodes = remainingNodes.map((node) => {
-        const detached = node.parentId && removedIds.has(node.parentId) ? { ...node, parentId: undefined } : node;
+        const detached = node.parentId && removedIds.has(node.parentId)
+            ? withFrameParent(node) : removeReferenceGroupMembers(node, removedIds);
         const storyboard = detached.metadata?.storyboard;
         const cleaned = storyboard
             ? {

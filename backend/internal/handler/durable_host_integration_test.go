@@ -1,8 +1,12 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"image"
+	"image/png"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -15,6 +19,44 @@ func TestDurableActualHostRestartsAgainstRealGoTurnAndUndo(t *testing.T) {
 	env := newAssistantTestEnv(t, nil)
 	const turnID = "112233aabbccdd44"
 	env.beginTurn(t, turnID, assistantTurnInput(nil, nil))
+	runCanvasHostProbe(t, env, turnID, nil, 3, 2)
+}
+
+func TestDurableActualHostImportsSixImagesInOneWrite(t *testing.T) {
+	env := newAssistantTestEnv(t, nil)
+	const turnID = "112233aabbccdd55"
+	owner, err := env.service.LocalWorkspaceOwner()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var attachments []map[string]string
+	var references []assistantReference
+	for i := 1; i <= 6; i++ {
+		var data bytes.Buffer
+		if err := png.Encode(&data, image.NewRGBA(image.Rect(0, 0, 16+i, 12))); err != nil {
+			t.Fatal(err)
+		}
+		name := fmt.Sprintf("image-%d.png", i)
+		resource, err := env.service.UploadResourceFile(owner.ID, name, int64(data.Len()), "image", 16+i, 12, 0, bytes.NewReader(data.Bytes()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		assetID := fmt.Sprintf("asset-%d", i)
+		url := "/api/resources/" + resource.ID + "/file"
+		asset, _ := json.Marshal(map[string]any{"id": assetID, "kind": "image", "title": name, "coverUrl": url, "tags": []string{},
+			"data": map[string]any{"storageKey": "resource:" + resource.ID, "dataUrl": url, "width": 16 + i, "height": 12, "bytes": data.Len(), "mimeType": "image/png"}})
+		if _, err := env.service.UpsertUserAsset(owner.ID, asset); err != nil {
+			t.Fatal(err)
+		}
+		references = append(references, assistantReference{Kind: "asset", ID: assetID})
+		attachments = append(attachments, map[string]string{"assetId": assetID, "resourceId": resource.ID, "kind": "image", "name": name})
+	}
+	env.beginTurn(t, turnID, assistantTurnInput(nil, references))
+	runCanvasHostProbe(t, env, turnID, attachments, 7, 0)
+}
+
+func runCanvasHostProbe(t *testing.T, env *assistantTestEnv, turnID string, attachments []map[string]string, nodeCount, edgeCount int) {
+	t.Helper()
 	backend := httptest.NewServer(env.router)
 	defer backend.Close()
 	root, err := filepath.Abs("../../..")
@@ -22,7 +64,7 @@ func TestDurableActualHostRestartsAgainstRealGoTurnAndUndo(t *testing.T) {
 		t.Fatal(err)
 	}
 	directory := t.TempDir()
-	config, err := json.Marshal(map[string]any{"root": root, "directory": directory, "backend": backend.URL + "/api", "canvasId": env.canvasID, "turnId": turnID, "hostToken": assistantTestHostToken})
+	config, err := json.Marshal(map[string]any{"root": root, "directory": directory, "backend": backend.URL + "/api", "canvasId": env.canvasID, "turnId": turnID, "hostToken": assistantTestHostToken, "attachments": attachments})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,6 +77,8 @@ func TestDurableActualHostRestartsAgainstRealGoTurnAndUndo(t *testing.T) {
 	command := exec.CommandContext(ctx, "node", filepath.Join(root, "agent-host/test-support/durable-go-host-probe.mjs"), configPath)
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("real Durable host/Go probe failed: %v\n%s", err, output)
+	} else if len(output) > 0 {
+		t.Logf("%s", output)
 	}
 	owner, err := env.service.LocalWorkspaceOwner()
 	if err != nil {
@@ -51,7 +95,7 @@ func TestDurableActualHostRestartsAgainstRealGoTurnAndUndo(t *testing.T) {
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		t.Fatal(err)
 	}
-	if len(doc.Nodes) != 3 || len(doc.Connections) != 2 {
+	if len(doc.Nodes) != nodeCount || len(doc.Connections) != edgeCount {
 		t.Fatalf("duplicate/missing effects: %s", raw)
 	}
 	if _, err := env.service.UndoAssistantTurn(owner.ID, env.canvasID, turnID); err != nil {

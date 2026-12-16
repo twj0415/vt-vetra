@@ -1,6 +1,6 @@
 import { applyStyleExecutionPlan, createStyleProfileSnapshot, parseStyleProfile, resolveStyleExecutionPlan, serializeStyleProfile, type StyleExecutionPlan, type StyleProfileSnapshot } from "@/lib/canvas/style-profile";
 import { logicalModelIDForConfig, resolveModelRequestConfig, type AiConfig } from "@/stores/use-config-store";
-import type { CanvasNodeData } from "@/types/canvas";
+import type { CanvasNodeData, CanvasNodeMetadata } from "@/types/canvas";
 
 export type CanvasStyleExecutionRuntime = {
     profile: StyleProfileSnapshot;
@@ -8,6 +8,16 @@ export type CanvasStyleExecutionRuntime = {
     plan: StyleExecutionPlan;
     prompt: string;
 };
+
+/** 仅移除上次执行计划追加的完整后缀，保留原有技能、参考图和编辑指令。 */
+export function promptBeforeProjectStyle(metadata?: CanvasNodeMetadata) {
+    const prompt = metadata?.prompt?.trim() || "";
+    const plan = metadata?.styleExecutionPlan;
+    if (!plan?.prompt?.trim()) return prompt;
+    const suffix = applyStyleExecutionPlan("", plan);
+    if (prompt === suffix) return "";
+    return prompt.endsWith(`\n\n${suffix}`) ? prompt.slice(0, -suffix.length).trimEnd() : prompt;
+}
 
 export function resolveCanvasStyleExecution(nodes: CanvasNodeData[], sourceNode: CanvasNodeData | undefined, prompt: string, config: AiConfig, mode: "image" | "video"): CanvasStyleExecutionRuntime | null {
     const styleNode = nodes.find((node) => node.metadata?.workflowKind === "styleboard");

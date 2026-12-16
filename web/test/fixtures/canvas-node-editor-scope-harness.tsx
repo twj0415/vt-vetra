@@ -82,7 +82,7 @@ function createHarnessQueryClient() {
 function Harness() {
     const [canvasId, setCanvasId] = useState("canvas-a");
     const [, setTick] = useState(0);
-    const [nodes, setNodesState] = useState<CanvasNodeData[]>([imageNode()]);
+    const [nodes, setNodesState] = useState<CanvasNodeData[]>([imageNode(), { ...imageNode(), id: "node-2" }]);
     const nodesRef = useRef(nodes);
     nodesRef.current = nodes;
 
@@ -121,6 +121,7 @@ function Harness() {
                 <button type="button" onClick={() => harnessWindow.__editorHarness!.switchCanvas()}>switch-canvas</button>
                 <button type="button" onClick={() => editor.handleConfigNodeChange("node-1", { assetCategory: "character" })}>set-category</button>
                 <button type="button" onClick={() => void editor.saveNodeAsset(nodesRef.current[0]!)}>save-asset</button>
+                <button type="button" disabled={editor.savingSelection} onClick={() => void editor.saveSelectionAssets(nodesRef.current)}>save-selection</button>
             </div>
             <main style={{ padding: 48 }}>
                 <p data-testid="canvas-id">{canvasId}</p>

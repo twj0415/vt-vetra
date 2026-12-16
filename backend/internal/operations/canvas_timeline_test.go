@@ -46,6 +46,16 @@ func (d *timelineDomain) CommitUserCanvasDocument(user, id string, revision int6
 	return canvas.UserDataSummary{Revision: revision + 1}, d.doc, nil
 }
 
+func TestTimelineRejectsNewSubtitleWithSameSources(t *testing.T) {
+	d := &timelineDomain{doc: json.RawMessage(`{"id":"canvas","revision":5,"nodes":[],"timeline":{"version":2,"tracks":[],"clips":[{"kind":"subtitle","text":"new"}]}}`)}
+	ctx := &Context{UserID: "owner", Domain: d, WriteBaselineKeys: []string{}}
+	before := map[string]any{"timeline": map[string]any{"version": 2, "tracks": []any{}, "clips": []any{}}}
+	params, _ := json.Marshal(map[string]any{"canvasId": "canvas", "expectedRevision": 4, "writeBaselines": canvasWriteBaselines(before), "timeline": before["timeline"]})
+	if _, err := opCanvasTimelineUpdate(ctx, params); err == nil || AsError(err).Reason != "revision_conflict" || d.commits != 0 {
+		t.Fatalf("subtitle overwritten: %v", err)
+	}
+}
+
 func TestTimelineUpdatePreservesOtherFieldsAndRejectsUnauthorizedSources(t *testing.T) {
 	initial := json.RawMessage(`{"id":"canvas","revision":4,"title":"unchanged","nodes":[{"id":"node","type":"video","metadata":{"resourceId":"media","assetId":"asset","custom":"keep"}}],"connections":[],"viewport":{"x":13},"plugin":{"arbitrary":"preserved"}}`)
 	d := &timelineDomain{doc: initial}

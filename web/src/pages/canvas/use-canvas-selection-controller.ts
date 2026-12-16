@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type Dispatch, type MouseEven
 
 import { applyCanvasNodeDragPreview, applyCanvasNodeSelectionPreview, applyCanvasSelectionPreview } from "@/lib/canvas/canvas-live-viewport";
 import { calculateNodeAlignment, createNodeAlignmentContext, sameStringSet, type NodeAlignmentContext } from "@/lib/canvas/canvas-project-domain";
-import { applyFrameDrop, buildCanvasFrameDropIndex, findFrameDropTargetFromIndex, getFrameChildIds, isFrameNode } from "@/lib/canvas/canvas-frame";
+import { applyFrameDrop, buildCanvasFrameDropIndex, findFrameDropTargetFromIndex, getFrameChildIds, isCanvasGroup, isFrameNode } from "@/lib/canvas/canvas-frame";
 import { applyCanvasSelectionStrategy, canvasSelectionHitsBounds, createCanvasSelectionBounds, createCanvasSelectionSpatialIndexCache, resolveCanvasSelectionHitMode, resolveCanvasSelectionPreviewDelta, resolveCanvasSelectionStrategy } from "@/lib/canvas/canvas-selection";
 import { canvasNodeBounds } from "@/lib/canvas/canvas-spatial-index";
 import type { CanvasNodeData, Position, SelectionBox, ViewportTransform } from "@/types/canvas";
@@ -31,6 +31,7 @@ type UseCanvasSelectionControllerOptions = {
 
 type DragState = {
     isDraggingNode: boolean;
+    locked?: boolean;
     hasMoved: boolean;
     openPanelOnClick: boolean;
     startX: number;
@@ -97,6 +98,7 @@ export function useCanvasSelectionController({
     const selectionGestureRef = useRef<SelectionGestureState>({ phase: "idle" });
     const nodeDraggingRef = useRef(false);
     const dragRef = useRef<DragState>({ ...EMPTY_DRAG_STATE });
+    const suppressClickRef = useRef(false);
     const frameDropIndexRef = useRef(buildCanvasFrameDropIndex([]));
     const draggedNodesRef = useRef<CanvasNodeData[]>([]);
     const [selectionBox, setSelectionBox] = useState<SelectionBox | null>(null);
@@ -138,7 +140,7 @@ export function useCanvasSelectionController({
     const handleCanvasMouseDown = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
         cancelPendingConnectionCreate();
         onCanvasSelectionStart();
-        if (event.button !== 0) return;
+        if (event.button !== 0 || dragRef.current.isDraggingNode) return;
         const world = screenToCanvas(event.clientX, event.clientY);
         const strategy = resolveCanvasSelectionStrategy(event);
         const initialSelection = new Set(selectedNodeIdsRef.current);
@@ -158,7 +160,7 @@ export function useCanvasSelectionController({
 
     const handleNodeMouseDown = useCallback((event: ReactMouseEvent | ReactPointerEvent, nodeId: string) => {
         event.stopPropagation();
-        if (event.button !== 0) return;
+        if (event.button !== 0 || dragRef.current.isDraggingNode) return;
         if (onBatchConnectionTarget?.(event, nodeId)) return;
         // Paint order is session-local UI state. Update it once at the start
         // of a real node interaction so dragging also survives deselection.
@@ -188,9 +190,10 @@ export function useCanvasSelectionController({
         }
 
         const clickedNode = currentNodes.find((node) => node.id === nodeId);
+        const rename = event.target instanceof Element && event.target.closest("[data-canvas-rename]");
+        const openPanelOnClick = !isSelectionModifier && !rename;
         if (clickedNode?.metadata?.locked) {
-            dragRef.current = { ...EMPTY_DRAG_STATE };
-            onNodeClick(clickedNode);
+            dragRef.current = { ...EMPTY_DRAG_STATE, locked: true, isDraggingNode: true, openPanelOnClick, startX: event.clientX, startY: event.clientY, draggedNodeIds: [nodeId] };
             return;
         }
 
@@ -210,18 +213,11 @@ export function useCanvasSelectionController({
         draggedNodesRef.current = currentNodes.filter((node) => dragIds.has(node.id) && !node.metadata?.locked);
         const draggedRenderNodeIds = initialSelectedNodes.map((item) => item.id);
         const draggedRenderNodeIdSet = new Set(draggedRenderNodeIds);
-        dragRef.current = { isDraggingNode: true, hasMoved: false, openPanelOnClick: !isMultiSelectClick, startX: event.clientX, startY: event.clientY, draggedNodeIds, draggedRenderNodeIds, draggedRenderNodeIdSet, initialSelectedNodes };
-        historyPausedRef.current = true;
-        nodeDraggingRef.current = true;
+        dragRef.current = { isDraggingNode: true, hasMoved: false, openPanelOnClick, startX: event.clientX, startY: event.clientY, draggedNodeIds, draggedRenderNodeIds, draggedRenderNodeIdSet, initialSelectedNodes };
         pendingNodeDragRef.current = { x: 0, y: 0 };
         alignmentContextRef.current = createNodeAlignmentContext(currentNodes, initialSelectedNodes);
         lastFrameDropCheckRef.current = 0;
-        setIsNodeDragging(true);
-        if (containerRef.current) containerRef.current.dataset.canvasNodeDragging = "true";
-        setAlignmentGuides({});
-        setDragPreview({ x: 0, y: 0, nodeIds: draggedRenderNodeIdSet });
-        applyCanvasNodeDragPreview(containerRef.current, { x: 0, y: 0, nodeIds: draggedRenderNodeIdSet });
-    }, [containerRef, historyPausedRef, nodesRef, onBatchConnectionTarget, onNodeBringToFront, onNodeClick, onNodeInteractionStart, selectedNodeIdsRef, setSelectedConnectionId, setSelectedNodeIds]);
+    }, [nodesRef, onBatchConnectionTarget, onNodeBringToFront, onNodeInteractionStart, selectedNodeIdsRef, setSelectedConnectionId, setSelectedNodeIds]);
 
     const finishNodeDrag = useCallback((clientX?: number, clientY?: number) => {
         if (dragFrameRef.current) {
@@ -229,28 +225,30 @@ export function useCanvasSelectionController({
             dragFrameRef.current = null;
         }
         if (!dragRef.current.isDraggingNode) return;
-        const shouldOpenPanelOnClick = dragRef.current.openPanelOnClick;
-        const wasClick = shouldOpenPanelOnClick && !dragRef.current.hasMoved && dragRef.current.draggedNodeIds.length === 1;
+        const cancelled = clientX == null || clientY == null;
+        const moved = dragRef.current.hasMoved || (!cancelled && (Math.abs(clientX - dragRef.current.startX) > 3 || Math.abs(clientY - dragRef.current.startY) > 3));
+        suppressClickRef.current = cancelled || moved;
+        const wasClick = !cancelled && !moved && dragRef.current.openPanelOnClick && dragRef.current.draggedNodeIds.length === 1;
         const clickedNodeId = dragRef.current.draggedNodeIds[0];
         const currentViewport = viewportRef.current;
         const rawOffset = { x: clientX == null ? 0 : (clientX - dragRef.current.startX) / currentViewport.k, y: clientY == null ? 0 : (clientY - dragRef.current.startY) / currentViewport.k };
         const initialPositions = dragRef.current.initialSelectedNodes;
         const initialById = new Map(initialPositions.map((item) => [item.id, item]));
         const alignedOffset = calculateNodeAlignment(alignmentContextRef.current, rawOffset, 7 / currentViewport.k).offset;
-        const { x: dx, y: dy } = snapToGrid
+        const { x: dx, y: dy } = snapToGrid && initialPositions.length
             ? snapCanvasOffsetToGrid(alignedOffset, initialPositions[0], 16)
             : alignedOffset;
 
-        historyPausedRef.current = false;
+        if (nodeDraggingRef.current) historyPausedRef.current = false;
         nodeDraggingRef.current = false;
         applyCanvasNodeDragPreview(containerRef.current, null);
         delete containerRef.current?.dataset.canvasNodeDragging;
         setIsNodeDragging(false);
         setDragPreview(null);
         setAlignmentGuides({});
-        if (dragRef.current.hasMoved) {
+        if (!cancelled && moved && !dragRef.current.locked) {
             const draggedNodeIds = new Set(dragRef.current.draggedNodeIds);
-            const positioned = clientX == null || clientY == null ? nodesRef.current : nodesRef.current.map((node) => {
+            const positioned = nodesRef.current.map((node) => {
                 const initial = initialById.get(node.id);
                 return initial ? { ...node, position: { x: initial.x + dx, y: initial.y + dy } } : node;
             });
@@ -270,13 +268,23 @@ export function useCanvasSelectionController({
             const clickedNode = nodesRef.current.find((node) => node.id === clickedNodeId);
             if (clickedNode) onNodeClick(clickedNode);
         }
-    }, [historyPausedRef, nodesRef, onLinkedFolderDrop, onNodeClick, onNodeDragEnd, setNodes, snapToGrid, viewportRef]);
+    }, [containerRef, historyPausedRef, nodesRef, onLinkedFolderDrop, onNodeClick, onNodeDragEnd, setNodes, snapToGrid, viewportRef]);
 
     const handleNodeDragMove = useCallback((event: MouseEvent | PointerEvent) => {
         if (!dragRef.current.isDraggingNode) return;
         const currentViewport = viewportRef.current;
         pendingNodeDragRef.current = { x: (event.clientX - dragRef.current.startX) / currentViewport.k, y: (event.clientY - dragRef.current.startY) / currentViewport.k };
-        if (Math.abs(event.clientX - dragRef.current.startX) > 3 || Math.abs(event.clientY - dragRef.current.startY) > 3) dragRef.current.hasMoved = true;
+        if (!dragRef.current.hasMoved) {
+            if (Math.abs(event.clientX - dragRef.current.startX) <= 3 && Math.abs(event.clientY - dragRef.current.startY) <= 3) return;
+            dragRef.current.hasMoved = true;
+            if (dragRef.current.locked) return;
+            historyPausedRef.current = true;
+            nodeDraggingRef.current = true;
+            setIsNodeDragging(true);
+            setDragPreview({ x: 0, y: 0, nodeIds: dragRef.current.draggedRenderNodeIdSet });
+            applyCanvasNodeDragPreview(containerRef.current, { x: 0, y: 0, nodeIds: dragRef.current.draggedRenderNodeIdSet });
+        }
+        if (dragRef.current.locked) return;
         if (dragFrameRef.current) return;
         dragFrameRef.current = requestAnimationFrame(() => {
             const aligned = calculateNodeAlignment(alignmentContextRef.current, pendingNodeDragRef.current, 7 / viewportRef.current.k);
@@ -297,7 +305,7 @@ export function useCanvasSelectionController({
             setAlignmentGuides((current) => current.vertical === nextGuides.vertical && current.horizontal === nextGuides.horizontal ? current : nextGuides);
             dragFrameRef.current = null;
         });
-    }, [containerRef, viewportRef]);
+    }, [containerRef, historyPausedRef, viewportRef]);
 
     const updateSelectionPreview = useCallback((world: Position, commit: boolean) => {
         let gesture = selectionGestureRef.current;
@@ -318,10 +326,16 @@ export function useCanvasSelectionController({
         selectionGestureRef.current = { phase: "selecting", initialSelection: gesture.initialSelection, selection };
         applyCanvasSelectionPreview(containerRef.current, selection);
         const queryBounds = { ...bounds, right: Math.max(bounds.right, bounds.left + 0.01), bottom: Math.max(bounds.bottom, bounds.top + 0.01) };
-        const hitNodeIds = new Set(selectionSpatialIndexCacheRef.current
+        const hits = selectionSpatialIndexCacheRef.current
             .get(nodesRef.current)
             .query(queryBounds)
-            .filter((node) => canvasSelectionHitsBounds(queryBounds, canvasNodeBounds(node), selection.hitMode))
+            .filter((node) => canvasSelectionHitsBounds(queryBounds, canvasNodeBounds(node), selection.hitMode));
+        // 框选穿过分组背景时只选成员，完整框住分组时按一个整体操作。
+        const groups = new Set(hits.filter((node) => isCanvasGroup(node)
+            && (node.metadata?.frame?.collapsed || canvasSelectionHitsBounds(queryBounds, canvasNodeBounds(node), "contain")))
+            .map((node) => node.id));
+        const hitNodeIds = new Set(hits
+            .filter((node) => isCanvasGroup(node) ? groups.has(node.id) : !node.parentId || !groups.has(node.parentId))
             .map((node) => node.id));
         applyCanvasNodeSelectionPreview(containerRef.current, resolveCanvasSelectionPreviewDelta(gesture.initialSelection, hitNodeIds, selection.strategy));
         if (!commit) return true;
@@ -378,6 +392,19 @@ export function useCanvasSelectionController({
             gestureHandlersRef.current.finishNodeDrag();
             gestureHandlersRef.current.cancelSelectionBox();
         };
+        const cancelDrag = (event: KeyboardEvent) => {
+            if (event.key !== "Escape" || !dragRef.current.isDraggingNode) return;
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            cancel();
+        };
+        // 捕获指针后，松手仍会向原按钮派发 click，拖动和取消都必须吞掉这一次点击。
+        const resetClick = () => { suppressClickRef.current = false; };
+        const suppressClick = (event: MouseEvent) => {
+            if (!suppressClickRef.current || !event.detail || !(event.target instanceof Node) || !containerRef.current?.contains(event.target)) return;
+            event.preventDefault();
+            event.stopImmediatePropagation();
+        };
         const onMouseMove = (event: MouseEvent) => gestureHandlersRef.current.handleNodeDragMove(event);
         const onPointerMove = (event: PointerEvent) => gestureHandlersRef.current.handlePointerMove(event);
         window.addEventListener("mousemove", onMouseMove);
@@ -386,6 +413,10 @@ export function useCanvasSelectionController({
         window.addEventListener("pointerup", handlePointerUp);
         window.addEventListener("pointercancel", cancel);
         window.addEventListener("blur", cancel);
+        window.addEventListener("keydown", cancelDrag, true);
+        window.addEventListener("pointerdown", resetClick, true);
+        window.addEventListener("click", suppressClick, true);
+        window.addEventListener("dblclick", suppressClick, true);
         return () => {
             if (dragFrameRef.current) cancelAnimationFrame(dragFrameRef.current);
             if (selectionFrameRef.current) cancelAnimationFrame(selectionFrameRef.current);
@@ -397,6 +428,10 @@ export function useCanvasSelectionController({
             window.removeEventListener("pointerup", handlePointerUp);
             window.removeEventListener("pointercancel", cancel);
             window.removeEventListener("blur", cancel);
+            window.removeEventListener("keydown", cancelDrag, true);
+            window.removeEventListener("pointerdown", resetClick, true);
+            window.removeEventListener("click", suppressClick, true);
+            window.removeEventListener("dblclick", suppressClick, true);
         };
     }, [containerRef]);
 

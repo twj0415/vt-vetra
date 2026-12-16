@@ -67,13 +67,13 @@ export function parseImageDimensions(value: string) {
     return { width: Number(match[1]), height: Number(match[2]) };
 }
 
-export function validateImageSize(width: number, height: number, requireStepAlignment = true) {
+export function validateImageSize(width: number, height: number, requireStepAlignment = true, maxPixels?: number) {
     if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0) throw new Error("图像尺寸必须是正整数，例如 1024x1024");
-    if (requireStepAlignment && (width % IMAGE_SIZE_STEP !== 0 || height % IMAGE_SIZE_STEP !== 0)) throw new Error("图像尺寸的宽高必须是 16 的倍数，请调整尺寸");
-    if (Math.max(width, height) > IMAGE_MAX_EDGE) throw new Error("图像尺寸最长边不能超过 3840px，请调整尺寸");
+    if (!maxPixels && requireStepAlignment && (width % IMAGE_SIZE_STEP !== 0 || height % IMAGE_SIZE_STEP !== 0)) throw new Error("图像尺寸的宽高必须是 16 的倍数，请调整尺寸");
+    if (!maxPixels && Math.max(width, height) > IMAGE_MAX_EDGE) throw new Error("图像尺寸最长边不能超过 3840px，请调整尺寸");
     if (Math.max(width, height) / Math.min(width, height) > IMAGE_MAX_RATIO) throw new Error("图像宽高比不能超过 3:1，请调整尺寸");
     const pixels = width * height;
-    if (pixels < IMAGE_MIN_PIXELS || pixels > IMAGE_MAX_PIXELS) throw new Error("图像总像素需在 655360 到 8294400 之间，请调整尺寸");
+    if (pixels < IMAGE_MIN_PIXELS || pixels > (maxPixels || IMAGE_MAX_PIXELS)) throw new Error(`图像总像素需在 655360 到 ${maxPixels || IMAGE_MAX_PIXELS} 之间，请调整尺寸`);
 }
 
 export function resolveRequestSize(quality: string | undefined, size: string) {
@@ -114,8 +114,8 @@ export function resolveImageRequestSize(profile: ImageCapabilityConfig, quality:
     }
     const dimensions = parseImageDimensions(request.value);
     // 模型声明的精确预设（如 1920x1080）不应被自定义尺寸的 16 像素对齐规则拒绝。
-    if (request.parameter === "size" && dimensions && profile.size.values.includes(request.value)) {
-        validateImageSize(dimensions.width, dimensions.height, false);
+    if (request.parameter === "size" && dimensions && (profile.size.maxPixels || profile.size.values.includes(request.value))) {
+        validateImageSize(dimensions.width, dimensions.height, false, profile.size.maxPixels);
         return request;
     }
     const value = request.parameter === "size" ? resolveRequestSize(quality, request.value) : resolveAspectRatio(request.value);

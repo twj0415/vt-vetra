@@ -3,13 +3,40 @@ import { isGptImageGifModel } from "@/lib/image-animation";
 import { seedreamImageCapability, seedreamProtocolFamily } from "@/lib/seedream-image";
 import type { ImageResolutionOption, ImageResolutionTier } from "@/lib/image-resolution-tiers";
 import { videoPromptLimits } from "@/lib/video-prompt-limits";
+import type { AudioCapabilityConfig } from "@/lib/audio-generation";
 
 export type ModelCapabilityConfig = {
     version: number;
+    parameters?: Record<string, GenerationParameter>;
     text?: TextCapabilityConfig;
     image?: ImageCapabilityConfig;
     video?: VideoCapabilityConfig;
+    audio?: AudioCapabilityConfig;
 };
+
+export type GenerationParameter = {
+    label: string;
+    type: "boolean" | "integer" | "select" | "string";
+    enabled?: boolean;
+    default?: string | number | boolean;
+    choices?: Record<string, string>;
+    min?: number;
+    max?: number;
+    when?: Record<string, string[]>;
+};
+
+// The plugin also serves API clients. Only expose the options used by the
+// creation and canvas workflows, including when reading older saved profiles.
+export function creationParameters(protocol: ModelProtocol | undefined, parameters?: ModelCapabilityConfig["parameters"]) {
+    if (!parameters) return undefined;
+    if (protocol === "metaso-video") {
+        return Object.fromEntries(Object.entries(parameters).filter(([name]) => ["mode", "source_task_id", "generate_tail_frame"].includes(name)));
+    }
+    if (protocol === "metaso-h3-image") {
+        return Object.fromEntries(Object.entries(parameters).filter(([name]) => name === "output_format"));
+    }
+    return parameters;
+}
 
 export const DEFAULT_CONTEXT_WINDOW = 128000;
 export const DEFAULT_MAX_OUTPUT_TOKENS = 16384;
@@ -61,6 +88,7 @@ export type ImageCapabilityConfig = {
         values: string[];
         default: string;
         allowCustom: boolean;
+        maxPixels?: number;
         presets?: ImageResolutionOption[];
     };
     quality: {
@@ -78,6 +106,9 @@ export type ImageCapabilityConfig = {
 };
 
 export type VideoCapabilityConfig = {
+    maxDurationByResolution?: Record<string, number>;
+    mixedFrameReferences?: boolean;
+    lastFrameOnly?: boolean;
     references: {
         promptMaxChars: number;
         promptMaxUtf16Units?: number;
@@ -350,6 +381,18 @@ export function sanitizeServerVideoCapability(value: unknown): VideoCapabilityCo
         if (typeof object.durationSupported !== "boolean") return null;
         video.durationSupported = object.durationSupported;
     }
+    for (const flag of ["mixedFrameReferences", "lastFrameOnly"] as const) {
+        if (typeof object[flag] === "boolean") video[flag] = object[flag];
+    }
+    const limits = catalogObject(object.maxDurationByResolution);
+    if (limits) {
+        video.maxDurationByResolution = {};
+        for (const [resolution, value] of Object.entries(limits)) {
+            const limit = catalogWholeNumber(value);
+            if (!resolutions.includes(resolution) || !limit || limit < 1 || limit > 3600) return null;
+            video.maxDurationByResolution[resolution] = limit;
+        }
+    }
     return video;
 }
 
@@ -422,6 +465,15 @@ export function imageGenerationEnabled(config?: ModelCapabilityConfig, protocol?
 }
 
 export function defaultImageCapabilityConfig(protocol?: ModelProtocol, model = ""): ImageCapabilityConfig {
+    if (protocol === "metaso-h3-image") {
+        return {
+            references: { promptMaxChars: 32000, maxImages: 0, maxImageBytes: 30 * 1024 * 1024, maskSupported: false },
+            size: { parameter: "size", values: ["1024x1024"], default: "1024x1024", allowCustom: true },
+            quality: { supported: false, values: [], default: "auto" },
+            transparentBackground: { supported: false, default: false },
+            responseFormat: { supported: false }, outputFormat: { supported: false }, maxOutputs: 1,
+        };
+    }
     if (protocol === "302-qwen-image-layered") {
         return {
             generation: false,
@@ -723,7 +775,7 @@ export function modelCapabilityConfigFor(
     const separator = model.indexOf("::");
     const channelId = separator >= 0 ? model.slice(0, separator) : "";
     const modelName = separator >= 0 ? model.slice(separator + 2) : model;
-    const channel = config.channels.find((item) => item.id === channelId) || config.channels.find((item) => item.models.includes(modelName));
+    const channel = channelId ? config.channels.find((item) => item.id === channelId) : config.channels.find((item) => item.models.includes(modelName));
     // Older desktop config migrations can leave two entries for the same model:
     // a legacy operation-only array followed by the real capability object. The
     // first-match lookup silently selected the malformed legacy entry, so video
@@ -770,7 +822,7 @@ export function modelCapabilityConfigFor(
               };
           })()
         : fallback.image;
-    return { ...fallback, ...capabilityConfig, text, image, video };
+    return { ...fallback, ...capabilityConfig, text, image, video, parameters: creationParameters(protocol, capabilityConfig.parameters) };
 }
 
 export function isSeedance2Family(protocol: ModelProtocol | undefined, modelName: string) {
@@ -1407,6 +1459,7 @@ function imagePresetTierForSelection(profile: ImageCapabilityConfig, size: strin
 export function normalizeImageSizeSetting(profile: ImageCapabilityConfig, value?: string) {
     if (profile.size.parameter === "none") return "auto";
     const candidate = value?.trim() || profile.size.default;
+    if (profile.size.maxPixels && !/^\d+x\d+$/.test(candidate)) return profile.size.default;
     if (profile.size.allowCustom || profile.size.values.includes(candidate)) return candidate;
     return profile.size.default || profile.size.values[0] || "auto";
 }
@@ -1420,10 +1473,13 @@ export function imageSizeRequest(profile: ImageCapabilityConfig, value?: string)
 }
 
 export function normalizeVideoValue(profile: VideoCapabilityConfig, value: { seconds?: string; ratio?: string; resolution?: string }) {
-    const duration = profile.duration.selection === "enum" ? ((profile.duration.values || []).includes(Number(value.seconds)) ? Number(value.seconds) : profile.duration.default) : normalizeRangeDuration(profile, Number(value.seconds));
+    let duration = profile.duration.selection === "enum" ? ((profile.duration.values || []).includes(Number(value.seconds)) ? Number(value.seconds) : profile.duration.default) : normalizeRangeDuration(profile, Number(value.seconds));
     const ratio = resolveVideoRatioValue(profile, value.ratio);
     // 前端状态历史上保存过 `720`，而能力配置和供应商通常使用 `720p`；统一按能力中的原始值返回，避免被误判为不支持。
     const resolution = resolveVideoResolutionValue(profile, value.resolution);
+    if (profile.maxDurationByResolution?.[resolution] && duration > profile.maxDurationByResolution[resolution]) {
+        duration = videoDurationOptions(profile, resolution).at(-1) ?? profile.duration.default;
+    }
     return { seconds: String(duration), ratio, resolution };
 }
 
@@ -1466,16 +1522,25 @@ function normalizeRangeDuration(profile: VideoCapabilityConfig, value: number) {
     return min + Math.min(maxStep, Math.max(0, Math.round((clamped - min) / step))) * step;
 }
 
-export function videoDurationOptions(profile: VideoCapabilityConfig) {
+export function videoDurationOptions(profile: VideoCapabilityConfig, resolution?: string): number[] {
+    const limit = resolution && profile.maxDurationByResolution?.[resolveVideoResolutionValue(profile, resolution)];
+    if (limit) return videoDurationOptions(profile).filter((seconds) => seconds <= limit);
     if (profile.duration.selection === "enum") return profile.duration.values || [];
-	if (profile.duration.continuous) return [profile.duration.fractionalMin || profile.duration.min || .92,...Array.from({length:15},(_,i)=>i+1)];
+    if (profile.duration.continuous) {
+        const min = profile.duration.fractionalMin ?? profile.duration.min ?? 0.92;
+        const max = profile.duration.max ?? min;
+        const first = Math.floor(min) + 1;
+        return [min, ...Array.from({ length: Math.floor(max) - first + 1 }, (_, index) => first + index)];
+    }
     const min = profile.duration.min || 1;
     const max = profile.duration.max || min;
     const step = profile.duration.step || 1;
     return Array.from({ length: Math.floor((max - min) / step) + 1 }, (_, index) => min + index * step);
 }
 
-export function videoDurationAllowed(profile: VideoCapabilityConfig, value: number) {
+export function videoDurationAllowed(profile: VideoCapabilityConfig, value: number, resolution?: string) {
+    const limit = resolution && profile.maxDurationByResolution?.[resolveVideoResolutionValue(profile, resolution)];
+    if (limit && value > limit) return false;
     if (value === -1) return (profile.duration.values || []).includes(-1);
     if (profile.duration.selection === "enum") return (profile.duration.values || []).includes(value);
     const min = profile.duration.continuous ? profile.duration.fractionalMin || profile.duration.min || .92 : profile.duration.min || 1;

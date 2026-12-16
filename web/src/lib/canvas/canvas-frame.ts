@@ -1,8 +1,12 @@
 import { CanvasNodeType, type CanvasConnection, type CanvasNodeData, type Position } from "@/types/canvas";
 import { buildCanvasSpatialIndex, canvasNodeBounds, type CanvasSpatialIndex } from "@/lib/canvas/canvas-spatial-index";
+import { getCanvasNodesBounds } from "./canvas-viewport";
 
 export const FRAME_HEADER_HEIGHT = 36;
 export const FRAME_PADDING = 24;
+// 组名与外置节点标题在远景下最多放大到 2 倍，另留 8 个单位分隔两行文字。
+export const GROUP_MEMBER_TITLE_SPACE = 2 * 24;
+export const GROUP_TOP_INSET = 2 * FRAME_HEADER_HEIGHT + GROUP_MEMBER_TITLE_SPACE + 8;
 export const FRAME_COLLAPSED_WIDTH = 240;
 export const FRAME_COLLAPSED_HEIGHT = 144;
 export const FOLDER_COLLAPSED_WIDTH = 360;
@@ -14,6 +18,37 @@ export function isFrameNode(node?: CanvasNodeData | null): node is CanvasNodeDat
 
 export function isCanvasFolderNode(node?: CanvasNodeData | null) {
     return isFrameNode(node) && Boolean(node.metadata?.folder);
+}
+
+// 分镜和引用标记决定成员的排列顺序，选中、编辑和解组共用同一套分组规则。
+export function isCanvasGroup(node?: CanvasNodeData | null) {
+    if (!isFrameNode(node) || node.metadata?.folder) return false;
+    const kind = node.metadata?.workflowKind;
+    return !kind || kind === "storyboard" || kind === "reference_set";
+}
+
+export function fitFrameToChildren(frame: CanvasNodeData, children: CanvasNodeData[], expandOnly = false): CanvasNodeData {
+    const bounds = getCanvasNodesBounds(children);
+    if (!bounds) return frame;
+    let x = bounds.left - FRAME_PADDING;
+    let y = bounds.top - (isCanvasGroup(frame) ? GROUP_TOP_INSET : FRAME_HEADER_HEIGHT + FRAME_PADDING);
+    let right = bounds.right + FRAME_PADDING;
+    let bottom = bounds.bottom + FRAME_PADDING;
+    if (expandOnly) {
+        x = Math.min(x, frame.position.x);
+        y = Math.min(y, frame.position.y);
+        right = Math.max(right, frame.position.x + frame.width);
+        bottom = Math.max(bottom, frame.position.y + frame.height);
+    }
+    const width = right - x;
+    const height = bottom - y;
+    return {
+        ...frame, position: { x, y }, width, height,
+        metadata: {
+            ...frame.metadata,
+            frame: { ...frame.metadata?.frame, collapsed: false, expandedWidth: width, expandedHeight: height },
+        },
+    };
 }
 
 export function canFrameContain(node: CanvasNodeData) {
@@ -28,12 +63,32 @@ export function canLinkedFolderArchive(node: CanvasNodeData) {
     return (node.type === CanvasNodeType.Image || node.type === CanvasNodeType.Video || node.type === CanvasNodeType.Audio || node.type === CanvasNodeType.Text) && Boolean(node.metadata?.assetId || node.metadata?.content?.trim());
 }
 
+function frameChildFilter(frame: CanvasNodeData) {
+    if (frame.metadata?.folder?.assetFolderId) return canLinkedFolderArchive;
+    return isCanvasFolderNode(frame) || isCanvasGroup(frame) ? canFolderContain : canFrameContain;
+}
+
 export function getFrameChildren(frameId: string, nodes: CanvasNodeData[]) {
     return nodes.filter((node) => node.parentId === frameId);
 }
 
 export function getFrameChildIds(frameId: string, nodes: CanvasNodeData[]) {
     return new Set(getFrameChildren(frameId, nodes).map((node) => node.id));
+}
+
+export function withFrameParent(node: CanvasNodeData, frame?: CanvasNodeData | null): CanvasNodeData {
+    const parentId = frame?.id;
+    const referenceSetId = frame?.metadata?.workflowKind === "reference_set" ? parentId : undefined;
+    if (node.parentId === parentId && node.metadata?.referenceSetId === referenceSetId) return node;
+    const metadata = node.metadata?.referenceSetId === referenceSetId ? node.metadata : { ...node.metadata, referenceSetId };
+    return { ...node, parentId, metadata };
+}
+
+export function removeReferenceGroupMembers(node: CanvasNodeData, ids: ReadonlySet<string>): CanvasNodeData {
+    if (!isFrameNode(node) || node.metadata?.workflowKind !== "reference_set") return node;
+    const order = node.metadata.referenceAssetNodeIds;
+    if (!order?.some((id) => ids.has(id))) return node;
+    return { ...node, metadata: { ...node.metadata, referenceAssetNodeIds: order.filter((id) => !ids.has(id)) } };
 }
 
 export function getCollapsedParentFrame(node: CanvasNodeData, nodes: CanvasNodeData[]) {
@@ -78,8 +133,7 @@ export function findFrameDropTargetFromIndex(index: CanvasFrameDropIndex, dragge
 
 function isValidFrameDropTarget(frame: CanvasNodeData, dragged: CanvasNodeData[], draggedNodeIds: Set<string>, offset: Position = { x: 0, y: 0 }) {
     if (!isFrameNode(frame) || (frame.metadata?.frame?.collapsed && !isCanvasFolderNode(frame)) || draggedNodeIds.has(frame.id)) return false;
-    const canContain = frame.metadata?.folder?.assetFolderId ? canLinkedFolderArchive : isCanvasFolderNode(frame) ? canFolderContain : canFrameContain;
-    if (!dragged.every(canContain)) return false;
+    if (!dragged.every(frameChildFilter(frame))) return false;
     const left = frame.position.x;
     const top = frame.position.y + (isCanvasFolderNode(frame) && frame.metadata?.frame?.collapsed ? 0 : FRAME_HEADER_HEIGHT);
     const right = frame.position.x + frame.width;
@@ -93,46 +147,24 @@ function isValidFrameDropTarget(frame: CanvasNodeData, dragged: CanvasNodeData[]
 
 export function applyFrameDrop(nodes: CanvasNodeData[], draggedNodeIds: Set<string>, frameId: string | null) {
     const target = frameId ? nodes.find((node) => node.id === frameId && isFrameNode(node)) : null;
-    const canContain = target?.metadata?.folder?.assetFolderId ? canLinkedFolderArchive : target && isCanvasFolderNode(target) ? canFolderContain : canFrameContain;
+    if (frameId && !target) return nodes;
+    const canContain = target && frameChildFilter(target);
+    const movedIds = canContain
+        ? new Set(nodes.filter((node) => draggedNodeIds.has(node.id) && canContain(node)).map((node) => node.id))
+        : draggedNodeIds;
+    if (!movedIds.size) return nodes;
     const next = nodes.map((node) => {
-        if (!draggedNodeIds.has(node.id)) return node;
-        if (!frameId) return node.parentId ? { ...node, parentId: undefined } : node;
-        return target && canContain(node) ? { ...node, parentId: frameId } : node;
+        if (movedIds.has(node.id)) return withFrameParent(node, target);
+        return node === target ? node : removeReferenceGroupMembers(node, movedIds);
     });
-    if (!frameId) return next;
+    if (!target) return next;
 
-    const children = getFrameChildren(frameId, next);
-    if (!children.length) return next;
-    const frame = next.find((node) => node.id === frameId);
-    if (!frame || !isFrameNode(frame)) return next;
-
-    if (isCanvasFolderNode(frame) && frame.metadata?.frame?.collapsed) {
-        return layoutCollapsedFolderChildren(next, frame);
+    const children = getFrameChildren(target.id, next);
+    if (isCanvasFolderNode(target) && target.metadata?.frame?.collapsed) {
+        return layoutCollapsedFolderChildren(next, target);
     }
 
-    const left = Math.min(frame.position.x, ...children.map((node) => node.position.x - FRAME_PADDING));
-    const top = Math.min(frame.position.y, ...children.map((node) => node.position.y - FRAME_HEADER_HEIGHT - FRAME_PADDING));
-    const right = Math.max(frame.position.x + frame.width, ...children.map((node) => node.position.x + node.width + FRAME_PADDING));
-    const bottom = Math.max(frame.position.y + frame.height, ...children.map((node) => node.position.y + node.height + FRAME_PADDING));
-
-    return next.map((node) =>
-        node.id === frameId
-            ? {
-                  ...node,
-                  position: { x: left, y: top },
-                  width: right - left,
-                  height: bottom - top,
-                  metadata: {
-                      ...node.metadata,
-                      frame: {
-                          collapsed: false,
-                          expandedWidth: right - left,
-                          expandedHeight: bottom - top,
-                      },
-                  },
-              }
-            : node,
-    );
+    return next.map((node) => node.id === frameId ? fitFrameToChildren(node, children, true) : node);
 }
 
 function layoutCollapsedFolderChildren(nodes: CanvasNodeData[], folder: CanvasNodeData) {

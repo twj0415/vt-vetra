@@ -5,6 +5,7 @@ import (
 	"math"
 	"strings"
 
+	"infinite-canvas/backend/internal/contextcontract"
 	"infinite-canvas/backend/internal/operations"
 )
 
@@ -26,7 +27,11 @@ type AssistantAttachment struct {
 
 // CanonicalAssistantAttachments preserves user intent while trusting stored media facts.
 func (s *Service) CanonicalAssistantAttachments(userID, canvasID string, items []AssistantAttachment) ([]AssistantAttachment, error) {
-	if err := s.ValidateAssistantAttachments(userID, canvasID, items); err != nil {
+	return s.CanonicalGenerationAttachments(userID, canvasID, items, "")
+}
+
+func (s *Service) CanonicalGenerationAttachments(userID, canvasID string, items []AssistantAttachment, kind string) ([]AssistantAttachment, error) {
+	if err := s.validateAttachments(userID, canvasID, items, kind); err != nil {
 		return nil, err
 	}
 	result := append([]AssistantAttachment{}, items...)
@@ -41,7 +46,14 @@ func (s *Service) CanonicalAssistantAttachments(userID, canvasID string, items [
 }
 
 func (s *Service) ValidateAssistantAttachments(userID, canvasID string, items []AssistantAttachment) error {
-	if len(items) > 16 {
+	return s.validateAttachments(userID, canvasID, items, "")
+}
+
+func (s *Service) validateAttachments(userID, canvasID string, items []AssistantAttachment, kind string) error {
+	if len(items) > contextcontract.ReferenceLimit(kind) {
+		if kind == "video" {
+			return BadAuthRequest("视频生成最多添加 70 个素材")
+		}
 		return BadAuthRequest("一次最多添加 16 个素材")
 	}
 	purposes := map[string]bool{"analysis": true, "character": true, "scene": true, "style": true, "motion": true, "first-frame": true, "last-frame": true, "rhythm": true, "sound": true}

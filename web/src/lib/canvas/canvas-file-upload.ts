@@ -10,6 +10,7 @@ export function uploadNodeType(file: Pick<File, "name" | "type">) {
     if (file.type.startsWith("image/")) return CanvasNodeType.Image;
     if (file.type.startsWith("video/") || /\.(mp4|mov|m4v|mkv|webm|avi)$/i.test(file.name)) return CanvasNodeType.Video;
     if (file.type.startsWith("audio/") || /\.(mp3|wav)$/i.test(file.name)) return CanvasNodeType.Audio;
+    if (/\.(md|markdown)$/i.test(file.name) || file.type === "text/markdown") return CanvasNodeType.Markdown;
     if (isTextUploadFile(file)) return CanvasNodeType.Text;
     return null;
 }

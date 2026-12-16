@@ -48,6 +48,14 @@ Windows 桌面实验壳内部参考素材设置使用 `GET/PUT /api/desktop/refe
 
 媒体生成草稿属于 `creation.draft.*`，文本 Agent 无权调用其 `upsert`；创作页由用户点击生成，画布沿用提议后确认的交互。原 `creative.artifact.*` 创作成果操作已移除，不再注册，也不再向助手暴露。
 
+## 渠道模型能力与生成参数
+
+`GET /api/plugins/catalog` 的协议条目可通过 `modelCapabilities` 按模型 ID 提供可选模板。客户端在对应渠道的 `modelProfiles` 中保存基础能力、插件预设、渠道规格和手动调整。模型目录只返回 ID 时沿用已获取的规格。更新保留仍在限制内的手动调整，「恢复默认」使用已获取的渠道规格和当前插件预设。
+
+生成任务的 `input.metadata.providerOptions` 按协议 ID 存放本次生效的参数。创作偏好用 `config.generationParameters` 保存经过渠道、模型、协议和参数启用条件筛选的 JSON 字符串，供准备、重试和准入核对。对声明了能力模板的协议，后端按匹配的模板校验素材、生成规格和扩展参数。兼容的新图像或视频型号缺少模板时，后端校验该型号的基础媒体能力，拒绝未声明的扩展参数。插件如需限定模型 ID，可在请求的 `validations` 中单独声明。
+
+秘塔视频、图片、独立提示词增强分别使用 `metaso-video`、`metaso-h3-image` 和 `metaso-h3-ir`。画布和创作页的 H3 普通生成关闭提示词增强，按模型提供尾帧、2K 升级或图片输出格式。协议层的可选回调地址须为公网 HTTPS，且无凭据、查询串和片段。官方渠道可通过 `/api/ai/custom` 查询余额、流水、价格、积分估算、任务与用量。任务结果可附带 `providerRequestId`、`resultPrompt`、`usage` 和 `tailFrame`。
+
 ## 模型请求日志
 
 `GET /request-logs?page=1&pageSize=50` 返回当前用户最近 30 天的模型请求摘要，最多每页 100 条。列表含状态、模型、渠道 ID、路径、耗时和错误摘要，不返回请求或响应正文；内部轮询和结果下载不进入普通日志列表。`GET /request-logs/:id` 读取单条详情，仍按当前用户隔离，并返回服务端已脱敏的请求与响应报文。密钥及内嵌媒体在日志写入时已处理；正文用于排查，不应视为原始上游报文。
@@ -132,6 +140,8 @@ Windows 桌面实验壳内部参考素材设置使用 `GET/PUT /api/desktop/refe
 
 创作回复的实时观察连接与业务轮次分开管理。观察流中断后，界面通过现有 `/assistant/history` 查询同一轮次的持久状态，不自动重发 `/assistant/chat`；仅收到 `turn_end` 或找到原轮次的持久终态才确认结束。历史仍有 active 时继续同步，临时读取失败使用退避并保留已收到内容，结果未知时禁止重复提交。
 
+画布对话每条消息最多 16 个附件。`/assistant/chat` 和 `/assistant/steer` 将附件来源与额外引用按类型、ID 去重后，最多允许 16 个额外资源。`selectedNodeIds` 由 Go 单独校验当前画布归属。`turn_end` 和 `/assistant/history` 的轮次、`active` 及 `supplementInputs` 可携带 `referenceLabels` 数组，每项包括 `token`、`title`、`kind` 和分组可选的 `memberCount`。Go 从当前画布和已校验的资产生成发送时的显示名，仅用于展示。画布同一条消息中，相同资源的图片或文件读取成功后可复用，各次引用的目标与用途分别保留。
+
 `GET /assistant/history` 中创作轮次和 `active` 的 `clientRequestId` 由 Go 从当前用户的业务回执补入，丢弃宿主自报值；没有对应回执时省略。它与客户端提交身份精确对应，和宿主 `requestId`（业务轮次 ID）不是同一含义。接纳响应头或首个 `session` 丢失时，界面据此找回原轮次，确认接纳后仅消费该次发送的文字和附件；运行记录不能冒充回复结束，其他请求即使文字相同也不能代替该轮。刷新后沿相同身份核对输入草稿，保留后来新增的文字和附件。`X-vetra-Turn-Admission` 和 `X-vetra-Turn-Id` 在桌面及服务端 CORS 显式开放给浏览器读取，原有来源和凭据策略不变。
 
 创作 `POST /assistant/chat` 必须带 `clientRequestId`。相同用户、范围、请求身份与正文复用同一业务轮次；同一身份更换正文被拒绝。`session` 是入场观察回执，`turn_end` 才表示助手结算；断流先读取历史，不自动重新发送。`GET /assistant/history` 使用 `scopeKind=creation&scopeId=...`，每页 40 轮；`beforeTurnId` 向前翻页，返回 `hasMore`、`nextBefore`。画布历史接口行为保持原用途。停止创作回复通过 `/assistant/cancel` 的 `scope`。
@@ -146,13 +156,15 @@ Windows 桌面实验壳内部参考素材设置使用 `GET/PUT /api/desktop/refe
 
 结构化澄清通过 `creation_question` 工具产生，一次最多三个独立问题；依赖问题按顺序提出。回答随下一轮 chat 的 `questionAnswer` 提交原 `turnId`、`questionId`、可选 `optionId`、`workItemId`、`revision` 和原始 `text`，由宿主校验来源、工作项、版本、选项与有效期。界面不代选默认值，允许自定义答案；部分回答继续等待，问题回答完整后恢复原请求、附件、技能和引用。请求身份重复提交同一答案保持幂等，不同答案返回冲突；过期问题只读。原答回执与实际采用的约束分别保存和展示。发问通过官方控制停止继续请求，混合工具批次禁止相关业务写入。`creation_plan` 工具保存 2–8 个有唯一 ID 的步骤，最多一个进行中步骤；实时事件和历史投影来自官方 Durable 记录。公开工具生命周期含调用身份与结果状态，不包含原始工具参数、返回正文或内部推理。
 
+画布对话中，宿主接受本次问题回答后发送 `questions_accepted`，带本次 `turnId`，界面可收起对应问题卡。成功工具的 `lifecycle` 行在 `phase=tool_end` 时可附带 `canvasProgress`。它采用 `turn_end.change` 的当前画布版本、节点和连线 ID、时间线与文档变更字段，每次版本推进后发送累计值。界面用它合并刷新画布，最终跨画布变更和撤销仍以 `turn_end` 为准。
+
 `assistant_content` 行与 `turn_end.contentParts` 是同一份有序内容投影，元素有三种：
 
 | `type` | 字段 | 说明 |
 | --- | --- | --- |
 | `text` | `id`、`text` | 正文段落 |
 | `tool` | `id`、`toolCallId`、`toolName`、`state`、可选 `subject`、可选 `note` | `subject` 是宿主按白名单字段确定性生成的展示对象，如 `《第一集剧本》`、`3 个节点`、`图片草稿 · 4 张`；技能名只取本轮目录、所选或已加载记录。没有可安全展示的对象时省略，不透出原始参数。`note` 是工具结束后宿主按固定句式生成的一行结果说明，只读取计数或标志，如 `找到 3 个技能`、`内容较长，只读取了前一部分`、`当前可用技能中没有找到这个技能`；不含结果正文或错误原文 |
-| `thinking` | `id`、`text` 或 `length` | 运行中 `assistant_content` 带最多 600 字的末尾片段；`turn_end` 与历史只带思考位置和长度，不含正文。正文由思考读取接口按需返回 |
+| `thinking` | `id`、`text` 或 `length` | 画布运行中只推送公开操作与回复，创作页 `assistant_content` 可带最多 600 字的末尾片段。`turn_end` 与历史只带思考位置和长度。正文由思考读取接口按需返回 |
 
 宿主在调用模型前自己完成的动作也以 `tool` 元素出现在最前面，`id` / `toolCallId` 形如 `host:0`：`host_image_read`（预读用户附加的图片）、`host_document_read`（预读用户附加的文件）、`host_skill_load`（展开用户指定的技能）、`host_document_skip`（文件合计超过本轮读取上限，未自动展开）、`host_video_attach` / `host_audio_attach`（视频、音频按引用交给模型，需要时由模型自行查看）；后三种带固定的 `note`。单个附件读取失败不会让整轮失败：该附件记为 `failed`，模型被告知缺少哪个附件后继续回答；只有本机工作区服务整体不可用时，这一轮才在调用模型前失败。生成准备请求同样实时推送这些步骤以及模型的工具步骤，但不推送正文和思考，持久化记录也只保留执行步骤和结构化结果说明。`subject` 只含附件或技能的显示名。普通对话在预读附件时会先返回 `session` 行，并在开始读取每个附件时推送一帧 `assistant_content`，其中正在读取的那一项 `state` 为 `running`；全部读完后再推送一帧最终结果。持久化记录与 `turn_end` 里的 `state` 只会是 `completed` 或 `failed`。开流之后宿主内部出错时，也会写一条带 `turnId`、`status: "failed"` 的 `turn_end`，确保 Go 能结算这一轮，并且不包含原始报错。生成准备请求不推送这些中间帧；预读失败时本轮未调用模型，失败记录的 `contentParts` 只含这些宿主动作。宿主动作按轮次保存在 `hostActions`，历史读取与实时投影一致。
 
@@ -236,9 +248,32 @@ Windows 桌面实验壳内部参考素材设置使用 `GET/PUT /api/desktop/refe
 
 `GET /ops` 返回调用者当前身份可用的操作描述（含 JSON Schema）；`POST /ops/:op` 执行单个操作。
 写操作必须带 `opId` 作为幂等键（同一 `opId` 同参数回读原结果，不同参数返回冲突），并按操作声明的
-`expectedRevision` 做原子 CAS：缺少读取时的 revision、或 revision 已过期，都会被拒绝，不会覆盖别人刚写入的内容。
+`expectedRevision` 做原子 CAS。内置助手自动排版新增节点、导入素材、新建手动角色卡和无配图脚本时，可在事务中按最新画布重新排布。指定坐标、修改已有对象或绑定已有图片时，跨版本写入需通过相应布局、字段或资源基线校验。未来版本会被拒绝。助手宿主保存校验摘要，提供给模型的回执仅包含业务结果。
+
+画布范围的 `POST /assistant/chat` 可传 `canvasView`，包含发送时排除浮层遮挡后的世界坐标 `left`、`top`、`right`、`bottom`。内置宿主在 `POST /ops/:op` 请求体顶层传递 `placement`，其中 `view`、`selected` 和 `previous` 分别来自该画布的视野、选区和本轮已创建节点。仅带回合身份的内置助手可使用此上下文。操作回放沿用首次写入的结果。
+
+`canvas.nodes.create` 可传 `anchorNodeIds` 指定关联对象。图片和视频可用 `nodes[].size` 指定目标比例，如 `9:16`。省略 `position` 时服务端根据实际尺寸就近避让，回执的 `created` 包含每个节点的 `position`、`width`、`height`。
 字段落点由画布能力描述符声明（例如生成类节点的可编辑提示词落在 `metadata.composerContent`，也就是画布编辑器
 读取的字段），操作层不自行拼文档形状。
+
+`canvas.storyboard_group.create` 接收 `canvasId`、`expectedRevision`、可选组名 `title` 和有序的 `images` 数组。每项提供图片的 `assetId` 和 `resourceId`。后端逐项校验引用权限、素材归属与资源就绪状态，将 2 到 16 个图片节点和一个 `workflowKind=storyboard` 的分镜组写入同一画布版本。`created` 依次返回图片节点和组，任一项失败时整批撤销。普通打组保存时由成员的 `parentId` 关联 `metadata.frame` 容器，独立创建逐帧拉片仍受限。
+
+`canvas.assets.import` 接收有序的 `items`，每项同样提供 `assetId` 和 `resourceId`。一次可添加 1 到 16 份图片、视频、音频、UTF-8 TXT 或 Markdown，单个文本文件上限 256 KiB，原文保存为 Markdown 节点。导入默认复用相同素材与资源的节点，分镜组按完整成员和镜号匹配。两种操作均按输入顺序返回 `imageNodeIds`，`created` 和 `reusedNodeIds` 分别标明新建和复用项。明确复制时可传 `duplicate=true`。
+
+新建剧本、小说、策划案和分镜描述使用 `canvas.nodes.create`，每个节点传 `type: "markdown"`、`title` 和包含完整原文的 `prompt`，正文存入 `metadata.content`。助手工具 `canvas_documents_create` 接收 `documents` 字符串数组，每项是一份完整文档。首行可以直接写正文，工具从首个非空行提取节点标题。
+
+旧画布中的 `script` 节点支持 `canvas.script.rows.append`、`canvas.script.row.update` 和 `canvas.script.row.remove`。助手导入附件时可用 `imagesOnly` 仅导入图片，文档与媒体分别存放，按用户要求建立关联。
+
+| 操作 | 写入范围 |
+| --- | --- |
+| `canvas.nodes.arrange` | 按 `nodeIds` 顺序对 2 到 200 个顶层节点执行 `row`、`column`、`grid` 或原地 `group`。移动组时成员跟随，删除组容器时保留成员。 |
+| `canvas.nodes.update` | 在同一 `expectedRevision` 下用 `updates` 一次保存 1 到 32 个不同节点的修改。每项含 `nodeId` 和至少一个字段，支持 `title`、`content` 和视频草稿的 `seconds`（数字字符串）。逐项检查后统一提交，返回 `updatedNodeIds`。任一项失败则整批取消。 |
+| `canvas.nodes.configure` | 对 2 到 64 个同类型媒体节点应用同一份生成草稿 `patch`，逐个检查模型能力后统一保存。 |
+| `canvas.edges.create` | 一次连接 1 到 64 对节点，跳过已有连接，任一连接非法时整批退回。 |
+| `canvas.character.save` | 提供 `name` 新建手动角色卡，或通过 `nodeId` 更新名称、外貌、性格和已授权的参考图。 |
+| `canvas.batch.rows.append` | 向已有批量表追加 1 到 32 行，每行包含 `prompt` 与按参考图列排列的 `inputNodeIds`。 |
+
+以上操作均遵循本轮画布范围和写权限。删除节点时若分镜、批量表或时间线仍有引用，或删除的分镜行仍用于字幕，返回 `node_in_use`。锁定目标返回 `node_locked`。导入、批量操作和绑定素材发生本机请求超时时，宿主最多用同一 `opId` 和相同参数重试一次。
 
 参数解析在所有层上都严格：顶层以及 `patch`、`nodes` 等嵌套对象出现未知字段时整批拒绝（`unknown_field`），
 不会部分执行却推进 revision。schema 声明的 `params.operationId` 与请求信封的 `opId` 同时出现而又不一致时返回
@@ -305,7 +340,7 @@ Windows 的运行地址描述文件位于用户目录的 `.vetra/runtime/`，按
 
 技能正文按 UTF-8 字节计量：单个正文最多 256 KiB，每轮所选技能正文合计最多 512 KiB，正文完整读取，不静默截断。超限返回 `skill_instruction_too_large`。技能校验发生在开始回合前；此阶段拒绝以及宿主读取请求体时返回的 `body_too_large` 均标记 `X-vetra-Turn-Admission: rejected`，客户端可以修改输入后再次发送。其他结果未知的错误仍需读取回执，不能直接重发。
 
-跨画布回合在第一次写入每张画布前，于业务操作同一事务内保存原文。结算返回 `change.canvasChanges`；单次撤销先校验全部目标，再在一个事务内恢复。任何目标在该轮之后被修改，整组撤销返回冲突，不恢复部分画布。内置暂不提供非画布的 `conversation.message.attach`；外部调用保持开放。
+跨画布回合在第一次写入每张画布前，于业务操作同一事务内保存原文。结算返回 `change.canvasChanges`。单次撤销先校验全部目标，再在一个事务内恢复。发生其他编辑时，纯新增操作可凭回执逐个核对新节点的内容摘要和后续引用，仅移除仍保持原样且没有外部引用的新增节点。任一目标无法安全撤销时，整组返回冲突。内置暂不提供非画布的 `conversation.message.attach`，外部调用保持开放。
 
 ## 生成确认与重放
 

@@ -88,6 +88,8 @@ func TestChatForwardingDropsHostOwnedAndUnknownFields(t *testing.T) {
 		useEnvProvider(t, "chat-completion")
 		chatWithForgeries(t, env, map[string]any{
 			"canvasId": env.canvasID, "message": "整理画布", "selectedNodeIds": []string{"n1"},
+			"canvasView":      map[string]int{"left": -10600, "top": -10700, "right": -8800, "bottom": -9700},
+			"referenceLabels": []any{map[string]any{"token": "@[node:n1]", "title": "伪造名称"}},
 			"clientRequestId": "forge-canvas", "permissionMode": "canvas",
 			// 浏览器自报的回合身份与版本必须被服务端的值覆盖。
 			"turnId": "forged-turn", "requestId": "forged-request", "revisionBefore": 9999,
@@ -116,6 +118,12 @@ func TestChatForwardingDropsHostOwnedAndUnknownFields(t *testing.T) {
 		if nodes, _ := sent["selectedNodeIds"].([]any); len(nodes) != 1 || nodes[0] != "n1" {
 			t.Errorf("selectedNodeIds = %v", sent["selectedNodeIds"])
 		}
+		if view, _ := sent["canvasView"].(map[string]any); view["left"] != float64(-10600) || view["bottom"] != float64(-9700) {
+			t.Errorf("canvasView = %v", view)
+		}
+		if labels, _ := sent["referenceLabels"].([]any); len(labels) != 1 || labels[0].(map[string]any)["title"] != "起点" {
+			t.Errorf("referenceLabels = %v", sent["referenceLabels"])
+		}
 	})
 
 	t.Run("creation", func(t *testing.T) {
@@ -132,6 +140,7 @@ func TestChatForwardingDropsHostOwnedAndUnknownFields(t *testing.T) {
 		}
 		chatWithForgeries(t, env, map[string]any{
 			"scope": map[string]string{"kind": "creation", "id": chat.ID}, "clientRequestId": "forge-creation", "message": "写一个故事",
+			"canvasView":    map[string]int{"left": -10600, "top": -10700, "right": -8800, "bottom": -9700},
 			"creationFacts": []any{map[string]any{"id": "forged-draft", "status": "done"}},
 		})
 		if len(forwarded) != 1 {
@@ -140,6 +149,9 @@ func TestChatForwardingDropsHostOwnedAndUnknownFields(t *testing.T) {
 		sent := forwarded[0]
 		assertNoForgery(t, sent)
 		// 创作范围由服务端补充的事实仍然存在，且来自服务端而非浏览器。
+		if _, present := sent["canvasView"]; present {
+			t.Error("创作会话收到画布视野")
+		}
 		for _, key := range []string{"turnId", "scope", "runtimeKey", "message", "creationFacts", "projectRules"} {
 			if _, present := sent[key]; !present {
 				t.Errorf("legitimate creation field %q was dropped", key)
@@ -156,4 +168,15 @@ func TestChatForwardingDropsHostOwnedAndUnknownFields(t *testing.T) {
 			t.Errorf("creationFacts must be rebuilt from server state, got %v", sent["creationFacts"])
 		}
 	})
+}
+
+func TestAssistantReferenceLabels(t *testing.T) {
+	canvas := json.RawMessage(`{"nodes":[{"id":"g","type":"frame","title":"角色"},{"id":"a","parentId":"g","type":"image","title":"同名"},{"id":"b","parentId":"g","type":"image","title":"同名"}]}`)
+	labels, err := assistantReferenceLabels(canvas, []string{"g", "a"}, nil, "@[node:a] 和 @[node:b]")
+	if err != nil || len(labels) != 3 || labels[0].MemberCount == nil || *labels[0].MemberCount != 2 || labels[1].Token == labels[2].Token {
+		t.Fatalf("group and mentions: %v %v", labels, err)
+	}
+	if _, err := assistantReferenceLabels(canvas, []string{"missing"}, nil, ""); err == nil {
+		t.Fatal("selected node must belong to this canvas")
+	}
 }

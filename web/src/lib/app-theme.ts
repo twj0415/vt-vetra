@@ -130,7 +130,7 @@ export function getAntThemeConfig(dark: boolean, skinID: unknown = "classic"): T
         info: skin.info || baseColor.info,
     };
     // 浮层背景必须不透明（0.96 会透出下层内容）；与侧栏切换器等自定义浮层的实底背景保持一致
-    const elevatedBackground = skin.elevatedBackground || (dark ? "rgba(31, 31, 32, 1)" : "rgba(255, 255, 255, 1)");
+    const elevatedBackground = skin.elevatedBackground || "var(--user-overlay-bg)";
     const subtleBackground = skin.subtleBackground || (dark ? "rgba(255, 255, 255, 0.055)" : "rgba(17, 17, 17, 0.035)");
     const interactiveBorder = skin.controlBorder || (dark ? "rgba(255, 255, 255, 0.18)" : "rgba(17, 17, 17, 0.18)");
     // 信息提示使用独立的浅色/深色表面，不能复用主操作的纯黑/纯白色；
@@ -165,8 +165,8 @@ export function getAntThemeConfig(dark: boolean, skinID: unknown = "classic"): T
             colorLinkHover: color.solidHoverBg,
             colorLinkActive: color.solidActiveBg,
             colorTextLightSolid: color.solidFg,
-            colorText: skin.text || undefined,
-            colorTextSecondary: skin.textMuted || undefined,
+            colorText: skin.text || "var(--user-ink)",
+            colorTextSecondary: skin.textMuted || "var(--user-ink-muted)",
             colorIcon: skin.icon || undefined,
             colorIconHover: skin.iconHover || undefined,
             colorSuccess: color.success,
@@ -178,12 +178,12 @@ export function getAntThemeConfig(dark: boolean, skinID: unknown = "classic"): T
             colorErrorTextHover: color.dangerHover,
             colorErrorTextActive: color.dangerActive,
             colorBgElevated: elevatedBackground,
-            colorBgContainer: skin.controlSurface || undefined,
+            colorBgContainer: skin.controlSurface || "var(--user-input-bg)",
             // 遮罩色收敛到 --modal-scrim，避免弹窗与抽屉各自一套黑度。
             colorBgMask: "var(--modal-scrim)",
             colorBorderSecondary: dark ? "rgba(255, 255, 255, 0.1)" : "rgba(17, 17, 17, 0.09)",
             boxShadowSecondary:
-                skin.shadowStyle === "none" ? "none" : skin.shadowStyle === "strong" ? (dark ? "0 28px 84px rgba(0, 0, 0, 0.68)" : "0 26px 72px rgba(15, 23, 42, 0.22)") : dark ? "0 24px 72px rgba(0, 0, 0, 0.48)" : "0 22px 64px rgba(15, 23, 42, 0.14)",
+                skin.shadowStyle === "none" ? "none" : skin.shadowStyle === "strong" ? (dark ? "0 28px 84px rgba(0, 0, 0, 0.68)" : "0 26px 72px rgba(15, 23, 42, 0.22)") : "var(--elevation-hairline), var(--elevation-overlay)",
             borderRadius: skin.borderRadius || 6,
             borderRadiusLG: skin.borderRadiusLG || 8,
             borderRadiusSM: skin.borderRadiusSM || 5,
@@ -191,6 +191,7 @@ export function getAntThemeConfig(dark: boolean, skinID: unknown = "classic"): T
             controlHeight: skin.controlHeight || 36,
             controlHeightLG: skin.controlHeightLarge || 42,
             controlHeightSM: skin.controlHeightSmall || 30,
+            fontFamily: "var(--font-sans)",
             fontSize: 13,
             fontSizeSM: 12,
             motionDurationFast: `${skin.motionFast ?? 120}ms`,
@@ -357,6 +358,9 @@ export function getAntThemeConfig(dark: boolean, skinID: unknown = "classic"): T
                 verticalLabelPadding: "0 0 6px",
             },
             Dropdown: {
+                borderRadiusLG: skin.overlayRadius || 12,
+                borderRadiusSM: skin.menuRadius || 8,
+                controlItemBgHover: skin.controlHover || "var(--user-surface-hover)",
                 paddingBlock: 6,
             },
             Skeleton: {
@@ -409,13 +413,13 @@ export function getWorkspaceAntThemeConfig(): ThemeConfig {
             controlItemBgActive: "var(--user-selected-bg)",
             borderRadius: 12, borderRadiusLG: 16, borderRadiusSM: 8,
             controlHeight: 38, controlHeightSM: 30, controlHeightLG: 44,
-            motionDurationFast: "0.12s", motionDurationMid: "0.18s", motionDurationSlow: "0.36s",
+            motionDurationFast: "0.12s", motionDurationMid: "0.18s", motionDurationSlow: "0.24s",
             motionEaseInOut: "cubic-bezier(0.16, 1, 0.3, 1)",
             motionEaseOut: "cubic-bezier(0.16, 1, 0.3, 1)",
         },
         components: {
             Button: {
-                borderRadius: 12, borderRadiusSM: 8, borderRadiusLG: 14, fontWeight: 550,
+                borderRadius: 12, borderRadiusSM: 8, borderRadiusLG: 14, fontWeight: 500,
                 colorPrimary: "var(--user-action-bg)", colorPrimaryHover: "var(--user-action-bg-hover)",
                 colorPrimaryActive: "var(--user-action-bg-active)", primaryColor: "var(--user-action-foreground)",
                 defaultBg: "var(--user-surface-muted)", defaultColor: "var(--user-ink)", defaultBorderColor: "transparent",
@@ -427,7 +431,6 @@ export function getWorkspaceAntThemeConfig(): ThemeConfig {
             Input: { borderRadius: 12, activeShadow: "none", activeBorderColor: "var(--user-focus-ring)", hoverBorderColor: "var(--user-border-strong)", paddingInline: 12 },
             InputNumber: { activeShadow: "none", activeBorderColor: "var(--user-focus-ring)", hoverBorderColor: "var(--user-border-strong)" },
             Select: { borderRadius: 12, activeBorderColor: "var(--user-focus-ring)", activeOutlineColor: "transparent", selectorBg: "var(--user-input-bg)", optionSelectedBg: "var(--user-selected-bg)", optionSelectedColor: "var(--user-selected-foreground)", optionActiveBg: "var(--user-surface-hover)", optionPadding: "9px 12px" },
-            Dropdown: { borderRadiusLG: 16, controlItemBgHover: "var(--user-surface-hover)", paddingBlock: 6 },
             // 与 --modal-radius 同值：AppDialog 和直接使用的 antd Modal 圆角一致。
             Modal: { borderRadiusLG: 12 },
             Drawer: { colorBgElevated: "var(--user-overlay-bg)" },

@@ -20,25 +20,26 @@ func AssociatedReferences(raw json.RawMessage) ([]string, []string) {
 		}
 	}
 	tasks := []string{}
+	type batch struct {
+		TaskID       string `json:"taskId"`
+		Continuation struct {
+			TaskID string `json:"taskId"`
+		} `json:"agentGenerationContinuation"`
+	}
 	var payload struct {
 		Nodes []struct {
 			Metadata struct {
-				GenerationBatch struct {
-					TaskID       string `json:"taskId"`
-					Continuation struct {
-						TaskID string `json:"taskId"`
-					} `json:"agentGenerationContinuation"`
-				} `json:"generationBatch"`
+				TaskID            string  `json:"taskId"`
+				GenerationBatch   batch   `json:"generationBatch"`
+				GenerationBatches []batch `json:"generationBatches"`
 			} `json:"metadata"`
 		} `json:"nodes"`
 	}
 	if json.Unmarshal(raw, &payload) == nil {
 		for _, node := range payload.Nodes {
-			if id := strings.TrimSpace(node.Metadata.GenerationBatch.TaskID); id != "" {
-				tasks = append(tasks, id)
-			}
-			if id := strings.TrimSpace(node.Metadata.GenerationBatch.Continuation.TaskID); id != "" {
-				tasks = append(tasks, id)
+			tasks = append(tasks, node.Metadata.TaskID)
+			for _, item := range append(node.Metadata.GenerationBatches, node.Metadata.GenerationBatch) {
+				tasks = append(tasks, item.TaskID, item.Continuation.TaskID)
 			}
 		}
 	}

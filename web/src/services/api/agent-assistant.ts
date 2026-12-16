@@ -9,6 +9,7 @@ import { normalizePermissionMode, type AssistantPermissionMode, type AssistantSk
 import { useConfigStore, type AiConfig } from "@/stores/use-config-store";
 import { assertUserScope, captureUserScope, userScopeMatches, type CapturedUserScope } from "@/lib/user-scope-guard";
 import { getErrorMessage } from "@/lib/errors";
+import type { CanvasBounds } from "@/lib/canvas/canvas-viewport";
 
 const ASSISTANT = creativeCopy.assistantName;
 
@@ -114,6 +115,9 @@ export type AssistantContentPart =
     | { type: "tool"; id: string; toolCallId: string; toolName: string; subject?: string; /** 宿主按白名单生成的一行结果说明（“找到 3 个技能”）。 */ note?: string; state: "pending" | "running" | "completed" | "failed" | "interrupted" };
 
 export type AgentTurnEnd = AssistantContinuityReceipt & {
+    createdAt?: string;
+    attemptStartedAt?: string;
+    referenceLabels?: AssistantReferenceLabel[];
     skillRouting?: AssistantSkillRouting;
     generationPreferences?: AssistantGenerationPreferences;
     generationPreparation?: "image" | "video";
@@ -174,6 +178,7 @@ export type AssistantTurn = AssistantContinuityReceipt & {
     permissionMode?: AssistantPermissionMode;
     userText: string;
     selectedNodeIds: string[];
+    referenceLabels?: AssistantReferenceLabel[];
     reply: string;
     toolCalls: AgentToolCall[];
     change: AssistantTurnChange | null;
@@ -229,6 +234,8 @@ export type AssistantHistory = {
     sessionId: string;
     turns: (AssistantTurn & { undone?: boolean })[];
     active?: { turnId: string; logicalTurnId?: string; retryOfTurnId?: string; clientRequestId?: string; userText: string; selectedNodeIds: string[]; attachments?: AssistantAttachment[]; skills?: AssistantSkillSelection[]; skillRouting?: AssistantSkillRouting; loadedSkills?: AssistantLoadedSkill[];
+        questionAnswer?: CreationQuestionAnswer; questionAnswers?: CreationQuestionAnswer[];
+        referenceLabels?: AssistantReferenceLabel[]; plan?: CreationPlanStep[]; attemptStartedAt?: string;
         references?: AgentChatReference[]; supplements?: string[]; supplementInputs?: AssistantSupplementInput[]; permissionMode?: AssistantPermissionMode; generationPreparation?: "image" | "video"; reply?: string; contentParts?: AssistantContentPart[]; createdAt: string; status: "running" } | null;
 };
 
@@ -257,6 +264,16 @@ export function agentAssistantFailureText(reason: string | undefined, fallback =
             return "之前的对话太长，整理后仍放不下，这一轮已停下。请新建对话继续，原对话记录都还在。";
         case "context_compaction_failed":
             return "整理较早的对话时出错，这一轮没有完成。再发一次会换一种方式整理，已有内容都会保留。";
+        case "revision_conflict":
+            return "画布内容已变化，请核对最新内容后继续。";
+        case "node_locked":
+            return "目标节点已锁定，解锁后可继续修改。";
+        case "node_kind_mismatch":
+            return "所选节点类型与操作不匹配，请检查选区。";
+        case "canvas_read_node_missing":
+            return "在当前画布找不到目标节点，请重新选择。";
+        case "canvas_receipt_missing":
+            return "未能确认全部操作结果，请核对画布。";
         case "context_constraint_conflict":
             return "前面的几条要求互相冲突，请说明要保留哪一条后再继续。";
         case "creation_waiting_user":
@@ -592,6 +609,7 @@ export function resetAgentUiSession() {
 
 export type AgentLifecycleEvent = {
     type: "lifecycle";
+    canvasProgress?: AssistantTurnChange;
     toolCallId?: string;
     phase: "compaction" | "compaction_end" | "retry" | "retry_end" | "tool" | "tool_end";
     toolName?: string;
@@ -606,6 +624,7 @@ export type AgentLifecycleEvent = {
 export type StreamHandlers = {
     onContextUsage?: (usage: AssistantContextUsage | null) => void;
     onAdmitted?: (turnId?: string) => void;
+    onQuestionsAccepted?: () => void;
     onPlan?: (steps: CreationPlanStep[]) => void;
     onSession?: (sessionId: string, turnId?: string) => void;
     onDelta?: (delta: string) => void;
@@ -671,7 +690,8 @@ export type AssistantSkillRouting = {
         summary: string; evidence: "assistant-report"; inputFrom?: string; output?: { kind: "reply"; ref: string; artifactType: string } }>;
     changes: Array<{ requestId: string; mode: "auto" | "manual" | "disabled" | "explicit"; selected: AssistantSkillSelection[] }>;
 };
-export type AssistantSupplementInput = { skillMode?: AssistantSkillMode; requestId?: string; message: string; attachments?: AssistantAttachment[]; skills?: AssistantSkillSelection[] };
+export type AssistantReferenceLabel = { token: string; title: string; kind: string; memberCount?: number };
+export type AssistantSupplementInput = { skillMode?: AssistantSkillMode; requestId?: string; message: string; attachments?: AssistantAttachment[]; skills?: AssistantSkillSelection[]; referenceLabels?: AssistantReferenceLabel[] };
 
 export type AssistantAgentConfig = Pick<AiConfig, "agentThinkingLevel" | "agentSkillLoading">;
 export type AssistantGenerationTemplate = { type: string; operation: string; provider?: string; model: string; logicalModelId?: string; input: Record<string, unknown> };
@@ -694,6 +714,7 @@ export type AgentChatRequest = {
     permissionMode?: AssistantPermissionMode;
     signal?: AbortSignal;
     selectedNodeIds?: string[];
+    canvasView?: CanvasBounds;
     /** 当前消息里 @ 引用到的资源；后端逐项校验归属，任何一项非法都整轮拒绝。 */
     references?: AgentChatReference[];
     /** 只发当前会话；后端发现它已不是该画布的当前会话会整回合拒绝。 */
@@ -751,6 +772,7 @@ export async function streamAgentChat(
     }
     signal?.throwIfAborted();
     const body: Record<string, unknown> = { ...scopeBody(canvasId), message, selectedNodeIds, agentConfig, skillMode: request.skillMode || (skills.length ? "explicit" : "default"), permissionMode: normalizePermissionMode(request.permissionMode) };
+    if (request.canvasView) body.canvasView = request.canvasView;
     if (request.clientRequestId) body.clientRequestId = request.clientRequestId;
     if (request.retryOfTurnId) body.retryOfTurnId = request.retryOfTurnId;
     if (request.generationPreparation) body.generationPreparation = request.generationPreparation;
@@ -854,6 +876,10 @@ async function readAgentTurnStream(
         }
         if (payload.type === "creation_plan" && Array.isArray(payload.steps)) {
             handlers.onPlan?.(payload.steps as CreationPlanStep[]);
+            return;
+        }
+        if (payload.type === "questions_accepted") {
+            handlers.onQuestionsAccepted?.();
             return;
         }
         if (payload.type === "lifecycle") {

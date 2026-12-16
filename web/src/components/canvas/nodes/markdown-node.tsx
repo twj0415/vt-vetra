@@ -2,7 +2,7 @@ import { FileText } from "lucide-react";
 
 import { AIMessageMarkdown } from "@/components/ai/ai-message-markdown";
 import { useUpstreamNodes } from "@/components/canvas/canvas-node-graph-context";
-import { getNodeResourceKind } from "@/lib/canvas/node-registry";
+import { canvasDocumentSource } from "@/lib/canvas/canvas-document-source";
 import type { CanvasTheme } from "@/lib/canvas-theme";
 import type { CanvasNodeData } from "@/types/canvas";
 
@@ -20,29 +20,26 @@ type MarkdownNodeContentProps = {
  */
 export function MarkdownNodeContent({ node, theme }: MarkdownNodeContentProps) {
     const upstream = useUpstreamNodes(node.id);
-    const own = node.metadata?.content || "";
-    const inherited = upstream.find((item) => getNodeResourceKind(item) === "text");
-    const source = own || inherited?.metadata?.content || inherited?.metadata?.prompt || "";
+    const source = canvasDocumentSource(node, upstream);
 
     if (!source.trim()) {
         return (
             <div className="flex h-full w-full flex-col items-center justify-center gap-2 px-4 text-center" style={{ color: theme.node.muted }}>
                 <FileText className="size-5 opacity-60" />
-                <span style={{ fontSize: "var(--fs-label)" }}>连接文本节点，或双击编辑 Markdown</span>
+                <span style={{ fontSize: "var(--fs-label)" }}>连接文本节点，或双击打开文档</span>
             </div>
         );
     }
 
     return (
-        // 滚动区要吞掉 wheel 并标 data-canvas-no-zoom，否则滚动会被画布缩放拦走。
-        <div
-            className="h-full w-full overflow-y-auto overflow-x-hidden px-4 py-3"
-            data-canvas-no-zoom
-            style={{ color: theme.node.text }}
-            onWheel={(event) => event.stopPropagation()}
-            onMouseDown={(event) => event.stopPropagation()}
-        >
-            <AIMessageMarkdown>{source}</AIMessageMarkdown>
+        <div className="flex size-full min-h-0 flex-col" data-canvas-browse style={{ color: theme.node.text }}>
+            <div className="thin-scrollbar min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain px-4 py-3"
+                data-canvas-wheel-scroll data-canvas-wheel-intent>
+                <AIMessageMarkdown>{source}</AIMessageMarkdown>
+            </div>
+            <div className="shrink-0 border-t px-4 py-1.5 text-xs" style={{ borderColor: theme.node.stroke, color: theme.node.muted }}>
+                {source.length.toLocaleString()} 字
+            </div>
         </div>
     );
 }

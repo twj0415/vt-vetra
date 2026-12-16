@@ -73,6 +73,213 @@
     "replay": "safe"
   },
   {
+    "id": "canvas.assets.import",
+    "summary": "一次导入 1 到 16 个素材为独立节点，按 items 顺序自动排版，支持图片、视频、音频和原文转 Markdown 的 TXT/MD。默认复用已导入的同一资源，明确要求复制才传 duplicate=true。",
+    "readOnly": false,
+    "scope": "canvas",
+    "params": {
+      "additionalProperties": false,
+      "properties": {
+        "canvasId": {
+          "type": "string"
+        },
+        "duplicate": {
+          "type": "boolean"
+        },
+        "expectedRevision": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "assetId": {
+                "type": "string"
+              },
+              "resourceId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "assetId",
+              "resourceId"
+            ],
+            "type": "object"
+          },
+          "maxItems": 16,
+          "minItems": 1,
+          "type": "array"
+        },
+        "operationId": {
+          "description": "调用方生成的稳定幂等键；重试同一操作必须复用同一个值，服务端据此回读原结果",
+          "type": "string"
+        }
+      },
+      "required": [
+        "canvasId",
+        "expectedRevision",
+        "items",
+        "operationId"
+      ],
+      "type": "object"
+    },
+    "assistantModes": [
+      "full-access",
+      "canvas"
+    ],
+    "assistantProfiles": [
+      "canvas"
+    ],
+    "replay": "safe"
+  },
+  {
+    "id": "canvas.batch.rows.append",
+    "summary": "向已有批量创作表追加 1 至 32 行，inputNodeIds 按参考图列填写真实图片节点 ID。仅编辑表格。",
+    "readOnly": false,
+    "scope": "canvas",
+    "params": {
+      "additionalProperties": false,
+      "properties": {
+        "canvasId": {
+          "type": "string"
+        },
+        "expectedRevision": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "nodeId": {
+          "type": "string"
+        },
+        "operationId": {
+          "description": "调用方生成的稳定幂等键；重试同一操作必须复用同一个值，服务端据此回读原结果",
+          "type": "string"
+        },
+        "rows": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "inputNodeIds": {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 6,
+                "type": "array"
+              },
+              "prompt": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "inputNodeIds",
+              "prompt"
+            ],
+            "type": "object"
+          },
+          "maxItems": 32,
+          "minItems": 1,
+          "type": "array"
+        },
+        "writeBaselines": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "canvasId",
+        "expectedRevision",
+        "nodeId",
+        "rows",
+        "operationId"
+      ],
+      "type": "object"
+    },
+    "assistantModes": [
+      "full-access",
+      "canvas"
+    ],
+    "assistantProfiles": [
+      "canvas"
+    ],
+    "replay": "safe"
+  },
+  {
+    "id": "canvas.character.save",
+    "summary": "新建画布角色卡时提供 name，编辑已有画布角色卡时提供 nodeId 和要改的字段。可选参考图 image。",
+    "readOnly": false,
+    "scope": "canvas",
+    "params": {
+      "additionalProperties": false,
+      "properties": {
+        "appearance": {
+          "type": "string"
+        },
+        "canvasId": {
+          "type": "string"
+        },
+        "expectedRevision": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "image": {
+          "additionalProperties": false,
+          "properties": {
+            "assetId": {
+              "type": "string"
+            },
+            "resourceId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "assetId",
+            "resourceId"
+          ],
+          "type": "object"
+        },
+        "name": {
+          "maxLength": 100,
+          "type": "string"
+        },
+        "nodeId": {
+          "type": "string"
+        },
+        "operationId": {
+          "description": "调用方生成的稳定幂等键；重试同一操作必须复用同一个值，服务端据此回读原结果",
+          "type": "string"
+        },
+        "personality": {
+          "type": "string"
+        },
+        "removeImage": {
+          "type": "boolean"
+        },
+        "writeBaselines": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "canvasId",
+        "expectedRevision",
+        "operationId"
+      ],
+      "type": "object"
+    },
+    "assistantModes": [
+      "full-access",
+      "canvas"
+    ],
+    "assistantProfiles": [
+      "canvas"
+    ],
+    "replay": "safe"
+  },
+  {
     "id": "canvas.document.commit",
     "summary": "提交画布字段改动并校验原值",
     "readOnly": false,
@@ -223,6 +430,70 @@
         "canvasId",
         "expectedRevision",
         "edgeId",
+        "operationId"
+      ],
+      "type": "object"
+    },
+    "assistantModes": [
+      "full-access",
+      "canvas"
+    ],
+    "assistantProfiles": [
+      "canvas"
+    ],
+    "replay": "safe"
+  },
+  {
+    "id": "canvas.edges.create",
+    "summary": "一次连接最多 64 对节点，跳过已有连线，任一连接无效则整批取消。",
+    "readOnly": false,
+    "scope": "canvas",
+    "params": {
+      "additionalProperties": false,
+      "properties": {
+        "canvasId": {
+          "type": "string"
+        },
+        "edges": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "fromNodeId": {
+                "type": "string"
+              },
+              "toNodeId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "fromNodeId",
+              "toNodeId"
+            ],
+            "type": "object"
+          },
+          "maxItems": 64,
+          "minItems": 1,
+          "type": "array"
+        },
+        "expectedRevision": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "operationId": {
+          "description": "调用方生成的稳定幂等键；重试同一操作必须复用同一个值，服务端据此回读原结果",
+          "type": "string"
+        },
+        "writeBaselines": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "canvasId",
+        "expectedRevision",
+        "edges",
         "operationId"
       ],
       "type": "object"
@@ -667,12 +938,228 @@
     "replay": "safe"
   },
   {
+    "id": "canvas.nodes.arrange",
+    "summary": "按 nodeIds 顺序横排、竖排、宫格排版，或原地编组独立节点。选择组时整组移动。",
+    "readOnly": false,
+    "scope": "canvas",
+    "params": {
+      "additionalProperties": false,
+      "properties": {
+        "canvasId": {
+          "type": "string"
+        },
+        "expectedRevision": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "mode": {
+          "enum": [
+            "row",
+            "column",
+            "grid",
+            "group"
+          ],
+          "type": "string"
+        },
+        "nodeIds": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 200,
+          "minItems": 2,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "operationId": {
+          "description": "调用方生成的稳定幂等键；重试同一操作必须复用同一个值，服务端据此回读原结果",
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "writeBaselines": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "canvasId",
+        "expectedRevision",
+        "nodeIds",
+        "mode",
+        "operationId"
+      ],
+      "type": "object"
+    },
+    "assistantModes": [
+      "full-access",
+      "canvas"
+    ],
+    "assistantProfiles": [
+      "canvas"
+    ],
+    "replay": "safe"
+  },
+  {
+    "id": "canvas.nodes.configure",
+    "summary": "一次为 2 到 64 个同类型媒体节点设置相同的生成草稿参数。仅修改草稿，整批生效。",
+    "readOnly": false,
+    "scope": "canvas",
+    "params": {
+      "additionalProperties": false,
+      "properties": {
+        "canvasId": {
+          "type": "string"
+        },
+        "expectedRevision": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "kind": {
+          "enum": [
+            "image",
+            "video",
+            "audio"
+          ],
+          "type": "string"
+        },
+        "nodeIds": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 64,
+          "minItems": 2,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "operationId": {
+          "description": "调用方生成的稳定幂等键；重试同一操作必须复用同一个值，服务端据此回读原结果",
+          "type": "string"
+        },
+        "patch": {
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "audioFormat": {
+              "description": "下次生成使用的草稿参数；提交生成时仍会校验模型能力；适用 audio",
+              "type": "string"
+            },
+            "audioInstructions": {
+              "description": "下次生成使用的草稿参数；提交生成时仍会校验模型能力；适用 audio",
+              "type": "string"
+            },
+            "audioPitch": {
+              "description": "下次生成使用的草稿参数；提交生成时仍会校验模型能力；适用 audio",
+              "type": "string"
+            },
+            "audioSpeed": {
+              "description": "下次生成使用的草稿参数；提交生成时仍会校验模型能力；适用 audio",
+              "type": "string"
+            },
+            "audioVoice": {
+              "description": "下次生成使用的草稿参数；提交生成时仍会校验模型能力；适用 audio",
+              "type": "string"
+            },
+            "audioVolume": {
+              "description": "下次生成使用的草稿参数；提交生成时仍会校验模型能力；适用 audio",
+              "type": "string"
+            },
+            "count": {
+              "description": "仅 image；总张数，执行时拆成多次单张请求；模型目录中 fixedOutputs 大于 0 的模型只能等于 fixedOutputs",
+              "maximum": 15,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "generateAudio": {
+              "description": "下次生成使用的草稿参数；提交生成时仍会校验模型能力；适用 video",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "type": "string"
+            },
+            "model": {
+              "description": "下次生成使用的草稿参数；提交生成时仍会校验模型能力；适用 image、video、audio",
+              "type": "string"
+            },
+            "quality": {
+              "description": "下次生成使用的草稿参数；提交生成时仍会校验模型能力；适用 image",
+              "type": "string"
+            },
+            "seconds": {
+              "description": "下次生成使用的草稿参数；提交生成时仍会校验模型能力；适用 video",
+              "type": "string"
+            },
+            "size": {
+              "description": "下次生成使用的草稿参数；提交生成时仍会校验模型能力；适用 image、video",
+              "type": "string"
+            },
+            "transparentBackground": {
+              "description": "下次生成使用的草稿参数；提交生成时仍会校验模型能力；适用 image",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "type": "string"
+            },
+            "vquality": {
+              "description": "下次生成使用的草稿参数；提交生成时仍会校验模型能力；适用 video",
+              "type": "string"
+            },
+            "watermark": {
+              "description": "下次生成使用的草稿参数；提交生成时仍会校验模型能力；适用 video",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "writeBaselines": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "canvasId",
+        "nodeIds",
+        "kind",
+        "expectedRevision",
+        "patch",
+        "operationId"
+      ],
+      "type": "object"
+    },
+    "assistantModes": [
+      "full-access",
+      "canvas"
+    ],
+    "assistantProfiles": [
+      "canvas"
+    ],
+    "replay": "safe"
+  },
+  {
     "id": "canvas.nodes.create",
     "summary": "在画布上批量创建节点（整批校验，带 revision CAS）；回执给出每个节点的实际位置和尺寸",
     "readOnly": false,
     "scope": "canvas",
     "params": {
       "properties": {
+        "anchorNodeIds": {
+          "description": "本批关联的已有节点或组 ID，程序在附近自动排布。",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 64,
+          "type": "array"
+        },
         "canvasId": {
           "type": "string"
         },
@@ -684,7 +1171,7 @@
             "properties": {
               "position": {
                 "additionalProperties": false,
-                "description": "可选；节点左上角的画布坐标，与 canvas.get 里节点的 position 同一坐标系。不填时排在现有节点右侧",
+                "description": "仅当用户指定左上角的绝对画布坐标时填写。默认就近自动排布。",
                 "properties": {
                   "x": {
                     "type": "number"
@@ -702,11 +1189,16 @@
               "prompt": {
                 "type": "string"
               },
+              "size": {
+                "description": "图片或视频的目标宽高比，如 9:16。未指定则省略。",
+                "maxLength": 32,
+                "type": "string"
+              },
               "title": {
                 "type": "string"
               },
               "type": {
-                "description": "排版剧本或分镜内容用 markdown，纯文本用 text。专用分镜脚本节点目前只支持编辑已有节点。",
+                "description": "剧本、小说、策划案和分镜描述使用 markdown，纯文本用 text。",
                 "enum": [
                   "audio",
                   "batch-table",
@@ -743,6 +1235,75 @@
         "canvasId",
         "nodes",
         "expectedRevision",
+        "operationId"
+      ],
+      "type": "object"
+    },
+    "assistantModes": [
+      "full-access",
+      "canvas"
+    ],
+    "assistantProfiles": [
+      "canvas"
+    ],
+    "replay": "safe"
+  },
+  {
+    "id": "canvas.nodes.update",
+    "summary": "一次保存多个节点各自的名称 title、正文或提示词草稿 content、视频时长 seconds。只传要修改的字段，时长用数字字符串。任一项失败整批取消。",
+    "readOnly": false,
+    "scope": "canvas",
+    "params": {
+      "additionalProperties": false,
+      "properties": {
+        "canvasId": {
+          "type": "string"
+        },
+        "expectedRevision": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "operationId": {
+          "description": "调用方生成的稳定幂等键；重试同一操作必须复用同一个值，服务端据此回读原结果",
+          "type": "string"
+        },
+        "updates": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "content": {
+                "type": "string"
+              },
+              "nodeId": {
+                "type": "string"
+              },
+              "seconds": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "nodeId"
+            ],
+            "type": "object"
+          },
+          "maxItems": 32,
+          "minItems": 1,
+          "type": "array"
+        },
+        "writeBaselines": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "canvasId",
+        "expectedRevision",
+        "updates",
         "operationId"
       ],
       "type": "object"
@@ -1127,6 +1688,72 @@
     "assistantModes": [
       "full-access",
       "read-only"
+    ],
+    "assistantProfiles": [
+      "canvas"
+    ],
+    "replay": "safe"
+  },
+  {
+    "id": "canvas.storyboard_group.create",
+    "summary": "用 2 到 16 张已上传的图片素材一次创建图片节点和分镜组，按 images 顺序排版并编号。直接传附件的 assetId 和 resourceId，无需预建节点或生成图片。",
+    "readOnly": false,
+    "scope": "canvas",
+    "params": {
+      "additionalProperties": false,
+      "properties": {
+        "canvasId": {
+          "type": "string"
+        },
+        "duplicate": {
+          "description": "明确要求复制同一组时设为 true",
+          "type": "boolean"
+        },
+        "expectedRevision": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "images": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "assetId": {
+                "type": "string"
+              },
+              "resourceId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "assetId",
+              "resourceId"
+            ],
+            "type": "object"
+          },
+          "maxItems": 16,
+          "minItems": 2,
+          "type": "array"
+        },
+        "operationId": {
+          "description": "调用方生成的稳定幂等键；重试同一操作必须复用同一个值，服务端据此回读原结果",
+          "type": "string"
+        },
+        "title": {
+          "description": "分镜组名称",
+          "type": "string"
+        }
+      },
+      "required": [
+        "canvasId",
+        "expectedRevision",
+        "images",
+        "operationId"
+      ],
+      "type": "object"
+    },
+    "assistantModes": [
+      "full-access",
+      "canvas"
     ],
     "assistantProfiles": [
       "canvas"

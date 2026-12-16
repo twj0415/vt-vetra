@@ -55,13 +55,6 @@
     font-size: var(--fs-label);
     overflow-wrap: anywhere;
 }
-.image-size-ratio-icon {
-    display: block;
-    width: 26px;
-    border: 1px solid currentColor;
-    border-radius: 2px;
-    opacity: 0.6;
-}
 .image-size-output {
     padding: 9px 10px;
     border-radius: var(--r-md);

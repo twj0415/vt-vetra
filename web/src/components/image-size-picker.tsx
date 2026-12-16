@@ -1,9 +1,10 @@
 import { useState } from "react";
+import { Copy } from "lucide-react";
 import "./image-size-picker.css";
 import { Input, Button } from "antd";
 import { ChoiceGroup, RatioShape, type ChoiceOption } from "@/components/choice-group";
 import type { ImageCapabilityConfig } from "@/lib/model-capabilities";
-import { IMAGE_RESOLUTIONS, imagePresetForRatio, imagePresetValue, imageQualityForSelection, imageQualityForTier, imageResolutionUsesQuality, imageSizePresets, imageTierAvailable } from "@/lib/image-size-presets";
+import { IMAGE_RATIOS, IMAGE_RESOLUTIONS, imagePresetForRatio, imagePresetValue, imageQualityForSelection, imageQualityForTier, imageResolutionUsesQuality, imageSizePresets, imageTierAvailable } from "@/lib/image-size-presets";
 import { buildImageResolutionOptions, type ImageResolutionOption, type ImageResolutionTier } from "@/lib/image-resolution-tiers";
 
 import { resolveImageRequestSize, validateImageSize } from "@/services/api/image-validation";
@@ -34,7 +35,7 @@ export function ImageSizePicker({ profile, size, quality, onChange, compact = fa
     let restoredCustom: ImageResolutionOption | undefined;
     if (profile.size.allowCustom && size !== "auto") {
         try {
-            if (profile.size.parameter === "size") restoredCustom = buildImageResolutionOptions([resolvedLegacySize || size])[0];
+            if (profile.size.parameter === "size") restoredCustom = buildImageResolutionOptions([resolvedLegacySize || size], profile.size.maxPixels)[0];
             else if (profile.size.parameter === "aspect_ratio") {
                 const restoredTier = imageResolutionUsesQuality(profile)
                     ? IMAGE_RESOLUTIONS.find((value) => imageQualityForTier(profile, value) === (quality || profile.quality.default)) || "1k"
@@ -57,7 +58,25 @@ export function ImageSizePicker({ profile, size, quality, onChange, compact = fa
         (qualityTier && visibleTiers.includes(qualityTier) ? qualityTier : undefined) ||
         (visibleTiers.includes(chosenTier) ? chosenTier : visibleTiers[0]) ||
         "1k";
-    const choices = presets.filter((preset) => preset.tier === tier);
+    const tierPresets = presets.filter((preset) => preset.tier === tier);
+    // 同一档可能同时有多个 16:9 像素规格。比例只显示一次，精确尺寸在选中后切换。
+    const byRatio = new Map<string, ImageResolutionOption>();
+    for (const preset of tierPresets) {
+        const previous = byRatio.get(preset.ratio);
+        if (!previous || preset.size === active?.size || (previous.size !== active?.size && preset.size === profile.size.default)) {
+            byRatio.set(preset.ratio, preset);
+        }
+    }
+    const ratioOrder = new Set([...IMAGE_RATIOS, ...byRatio.keys()]);
+    const choices = Array.from(ratioOrder).flatMap(ratio => byRatio.get(ratio) ?? []);
+    const variants = profile.size.parameter === "size" ? tierPresets.filter(preset => preset.ratio === active?.ratio) : [];
+    const alternativeSizes = variants.length > 1 && <section className="generation-group">
+        <div className="generation-heading">尺寸</div>
+        <div className="generation-choices" role="group" aria-label="像素尺寸">
+            {variants.map(preset => <button type="button" key={preset.size} aria-pressed={active?.size === preset.size}
+                onClick={() => select(preset)}>{preset.width} × {preset.height}</button>)}
+        </div>
+    </section>;
     const select = (preset: ImageResolutionOption) => {
         if (!available(preset.tier)) return;
         setChosenTier(preset.tier);
@@ -78,7 +97,8 @@ export function ImageSizePicker({ profile, size, quality, onChange, compact = fa
     };
     const changeTier = (next: ImageResolutionTier) => {
         const ratio = active?.ratio || (size.includes(":") ? size : "1:1");
-        const candidate = presets.find((preset) => preset.tier === next && preset.ratio === ratio);
+        const candidate = presets.find(preset => preset.tier === next && preset.ratio === ratio && imagePresetValue(profile, preset) === profile.size.default)
+            || presets.find(preset => preset.tier === next && preset.ratio === ratio);
         try {
             if (candidate) select(candidate);
             else if (profile.size.allowCustom) select(makeCustom(next, ratio));
@@ -105,7 +125,7 @@ export function ImageSizePicker({ profile, size, quality, onChange, compact = fa
                 return;
             }
             const value = `${width}x${height}`;
-            validateImageSize(width, height, !profile.size.values.includes(value));
+            validateImageSize(width, height, !profile.size.values.includes(value), profile.size.maxPixels);
             const preset = presets.find((item) => item.size === value) || {
                 ...imagePresetForRatio(width * height <= 2_000_000 ? "1k" : width * height <= 4_300_000 ? "2k" : "4k", `${width}:${height}`),
                 width,
@@ -124,7 +144,7 @@ export function ImageSizePicker({ profile, size, quality, onChange, compact = fa
         const hasAuto = profile.size.values.includes("auto");
         const ratioValue = size === "auto" ? "auto" : active && choices.some((preset) => preset.size === active.size) ? `${active.ratio}:${active.size}` : "custom";
         const ratioOptions: ChoiceOption<string>[] = [
-            ...(hasAuto ? [{ value: "auto", label: "自动", icon: <RatioShape ratio="1:1" />, ariaLabel: "比例 自动" }] : []),
+            ...(hasAuto ? [{ value: "auto", label: "自适应", icon: <Copy size={14} />, ariaLabel: "比例 自动" }] : []),
             ...choices.map((preset) => ({ value: `${preset.ratio}:${preset.size}`, label: preset.ratio, icon: <RatioShape ratio={`${preset.width}:${preset.height}`} />, ariaLabel: `比例 ${preset.ratio}`, title: `${preset.ratio} · ${preset.width} × ${preset.height}` })),
             ...(ratioValue === "custom" ? [{ value: "custom", label: "自定义", icon: <RatioShape ratio={active ? `${active.width}:${active.height}` : "1:1"} />, ariaLabel: `比例 自定义 ${size.replace("x", " × ")}`, title: size.replace("x", " × ") }] : []),
         ];
@@ -132,7 +152,7 @@ export function ImageSizePicker({ profile, size, quality, onChange, compact = fa
             <>
                 <div className="creation-parameter-row">
                     <span className="creation-field-title">比例</span>
-                    <ChoiceGroup ariaLabel="图片比例" columns={6} className="is-ratio" options={ratioOptions} value={ratioValue} onChange={(next) => {
+                    <ChoiceGroup ariaLabel="图片比例" columns={5} className="is-ratio" options={ratioOptions} value={ratioValue} onChange={(next) => {
                         if (next === "custom") return;
                         if (next === "auto") { setError(""); onChange("auto"); return; }
                         const preset = choices.find((item) => `${item.ratio}:${item.size}` === next);
@@ -145,17 +165,17 @@ export function ImageSizePicker({ profile, size, quality, onChange, compact = fa
                         <ChoiceGroup ariaLabel="清晰度" options={visibleTiers.map((value) => ({ value, label: value.toUpperCase(), disabled: !available(value) }))} value={size !== "auto" ? active?.tier : undefined} onChange={changeTier} />
                     </div>
                 ) : null}
-                <output aria-live="polite" className="creation-parameter-note">
+                {alternativeSizes || <output aria-live="polite" className="creation-parameter-note">
                     {size === "auto" ? "尺寸由模型决定" : active ? `${active.width} × ${active.height} px` : size.replace("x", " × ")}
-                    {profile.size.parameter === "aspect_ratio" && size !== "auto" ? " · 换算参考，实际由模型决定" : ""}
-                </output>
+                    {profile.size.parameter === "aspect_ratio" && size !== "auto" ? "（预估）" : ""}
+                </output>}
                 {error ? <p role="alert" className="image-size-error">{error}</p> : null}
             </>
         );
     }
     const tierControls = visibleTiers.length ? (
         <>
-            <div className="image-size-label">分辨率</div>
+            <div className="image-size-label">清晰度</div>
             <div className="image-size-tiers">
                 {visibleTiers.map((value) => (
                     <button type="button" key={value} aria-pressed={size !== "auto" && active?.tier === value} onClick={() => changeTier(value)}>
@@ -167,22 +187,14 @@ export function ImageSizePicker({ profile, size, quality, onChange, compact = fa
     ) : null;
     return (
         <div className="image-size-picker">
-            {tierControls}
-            {profile.size.values.includes("auto") ? (
-                <button
-                    type="button"
-                    className="image-size-auto"
-                    aria-pressed={size === "auto"}
-                    onClick={() => {
-                        setError("");
-                        onChange("auto");
-                    }}
-                >
-                    自动尺寸
-                </button>
-            ) : null}
-            {choices.length ? <div className="image-size-label">宽高比</div> : null}
+            {choices.length ? <div className="image-size-label">比例</div> : null}
             <div className="image-size-ratios">
+                {profile.size.values.includes("auto") && (
+                    <button type="button" className="image-size-auto" title="自动尺寸" aria-pressed={size === "auto"}
+                        onClick={() => { setError(""); onChange("auto"); }}>
+                        <Copy size={14} aria-hidden />自适应
+                    </button>
+                )}
                 {choices.map((preset) => (
                     <button
                         type="button"
@@ -191,16 +203,16 @@ export function ImageSizePicker({ profile, size, quality, onChange, compact = fa
                         aria-pressed={size !== "auto" && active?.size === preset.size && active?.tier === tier}
                         onClick={() => select(preset)}
                     >
-                        <span className="image-size-ratio-icon" style={{ width: 24 * Math.min(1, preset.width / preset.height), height: 24 * Math.min(1, preset.height / preset.width) }} />
+                        <span className="generation-ratio-icon" aria-hidden><RatioShape ratio={`${preset.width}:${preset.height}`} size={15} /></span>
                         <span>{preset.ratio}</span>
                     </button>
                 ))}
             </div>
-            {!choices.length ? <p className="image-size-hint">未配置预设尺寸{profile.size.allowCustom ? "，可输入自定义比例或尺寸" : ""}</p> : null}
-            <output aria-live="polite" className="image-size-output">
+            {tierControls}
+            {alternativeSizes || <output aria-live="polite" className="image-size-output">
                 {size === "auto" ? "尺寸由模型决定" : active ? `${active.ratio} · ${active.width} × ${active.height} px` : size.replace("x", " × ")}
-            </output>
-            {profile.size.parameter === "aspect_ratio" ? <p className="image-size-hint">尺寸为换算参考，实际像素由模型决定{!imageResolutionUsesQuality(profile) && visibleTiers.length <= 1 ? "；当前协议未配置独立分辨率" : ""}。</p> : null}
+                {profile.size.parameter === "aspect_ratio" && active ? "（换算参考）" : ""}
+            </output>}
             {profile.size.allowCustom ? (
                 <details className="image-size-custom">
                     <summary>自定义比例或尺寸</summary>

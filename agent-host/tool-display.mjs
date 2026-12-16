@@ -41,6 +41,14 @@ export function toolSubject(name, args, context = {}) {
   if (tool === 'generationpropose') return args.kind === 'video' ? '视频' : args.kind === 'image' ? '图片' : '';
   if (tool === 'canvasnodecreate') return typeof args.title === 'string' ? titled(args.title) : '';
   if (tool === 'canvasdocumentscreate') return count(args.documents, '份文档');
+  if (tool === 'canvasassetsimport') return count(args.items, '份素材');
+  if (tool === 'canvasstoryboardgroupcreate') return count(args.images, '张图片');
+  if (tool === 'canvasnodesarrange' || tool === 'canvasnodesconfigure') return count(args.nodeIds, '个节点');
+  if (tool === 'canvasnodesupdate') return count(args.updates, '个节点');
+  if (tool === 'canvasedgescreate') return count(args.edges, '条连线');
+  if (tool === 'canvascharactersave') return titled(args.name);
+  if (tool === 'canvasbatchrowsappend') return count(args.rows, '行');
+  if (tool === 'canvasscriptcreate') return count(args.rows, '行分镜');
   if (tool === 'canvasnodescreate' && Array.isArray(args.nodes) &&
       args.nodes.every(node => node && typeof node === 'object' && !Array.isArray(node))) {
     return count(args.nodes, '个节点');
@@ -74,10 +82,21 @@ export function toolOutcome(name, message) {
         return '节点参数格式有误，本次未写入';
       }
       if (tool === 'canvasdocumentscreate' &&
-          /Validation failed for tool "canvas_documents_create"|须以一级标题（# 标题）开头/.test(text)) {
-        return '请检查文档格式和一级标题，本次未写入';
+          /Validation failed for tool "canvas_documents_create"|份文档正文为空/.test(text)) {
+        return '请检查文档正文是否为空';
       }
       if (reason === 'revision_conflict' || reason === 'stale_revision') return '画布已有其他修改，已保留当前内容';
+      if (reason === 'canvas_read_node_missing') return '当前画布里找不到该节点';
+      if (reason === 'node_kind_mismatch') return '节点类型与操作不匹配';
+      if (reason === 'duplicate_node_title') return '节点名称已使用，请换一个名称';
+      if (reason === 'node_locked') return '目标或组内节点已锁定';
+      if (reason === 'node_in_use') return '分镜、批量表或时间线仍有引用，请先解除引用';
+      if (reason === 'invalid_script') return '请检查脚本标题、镜头内容和对应的图片数量';
+      if (reason === 'ops_timeout') return '等待本机服务超时，请核对画布中的实际结果';
+      if (reason === 'scope_denied') return '操作超出本轮可用范围，请检查画布和素材引用';
+      if (reason === 'asset_resource_mismatch') return '素材与文件不匹配，请重新引用素材';
+      if (reason === 'invalid_attachment_selection') return '请选择要完整导入的素材';
+      if (reason === 'unsupported_document' || reason === 'invalid_document') return '请使用 256 KiB 以内的 UTF-8 TXT 或 Markdown 文件';
       if (reason === 'node_field_conflict_already_reported') return '该字段已有冲突，本轮跳过重复写入';
       if (reason === 'unsupported_node_type') return '当前画布不支持直接创建这种节点';
     }
@@ -86,6 +105,9 @@ export function toolOutcome(name, message) {
   }
   const result = envelope(message);
   if (!result || typeof result !== 'object') return '';
+  if (['canvasassetsimport', 'canvasstoryboardgroupcreate', 'canvasscriptcreate'].includes(tool)) {
+    return [count(result.created, '个节点已创建'), count(result.reusedNodeIds, '个节点已复用')].filter(Boolean).join('，');
+  }
   if (tool === 'skillcatalog') {
     const total = Number.isSafeInteger(result.total) ? result.total : Array.isArray(result.skills) ? result.skills.length : -1;
     if (total < 0) return '';

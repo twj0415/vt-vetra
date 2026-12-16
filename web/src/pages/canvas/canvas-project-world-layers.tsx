@@ -23,6 +23,7 @@ type NodeBounds = { left: number; top: number; width: number; height: number; co
 
 type CanvasProjectWorldLayersProps = {
     projectId: string;
+    readOnly: boolean;
     viewportScale: number;
     connectingParams: ConnectionHandle | null;
     openConnection?: ConnectionHandle | null;
@@ -131,6 +132,7 @@ export const CanvasProjectWorldLayers = memo(function CanvasProjectWorldLayers(p
                 isFrameNode(node) ? (
                     <CanvasFrameNode
                         key={node.id}
+                        readOnly={props.readOnly}
                         data={node}
                         dragOffset={props.dragPreview?.nodeIds.has(node.id) ? props.dragPreview : undefined}
                         childNodes={framePreviewNodes(node)}
@@ -148,6 +150,7 @@ export const CanvasProjectWorldLayers = memo(function CanvasProjectWorldLayers(p
                 ) : (
                     <CanvasNode
                         key={node.id}
+                        readOnly={props.readOnly}
                         data={node}
                         dragOffset={props.dragPreview?.nodeIds.has(node.id) ? props.dragPreview : undefined}
                         scale={viewportScale}

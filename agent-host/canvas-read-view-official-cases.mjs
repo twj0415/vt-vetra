@@ -5,10 +5,168 @@ import os from 'node:os';
 import path from 'node:path';
 import { createServer } from 'node:http';
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { ModelRuntime } from '@earendil-works/pi-coding-agent';
 import { createModels } from '@earendil-works/pi-ai/models';
 import { createOperationBridge } from './operation-bridge.mjs';
 import { createDurableSessionStore } from './durable-session-owner.mjs';
+import { canvasCommand, commandReply } from './canvas-command.mjs';
+
+async function fixtureStore(directory, baseUrl) {
+  const runtime = await ModelRuntime.create({ authPath: path.join(directory, 'auth.json'), modelsPath: null, refreshOnCreate: false });
+  runtime.registerProvider('fixture', { api: 'openai-completions', apiKey: 'synthetic', baseUrl: `${baseUrl}/v1`, models: [{ id: 'fixture', name: 'fixture', reasoning: false, input: ['text'], contextWindow: 200000, maxTokens: 2048, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }] });
+  const models = createModels();
+  models.setProvider(runtime.getProvider('fixture'));
+  const bridge = createOperationBridge({ opsUrl: baseUrl, hostToken: 'synthetic', turnBudgetContext: new AsyncLocalStorage() });
+  await bridge.loadDescriptors();
+  return createDurableSessionStore({ sessionRoot: path.join(directory, 'sessions'), workspaceRoot: path.join(directory, 'workspace'),
+    getModels: () => models, getModelRef: () => ({ provider: 'fixture', modelId: 'fixture' }), buildTools: bridge.buildTools,
+    authorizeTurn: async () => ({ open: true, canvasId: 'canvas', permissionMode: 'canvas' }), completeTurn: async () => {}, settings: { retry: { maxRetries: 0 } } });
+}
+
+test('explicit canvas commands use one authorized batch, persist once and never dispatch a model', { timeout: 30000 }, async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'vetra-canvas-command-'));
+  const descriptors = JSON.parse(fs.readFileSync(new URL('./operation-descriptors.fixture.json', import.meta.url), 'utf8'));
+  const attachments = Array.from({length: 6}, (_, i) => ({ kind: 'image', assetId: `a${i}`, resourceId: `r${i}` }));
+  const base = { canvasId: 'canvas', scope: {kind: 'canvas', id: 'canvas'}, permissionMode: 'canvas', revisionBefore: 11 };
+  const command = { ...base, userText: '请帮我把这六张图片加到画布上', attachments };
+  const planned = canvasCommand(command);
+  assert.deepEqual(canvasCommand({ ...command, userText: '添加6张图片到画布' }), planned);
+  assert.throws(() => commandReply(planned, { revision: 12, created: [{ id: 'one' }] }), {reason:'canvas_receipt_missing'});
+  for (const extra of [{permissionMode:'read-only'}, {userText:'把其中五张图加到画布'}, {userText:'把这六张图片加到画布，按内容分组'},
+    {userText:'不要把这六张图片加到画布'}, {userText:'把5张图加到画布'}, {skills:[{}]}, {questionAnswer:{}}, {references:[{kind:'canvas',id:'foreign'}]}]) {
+    assert.equal(canvasCommand({...command, ...extra}), undefined);
+  }
+  const writes = [];
+  let requests = 0, store;
+  const server = createServer(async (req, res) => {
+    if (req.url === '/ops') return res.end(JSON.stringify({ code: 0, data: { ops: descriptors } }));
+    if (!req.url.startsWith('/ops/')) { requests++; res.writeHead(400); return res.end('{}'); }
+    let raw = '';
+    for await (const chunk of req) raw += chunk;
+    const { params, opId } = JSON.parse(raw);
+    writes.push({ name: req.url, params, opId, turn: req.headers['x-vetra-agent-turn'] });
+    const result = { canvasId: 'canvas', revision: params.expectedRevision + 1, previousRevision: params.expectedRevision,
+      created: params.items?.map(item => ({id: item.assetId})), updatedNodeIds: params.nodeIds, draftConfigured: Boolean(params.patch),
+      createdEdgeIds: params.edges?.map((_, i) => `edge-${i}`) };
+    res.end(JSON.stringify({ code: 0, data: { result } }));
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  try {
+    store = await fixtureStore(directory, baseUrl);
+    let entry = await store.ensureSession('canvas');
+    const session = entry.sessionId;
+    const cases = [[command.userText, 'canvas.assets.import'], ['把选中的节点横向排列', 'canvas.nodes.arrange'],
+      ['把选中的视频时长改成8秒', 'canvas.nodes.configure'], ['按选择顺序连线', 'canvas.edges.create']];
+    for (const [index, [text, op]] of cases.entries()) {
+      const input = { ...base, revisionBefore: 11 + index, turnId: `turn-${index}`, userText: text, content: [{type:'text', text}],
+        ...(index === 0 ? {attachments, references: attachments.map(item => ({kind:'asset', id:item.assetId}))} : {selectedNodeIds: ['one', 'two']}) };
+      const started = performance.now();
+      let submission = await store.submit(entry, input);
+      if (op === 'canvas.nodes.arrange') {
+        // The durable command was admitted, but the old host never ran the operation.
+        await submission.wait(BACKGROUND_CONTEXT);
+        await store.disposeAll();
+        store = await fixtureStore(directory, baseUrl);
+        entry = await store.ensureSession('canvas', session);
+        submission = await store.recover(entry);
+      }
+      const result = await store.wait(entry, submission);
+      console.log(op, Math.round(performance.now() - started), 'ms');
+      assert.equal(requests, 0);
+      assert.equal(result.error, null, JSON.stringify(result));
+      assert.equal(writes[index].name, `/ops/${op}`);
+      assert.equal(writes[index].turn, input.turnId);
+      assert.equal(result.change.revisionAfter, input.revisionBefore + 1);
+      assert.equal(result.toolCalls.length, 1);
+      assert.equal(result.change.operationIds[0], writes[index].opId);
+      if (!index) assert.equal(result.change.createdNodeIds.length, 6);
+      const duplicate = await store.submit(entry, input);
+      assert.equal((await store.wait(entry, duplicate)).reply, result.reply);
+      assert.equal(writes.length, index + 1);
+    }
+    await store.disposeAll();
+    store = await fixtureStore(directory, baseUrl);
+    entry = await store.ensureSession('canvas', session);
+    const history = await store.history('canvas', entry.sessionId);
+    assert.equal(history.turns.length, cases.length);
+    assert.match(history.turns[0].reply, /6 份素材/);
+    assert.equal(requests, 0);
+  } finally {
+    await store?.disposeAll();
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('official Durable creates a free-form Markdown document alongside ordered image attachments', { timeout: 30000 }, async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'vetra-canvas-import-'));
+  const descriptors = JSON.parse(fs.readFileSync(new URL('./operation-descriptors.fixture.json', import.meta.url), 'utf8'));
+  const attachments = [5, 6, 7, 1, 2, 3, 4].map(i => ({ kind: 'image', name: `分镜${i}.png`, assetId: `asset-${i}`, resourceId: `res-${i}` }));
+  attachments.push({ kind: 'file', name: '分镜.txt', assetId: 'script', resourceId: 'text' });
+  const imageNodeIds = Array.from({ length: 7 }, (_, i) => `node-${i+1}`);
+  const source = '第一幕 内景 夜\n\n甲：出发！\n转场：淡出';
+  const steps = [
+    ['canvas_assets_import', { imagesOnly: true }],
+    ['canvas_documents_create', { documents: [source] }],
+  ];
+  const writes = [];
+  let requests = 0, providerError, store;
+  const server = createServer(async (req, res) => {
+    try {
+      if (req.url === '/ops') return res.end(JSON.stringify({ code: 0, data: { ops: descriptors } }));
+      let raw = '';
+      for await (const chunk of req) raw += chunk;
+      const body = JSON.parse(raw);
+      if (req.url.startsWith('/ops/')) {
+        assert.equal(req.headers['x-vetra-agent-turn'], 'canvas-import-turn');
+        writes.push({ url: req.url, ...body });
+        const result = writes.length === 1
+          ? { previousRevision: 44, revision: 45, created: imageNodeIds.map(id => ({id})), imageNodeIds, writeBaselines: {'node.binding:node-1':'internal'} }
+          : { previousRevision: 45, revision: 46, created: [{id: 'doc', type: 'markdown'}] };
+        return res.end(JSON.stringify({ code: 0, data: { result: { canvasId: 'canvas', ...result } } }));
+      }
+      const step = steps[requests++];
+      assert(!body.tools.some(tool => tool.function.name === 'canvas_script_create'));
+      if (step) assert(body.tools.some(tool => tool.function.name === step[0]));
+      assert(!JSON.stringify(body.messages).includes('writeBaselines'));
+      const delta = step ? { role: 'assistant', tool_calls: [{ index: 0, id: `step-${requests}`, type: 'function', function: { name: step[0], arguments: JSON.stringify(step[1]) } }] }
+        : { role: 'assistant', content: '已完成' };
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      const frame = (delta, finish_reason) => res.write('data: ' + JSON.stringify({ id: 'fixture', object: 'chat.completion.chunk', model: 'fixture', choices: [{index: 0, delta, finish_reason}] }) + '\n\n');
+      frame(delta, null);
+      frame({}, step ? 'tool_calls' : 'stop');
+      res.end('data: [DONE]\n\n');
+    } catch (error) {
+      providerError = error;
+      res.writeHead(500);
+      res.end('fixture assertion failed');
+    }
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  try {
+    store = await fixtureStore(directory, baseUrl);
+    const entry = await store.ensureSession('canvas');
+    const submission = await store.submit(entry, { turnId: 'canvas-import-turn', content: `按镜号导入七图，将这段剧本放到画布上\n${source}`, attachments, revisionBefore: 42 });
+    const result = await store.wait(entry, submission);
+    if (providerError) throw providerError;
+    assert.equal(result.error, null);
+    assert.equal(writes.length, 2);
+    assert.equal(writes[0].url, '/ops/canvas.assets.import');
+    assert.deepEqual(writes[0].params, { canvasId: 'canvas', expectedRevision: 42, items: imageNodeIds.map((_,i) => ({assetId:`asset-${i+1}`,resourceId:`res-${i+1}`})) });
+    assert.equal(writes[1].url, '/ops/canvas.nodes.create');
+    assert.deepEqual(writes[1].params, { canvasId:'canvas', expectedRevision:45, nodes:[{type:'markdown',title:'第一幕 内景 夜',prompt:source}] });
+    assert.deepEqual(result.change.createdNodeIds, [...imageNodeIds, 'doc']);
+  } finally {
+    await store?.disposeAll();
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
 
 test('official Durable provider receives complete parseable 23-node view and original field chunk', { timeout: 30000 }, async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'vetra-canvas-view-'));
@@ -40,7 +198,10 @@ test('official Durable provider receives complete parseable 23-node view and ori
     if (req.url === '/ops/canvas.get') {
       const body = JSON.parse(raw); assert.deepEqual(body.params, { canvasId: 'canvas' });
       assert.equal(req.headers['x-vetra-agent-turn'], 'canvas-view-turn');
-      reads++; res.end(JSON.stringify({ code: 0, data: { result: { canvasId: 'canvas', canvas } } })); return;
+      reads++;
+      // Keep the request in flight until both independent SDK calls can join it.
+      await new Promise(resolve => setTimeout(resolve, 45));
+      res.end(JSON.stringify({ code: 0, data: { result: { canvasId: 'canvas', canvas } } })); return;
     }
     const payload = JSON.parse(raw); requests++;
     const descriptor = payload.tools.find(tool => tool.function.name === 'canvas_get');
@@ -71,7 +232,13 @@ test('official Durable provider receives complete parseable 23-node view and ori
         assert.equal(tail.metadata.taskId, 'task-22'); assert.equal(tail.metadata.storageKey, 'resource:r-22');
         assert.equal(tail.metadata.model, 'configured-model');
         assert.equal(tail.metadata.prompt.complete, false);
-      } else assert.equal(view.result.value, longPrompt.slice(8000, 16000));
+      } else {
+        assert.equal(toolResults.length, 6);
+        const range = JSON.parse(toolResults.find(message => message.tool_call_id === 'range').content);
+        assert.equal(range.result.value, longPrompt.slice(1500, 2900));
+        assert.equal(range.result.readView.nextTextOffset, 2900);
+        assert.equal(JSON.parse(toolResults.find(message => message.tool_call_id === 'canvas-5').content).result.value, longPrompt.slice(8000, 16000));
+      }
     }
     res.writeHead(200, { 'content-type': 'text/event-stream' });
     const frame = (delta, finish_reason = null) => res.write('data: ' + JSON.stringify({ id: 'fixture', object: 'chat.completion.chunk', model: 'fixture', choices: [{ index: 0, delta, finish_reason }] }) + '\n\n');
@@ -79,7 +246,10 @@ test('official Durable provider receives complete parseable 23-node view and ori
       ...(requests === 2 ? { section: 'canvas', fieldPath: '/nodes' } :
         requests === 3 ? { nodeId: 'node-0', fieldPath: '/metadata/field-19' } :
         { nodeId: 'node-22', ...(requests === 5 ? { fieldPath: '/metadata/prompt', textOffset: 8000 } : {}) }) } };
-    frame(requests < 6 ? { role: 'assistant', tool_calls: [{ index: 0, id: `canvas-${requests}`, type: 'function', function: { name: 'canvas_get', arguments: JSON.stringify(args) } }] } : { role: 'assistant', content: 'Verified all 23 IDs and revision' });
+    const calls = [{ index: 0, id: `canvas-${requests}`, type: 'function', function: { name: 'canvas_get', arguments: JSON.stringify(args) } }];
+    if (requests === 5) calls.push({ index: 1, id: 'range', type: 'function', function: { name: 'canvas_get',
+      arguments: JSON.stringify({ readView: { ...args.readView, textOffset: 1500, limit: 1400 } }) } });
+    frame(requests < 6 ? { role: 'assistant', tool_calls: calls } : { role: 'assistant', content: 'Verified all 23 IDs and revision' });
     frame({}, requests < 6 ? 'tool_calls' : 'stop'); res.end('data: [DONE]\n\n');
     } catch (error) { providerError = error; res.writeHead(500); res.end('fixture assertion failed'); }
   });
@@ -87,14 +257,7 @@ test('official Durable provider receives complete parseable 23-node view and ori
   const baseUrl = `http://127.0.0.1:${server.address().port}`;
   let store;
   try {
-    const runtime = await ModelRuntime.create({ authPath: path.join(directory, 'auth.json'), modelsPath: null, refreshOnCreate: false });
-    runtime.registerProvider('fixture', { api: 'openai-completions', apiKey: 'synthetic', baseUrl: `${baseUrl}/v1`, models: [{ id: 'fixture', name: 'fixture', reasoning: false, input: ['text'], contextWindow: 200000, maxTokens: 512, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }] });
-    const models = createModels(); models.setProvider(runtime.getProvider('fixture'));
-    const bridge = createOperationBridge({ opsUrl: baseUrl, hostToken: 'synthetic', turnBudgetContext: new AsyncLocalStorage() });
-    await bridge.loadDescriptors();
-    store = createDurableSessionStore({ sessionRoot: path.join(directory, 'sessions'), workspaceRoot: path.join(directory, 'workspace'),
-      getModels: () => models, getModelRef: () => ({ provider: 'fixture', modelId: 'fixture' }), buildTools: bridge.buildTools,
-      authorizeTurn: async () => ({ open: true, canvasId: 'canvas', permissionMode: 'canvas' }), completeTurn: async () => {}, settings: { retry: { maxRetries: 0 } } });
+    store = await fixtureStore(directory, baseUrl);
     const entry = await store.ensureSession('canvas');
     const submitted = await store.submit(entry, { turnId: 'canvas-view-turn', content: 'Read the canvas and inspect the final node original prompt', revisionBefore: 399 });
     const result = await store.wait(entry, submitted);

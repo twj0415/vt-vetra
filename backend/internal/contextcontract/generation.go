@@ -112,7 +112,8 @@ type Envelope struct {
 var skillTag = regexp.MustCompile(`@\[skill:[^\]]+\]`)
 
 var allowedOptionKeys = map[string]struct{}{
-	"size": {}, "quality": {}, "transparentBackground": {}, "videoSeconds": {}, "vquality": {},
+	"generationParameters": {},
+	"size":                 {}, "quality": {}, "transparentBackground": {}, "videoSeconds": {}, "vquality": {},
 	"videoGenerateAudio": {}, "videoWatermark": {}, "videoArkPrivateAssetUpload": {},
 	"seedreamMode": {}, "seedreamMaxImages": {}, "seedreamOutputFormat": {}, "seedreamOptimize": {}, "seedreamWatermark": {},
 	"imageOutputFormat": {}, "gifFrameCount": {}, "gifFrameDurationMs": {},
@@ -121,6 +122,13 @@ var allowedOptionKeys = map[string]struct{}{
 func IsAllowedOption(key string) bool {
 	_, ok := allowedOptionKeys[key]
 	return ok
+}
+
+func ReferenceLimit(kind string) int {
+	if kind == "video" {
+		return 70
+	}
+	return 16
 }
 
 // Options is the credential-free execution option allowlist, shared with the web composer.
@@ -166,7 +174,7 @@ func (e Envelope) ValidateResult(result Result) error {
 		}
 		return nil
 	}
-	if result.SchemaVersion != 1 || result.Status != "ready" || result.Question != "" || result.Reply != "" || result.RawPrompt != e.Input.RawPrompt || result.HistoryRevision == "" || len(result.HistoryRevision) > 128 || len(result.Constraints) > 32 || len(result.References) > 16 || result.Prompt != Compile(result.RawPrompt, result.Constraints) || len(result.Prompt) > 24000 || strings.TrimSpace(result.Prompt) == "" {
+	if result.SchemaVersion != 1 || result.Status != "ready" || result.Question != "" || result.Reply != "" || result.RawPrompt != e.Input.RawPrompt || result.HistoryRevision == "" || len(result.HistoryRevision) > 128 || len(result.Constraints) > 32 || len(result.References) > ReferenceLimit(e.Input.Kind) || result.Prompt != Compile(result.RawPrompt, result.Constraints) || len(result.Prompt) > 24000 || strings.TrimSpace(result.Prompt) == "" {
 		return invalid
 	}
 	seen := map[Constraint]bool{}

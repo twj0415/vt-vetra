@@ -175,12 +175,26 @@ func (s *Service) providerCancellationInput(task *model.Task) (canvasGenerationI
 	return input, nil
 }
 
+func metasoVideoTask(interfaceType string) bool {
+	return interfaceType == "metaso-video" || interfaceType == "metaso-h3-ir"
+}
+
 func supportsProviderCancellation(interfaceType string) bool {
-	return interfaceType == string(model.ChannelInterfaceGeminiVeo) || model.IsVolcengineArkVideoProtocol(model.ChannelInterfaceType(interfaceType))
+	return metasoVideoTask(interfaceType) || interfaceType == string(model.ChannelInterfaceGeminiVeo) || model.IsVolcengineArkVideoProtocol(model.ChannelInterfaceType(interfaceType))
 }
 
 func cancelProviderTask(ctx context.Context, config providerConfig, providerRequestID string) error {
 	switch {
+	case metasoVideoTask(config.InterfaceType):
+		// The same DELETE removes finished tasks. Only cancel a verified live task.
+		_, status, err := queryProviderCancellation(ctx, config, providerRequestID)
+		if err != nil {
+			return err
+		}
+		if status != "queued" && status != "running" && status != "processing" {
+			return nil
+		}
+		return deleteProviderTask(ctx, config, "/v2/video_generation/"+url.PathEscape(providerRequestID))
 	case config.InterfaceType == string(model.ChannelInterfaceGeminiVeo):
 		path := "/" + strings.TrimLeft(providerRequestID, "/") + ":cancel"
 		return postGeminiJSON(ctx, config, path, map[string]any{}, &map[string]any{})
@@ -230,13 +244,20 @@ func queryProviderCancellation(ctx context.Context, config providerConfig, provi
 			return providerCancellationFailed, firstNonEmpty(message, "failed"), nil
 		}
 		return providerCancellationSucceeded, "succeeded", nil
-	case model.IsVolcengineArkVideoProtocol(model.ChannelInterfaceType(config.InterfaceType)):
+	case metasoVideoTask(config.InterfaceType) || model.IsVolcengineArkVideoProtocol(model.ChannelInterfaceType(config.InterfaceType)):
 		var state map[string]any
-		if err := getJSON(ctx, config, "/contents/generations/tasks/"+url.PathEscape(providerRequestID), &state); err != nil {
+		path, envelope := "/contents/generations/tasks/", "data"
+		if metasoVideoTask(config.InterfaceType) {
+			path, envelope = "/v2/query/video_generation/", "task"
+		}
+		if err := getJSON(ctx, config, path+url.PathEscape(providerRequestID), &state); err != nil {
 			return "", "", err
 		}
-		if data, ok := state["data"].(map[string]any); ok {
+		if data, ok := state[envelope].(map[string]any); ok {
 			state = data
+		}
+		if metasoVideoTask(config.InterfaceType) && stringField(state, "id") != providerRequestID {
+			return "", "", errors.New("秘塔返回的任务 ID 与取消记录不一致")
 		}
 		status := strings.ToLower(strings.TrimSpace(stringField(state, "status")))
 		switch status {

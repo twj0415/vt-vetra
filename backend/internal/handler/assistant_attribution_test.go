@@ -127,6 +127,94 @@ func TestAgentOpsRejectsForgedTurnFromRegisteredClient(t *testing.T) {
 	}
 }
 
+func TestAgentOpsPlacesNewMediaOnceAtLiveCanvasView(t *testing.T) {
+	env := newAssistantTestEnv(t, nil)
+	const turnID = "abcd1234abcd1234"
+	env.beginTurn(t, turnID, app.AssistantTurnInput{})
+	revision, count := env.canvasSnapshot(t)
+	params := map[string]any{"canvasId": env.canvasID, "expectedRevision": revision,
+		"nodes": []any{map[string]any{"title": "竖图", "type": "image", "size": "9:16"}}}
+	for _, left := range []int{-10600, 0} {
+		request := mustJSONString(t, map[string]any{"opId": "place-media-1", "params": params,
+			"placement": map[string]any{"view": map[string]int{"left": left, "right": left + 1800, "top": -10700, "bottom": -9700}}})
+		status, body := env.opsBody("canvas.nodes.create", turnID, request)
+		if status != http.StatusOK {
+			t.Fatalf("新增媒体失败 %d %s", status, body)
+		}
+		var receipt struct {
+			Data struct {
+				Replayed bool
+				Result   struct {
+					Created []struct {
+						Width, Height float64
+						Position      struct{ X, Y float64 }
+					}
+				}
+			}
+		}
+		if err := json.Unmarshal([]byte(body), &receipt); err != nil || receipt.Data.Replayed != (left == 0) || len(receipt.Data.Result.Created) != 1 {
+			t.Fatalf("回执异常 %s", body)
+		}
+		item := receipt.Data.Result.Created[0]
+		if item.Width != 405 || item.Height != 720 || item.Position.X != -9902.5 || item.Position.Y != -10560 {
+			t.Fatalf("竖图位置或尺寸异常 %+v", item)
+		}
+	}
+	if after, n := env.canvasSnapshot(t); after != revision+1 || n != count+1 {
+		t.Fatalf("回放重复写入 revision=%d count=%d", after, n)
+	}
+}
+
+func TestAgentOpsRepacksNewBatchAfterRatioChange(t *testing.T) {
+	env := newAssistantTestEnv(t, nil)
+	const turnID = "adcd1234abcd5678"
+	env.beginTurn(t, turnID, app.AssistantTurnInput{})
+	revision, count := env.canvasSnapshot(t)
+	drafts := []map[string]string{}
+	for _, title := range []string{"一", "二", "三", "四", "五", "六", "七", "八"} {
+		drafts = append(drafts, map[string]string{"title": title, "type": "video"})
+	}
+	params := mustJSONString(t, map[string]any{"canvasId": env.canvasID, "expectedRevision": revision, "nodes": drafts})
+	status, body := env.opsRaw("canvas.nodes.create", "create-batch", turnID, params)
+	var receipt struct {
+		Data struct {
+			Result struct{ Created []struct{ ID string } }
+		}
+	}
+	if status != http.StatusOK || json.Unmarshal([]byte(body), &receipt) != nil || len(receipt.Data.Result.Created) != len(drafts) {
+		t.Fatalf("创建失败 %s", body)
+	}
+	var ids []string
+	for _, item := range receipt.Data.Result.Created {
+		ids = append(ids, item.ID)
+	}
+	request := mustJSONString(t, map[string]any{"opId": "configure-batch", "placement": map[string]any{"previous": ids},
+		"params": map[string]any{"canvasId": env.canvasID, "expectedRevision": revision + 1, "kind": "video", "nodeIds": ids, "patch": map[string]any{"size": "9:16"}}})
+	if status, body := env.opsBody("canvas.nodes.configure", turnID, request); status != http.StatusOK {
+		t.Fatalf("批量改比例失败 %s", body)
+	}
+	owner, err := env.service.LocalWorkspaceOwner()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := env.service.UserCanvasProject(owner.ID, env.canvasID)
+	var doc struct {
+		Nodes []struct {
+			Width, Height float64
+			Position      struct{ X, Y float64 }
+		}
+	}
+	if err != nil || json.Unmarshal(raw, &doc) != nil || len(doc.Nodes) != count+len(ids) {
+		t.Fatalf("无法读取新增节点 %v", err)
+	}
+	first := doc.Nodes[count].Position
+	for i, item := range doc.Nodes[count:] {
+		if item.Width != 405 || item.Height != 720 || item.Position.X != first.X+float64(i%4)*477 || item.Position.Y != first.Y+float64(i/4)*792 {
+			t.Fatalf("第 %d 个节点未按新尺寸重排 %+v", i+1, item)
+		}
+	}
+}
+
 func TestAgentOpsRejectsCrossCanvasWriteFromAssistant(t *testing.T) {
 	env := newAssistantTestEnv(t, nil)
 	owner, err := env.service.LocalWorkspaceOwner()
@@ -279,6 +367,13 @@ func TestAssistantChatGrantsOnlyVerifiedReferences(t *testing.T) {
 		if _, err := env.service.UpsertUserCanvasProject(owner.ID, encoded); err != nil {
 			t.Fatal(err)
 		}
+	}
+	var repeated []assistantReference
+	for range assistantMaxReferences + 1 {
+		repeated = append(repeated, assistantReference{Kind: "canvas", ID: "ref-canvas"})
+	}
+	if refs, err := normalizeAssistantReferences(env.service, owner.ID, repeated); err != nil || len(refs) != 1 {
+		t.Fatalf("重复引用应只占一个名额: %v %v", refs, err)
 	}
 
 	// 不存在的素材引用：整轮拒绝，且不转发给宿主。

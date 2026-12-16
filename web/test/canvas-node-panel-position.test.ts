@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import { CANVAS_MAIN_DOCK_CLEARANCE, getNodePanelPosition } from "@/components/canvas/canvas-workspace-overlays";
+import { fitCanvasOcclusion } from "@/lib/canvas/canvas-occlusion";
 import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
 
 const mediaNode = {
@@ -12,6 +13,12 @@ const mediaNode = {
 } as CanvasNodeData;
 
 describe("canvas media prompt panel placement", () => {
+    test("窄屏避开左侧工具栏，侧窗过宽时保留可操作区域", () => {
+        expect(fitCanvasOcclusion({ left: 72, right: 0 }, 390)).toEqual({ left: 72, right: 0 });
+        expect(fitCanvasOcclusion({ left: 72, right: 320 }, 390)).toEqual({ left: 72, right: 0 });
+        expect(fitCanvasOcclusion({ left: 320, right: 0 }, 390)).toEqual({ left: 0, right: 0 });
+    });
+
     test("keeps the panel below the node even when it extends past the viewport", () => {
         const position = getNodePanelPosition(
             mediaNode,

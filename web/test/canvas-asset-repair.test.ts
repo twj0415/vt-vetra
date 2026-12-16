@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 
+import { findCanvasNodeAsset } from "@/lib/canvas/canvas-node-asset";
 import { collectCanvasMediaAssetIds, rebindInconsistentCanvasAssets, repairMissingCanvasAssets } from "@/services/canvas-asset-repair";
+import { canvasAssetSaveFilter } from "@/services/project-asset-sync";
 import { useAssetStore, type Asset } from "@/stores/use-asset-store";
 import { useCanvasStore, type CanvasProject } from "@/stores/canvas/use-canvas-store";
 import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
@@ -30,6 +32,31 @@ function videoNode(id: string, assetId: string | undefined, storageKey: string):
         metadata: { assetId, storageKey, content: "blob:http://localhost/preview" },
     };
 }
+
+test("只有当前内容已确认入库才收起保存操作，保留上传重试、分类变更和关联作品的入口", () => {
+    const asset: Asset = { ...videoAsset("owned", "resource:source"), status: "confirmed", category: "material" };
+    const video = videoNode("video", "owned", "resource:source");
+    expect(canvasAssetSaveFilter([asset])(video)).toBe(false);
+    expect(canvasAssetSaveFilter([asset], [])(video)).toBe(true);
+    const linked = { id: asset.id, category: "material" as const, status: "confirmed", storageKey: "resource:source" };
+    expect(canvasAssetSaveFilter([asset], [linked])(video)).toBe(false);
+    expect(canvasAssetSaveFilter([asset], [{ ...linked, status: "pending" }])(video)).toBe(true);
+    expect(canvasAssetSaveFilter([asset], [{ ...linked, storageKey: "resource:other" }])(video)).toBe(true);
+    expect(canvasAssetSaveFilter([asset], [])({ ...video, metadata: { ...video.metadata, content: undefined } })).toBe(true);
+    expect(canvasAssetSaveFilter([asset])(videoNode("video", "owned", "resource:other"))).toBe(true);
+    expect(canvasAssetSaveFilter([{ ...asset, pendingRemoteUpload: true }])(video)).toBe(true);
+    expect(canvasAssetSaveFilter([asset])({ ...video, metadata: { ...video.metadata, assetCategory: "environment" } })).toBe(true);
+});
+
+test("文本改写后可再次加入素材，保留先前保存的正文", () => {
+    const asset: Asset = { ...videoAsset("copy"), kind: "text", data: { content: "原文" }, status: "confirmed" };
+    const node = { ...videoNode("node", undefined, ""), type: CanvasNodeType.Text, metadata: { assetId: asset.id, content: "原文" } };
+    const edited = { ...node, metadata: { ...node.metadata, content: "改写后的内容" } };
+    expect(canvasAssetSaveFilter([asset])(node)).toBe(false);
+    expect(findCanvasNodeAsset([asset], node, "canvas")).toBe(asset);
+    expect(canvasAssetSaveFilter([asset])(edited)).toBe(true);
+    expect(findCanvasNodeAsset([asset], edited, "canvas")).toBeUndefined();
+});
 
 function project(id: string, nodes: CanvasNodeData[], clips: TimelineClip[] = []): CanvasProject {
     return {

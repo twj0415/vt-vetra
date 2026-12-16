@@ -1,4 +1,5 @@
 import { ImageSizePicker } from "./image-size-picker";
+import { GenerationParameterFields } from "./generation-parameter-fields";
 import { imageResolutionUsesQuality } from "@/lib/image-size-presets";
 import { type CSSProperties, type ReactNode } from "react";
 import "./image-settings-panel.css";
@@ -49,7 +50,7 @@ const aspectOptions: AspectOption[] = [
 
 type ImageSettingsPanelProps = {
     config: AiConfig;
-    onConfigChange: (key: "quality" | "size" | "transparentBackground" | "count" | "seedreamMode" | "seedreamMaxImages" | "seedreamOutputFormat" | "seedreamOptimize" | "seedreamWatermark" | "imageOutputFormat" | "gifFrameCount" | "gifFrameDurationMs", value: string) => void;
+    onConfigChange: (key: "generationParameters" | "quality" | "size" | "transparentBackground" | "count" | "seedreamMode" | "seedreamMaxImages" | "seedreamOutputFormat" | "seedreamOptimize" | "seedreamWatermark" | "imageOutputFormat" | "gifFrameCount" | "gifFrameDurationMs", value: string) => void;
     theme: CanvasTheme;
     showTitle?: boolean;
     showQuality?: boolean;
@@ -63,7 +64,7 @@ type ImageSettingsPanelProps = {
     quickCount?: number;
 };
 
-export function ImageSettingsPanel({ config, onConfigChange, theme, showTitle = true, showQuality = true, showTransparent = true, showSize = true, showCount = true, showAnimation = false, className = "w-[300px]", maxCount = 15, quickCount = 3 }: ImageSettingsPanelProps) {
+export function ImageSettingsPanel({ config, onConfigChange, theme, showTitle = true, showQuality = true, showTransparent = true, showSize = true, showCount = true, showAnimation = false, className = "w-[300px]", maxCount = 15, quickCount }: ImageSettingsPanelProps) {
     const profile = mergedImageCapabilityConfig(config, config.model || config.imageModel);
     const seedream = seedreamProtocolFamily(config.model || config.imageModel, resolveModelRequestConfig(config, config.model || config.imageModel).interfaceType);
     const normalized = normalizeImageValue(profile, config);
@@ -75,22 +76,18 @@ export function ImageSettingsPanel({ config, onConfigChange, theme, showTitle = 
     // 多张图拆成多次单张请求，可选张数不受模型 maxOutputs 限制。
     const effectiveMaxCount = maxCount;
     const count = Math.max(1, Math.min(effectiveMaxCount, Number(normalized.count)));
+    const presets = quickCount === undefined && effectiveMaxCount >= 4 ? [1, 2, 4]
+        : Array.from({ length: Math.min(quickCount ?? 3, effectiveMaxCount) }, (_, index) => index + 1);
     const activeSize = normalized.size;
     const activeQualityOptions = profile.quality.values.map((value) => qualityOptions.find((item) => item.value === value) || { value, label: value });
 
     const transparentVisible = showTransparent && !animated && profile.transparentBackground.supported && (!seedream || config.seedreamMode !== "layers");
     const transparentHint = seedream ? "保留参考图中的透明区域，需要连接一张透明图片。" : "请求模型输出保留 Alpha 通道的 PNG";
-    // 颜色按画布主题写入变量，样式表只引用变量：轨道 7%、悬停 10%、选中 12% 加一圈淡描边，不用亮白边。
     const themeVars = {
-        color: theme.node.text,
-        "--is-muted": theme.node.muted,
-        "--is-track": theme.toolbar.itemHover,
-        "--is-hover": theme.toolbar.activeBg,
-        "--is-active": theme.toolbar.activeBg,
-        "--is-ring": theme.toolbar.border,
+        "--gen-ink": theme.node.text,
+        "--gen-muted": theme.node.muted,
     } as CSSProperties;
 
-    // 顺序：尺寸（分辨率 / 比例 / 自定义）→ 质量 → 张数 → 开关；与常用程度一致，开关说明收进悬停提示。
     return (
         <ImageSettingsTheme theme={theme}>
             <div
@@ -120,12 +117,12 @@ export function ImageSettingsPanel({ config, onConfigChange, theme, showTitle = 
                     <div className="image-settings-group">
                         <SettingTitle>{seedream ? "生成批次" : "生成张数"}</SettingTitle>
                         <div className="image-settings-segmented" role="group" aria-label={seedream ? "生成批次" : "生成张数"}>
-                            {Array.from({ length: Math.min(quickCount, effectiveMaxCount) }, (_, index) => index + 1).map((value) => (
+                            {presets.map((value) => (
                                 <OptionPill key={value} selected={count === value} onClick={() => onConfigChange("count", String(value))}>
                                     {value}
                                 </OptionPill>
                             ))}
-                            <CountInput value={count} quickCount={quickCount} max={effectiveMaxCount} onChange={(value) => onConfigChange("count", String(value || 1))} />
+                            {presets.length < effectiveMaxCount && <CountInput value={count} presets={presets} max={effectiveMaxCount} onChange={value => onConfigChange("count", String(value))} />}
                         </div>
                     </div>
                 ) : null}
@@ -170,6 +167,7 @@ export function ImageSettingsPanel({ config, onConfigChange, theme, showTitle = 
                         <div className="image-settings-hint">约 {gifLoopSeconds(animation.gifFrameCount, animation.gifFrameDurationMs)} 秒循环一次；帧尺寸由模型决定，不能用透明背景。</div>
                     </> : null}
                 </div> : null}
+                <GenerationParameterFields collapsed config={config} onChange={value => onConfigChange("generationParameters", value)} />
             </div>
         </ImageSettingsTheme>
     );
@@ -202,8 +200,8 @@ function isGrokResolutionQuality(profile: ImageCapabilityConfig) {
     return values.some((value) => ["1k", "2k", "4k"].includes(value));
 }
 
-export function imageSizeLabel(size: string) {
-    const resolutionLabel = formatImageResolutionSize(size, buildImageResolutionOptions([size]));
+export function imageSizeLabel(size: string, maxPixels?: number) {
+    const resolutionLabel = formatImageResolutionSize(size, buildImageResolutionOptions([size], maxPixels));
     return resolutionLabel !== size ? resolutionLabel : aspectOptions.find((item) => (item.size || item.value) === size || item.value === size)?.label || size;
 }
 
@@ -222,22 +220,23 @@ function OptionPill({ selected, disabled = false, onClick, children }: { selecte
     );
 }
 
-function CountInput({ value, quickCount, max, onChange }: { value: number; quickCount: number; max: number; onChange: (value: number | null) => void }) {
+function CountInput({ value, presets, max, onChange }: { value: number; presets: number[]; max: number; onChange: (value: number) => void }) {
+    const custom = !presets.includes(value);
     const commit = (input: HTMLInputElement) => {
-        const next = Math.max(1, Math.min(max, Math.floor(Number(input.value) || 1)));
-        input.value = String(next);
-        onChange(next);
+        const next = input.value ? Math.max(1, Math.min(max, Math.floor(Number(input.value)))) : value;
+        input.value = presets.includes(next) ? "" : String(next);
+        if (next !== value) onChange(next);
     };
     return (
         <input
-            key={value > quickCount ? `custom-${value}` : "quick"}
+            key={value}
             type="number"
             min={1}
             max={max}
             aria-label="自定义生成张数"
             placeholder="自定义"
-            className={`image-settings-count-input${value > quickCount ? " is-active" : ""}`}
-            defaultValue={value > quickCount ? value : ""}
+            className={`image-settings-count-input${custom ? " is-active" : ""}`}
+            defaultValue={custom ? value : ""}
             onBlur={(event) => commit(event.currentTarget)}
             onKeyDown={(event) => {
                 if (event.key === "Enter") event.currentTarget.blur();

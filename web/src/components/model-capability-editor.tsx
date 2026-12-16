@@ -1,12 +1,17 @@
 import { ImageSizePresetsEditor } from "./image-size-presets-editor";
-import { imageSizeConfigWithPresets, imageSizePresets } from "@/lib/image-size-presets";
+import { ImageSizePicker } from "./image-size-picker";
+import { imageQualityLabel } from "./image-settings-panel";
+import { VideoOutputControls } from "./video-settings-panel";
+import { ChevronDown } from "lucide-react";
+import { imagePresetValue, imageResolutionUsesQuality, imageSizeConfigWithPresets, imageSizePresets } from "@/lib/image-size-presets";
 import { Button, Input, InputNumber, Select } from "antd";
 import { Switch } from "@/components/ui/base/switch";
 import { SegmentedControl } from "@/components/ui/base/segmented-control";
 import type { ReactNode } from "react";
 
-import { DEFAULT_CONTEXT_WINDOW, textModelLimits, defaultImageCapabilityConfig, defaultModelCapabilityConfig, imageGenerationEnabled, imageLayerDecompositionEnabled, normalizeModelCapabilityConfig, type ImageCapabilityConfig, type ModelCapabilityConfig, type TextCapabilityConfig, type VideoCapabilityConfig } from "@/lib/model-capabilities";
+import { DEFAULT_CONTEXT_WINDOW, textModelLimits, defaultImageCapabilityConfig, defaultModelCapabilityConfig, imageGenerationEnabled, imageLayerDecompositionEnabled, normalizeModelCapabilityConfig, normalizeVideoValue, type ImageCapabilityConfig, type ModelCapabilityConfig, type TextCapabilityConfig, type VideoCapabilityConfig } from "@/lib/model-capabilities";
 import type { ModelProtocol } from "@/lib/model-protocols";
+import type { CapabilityLimits } from "@/lib/channel-model-catalog";
 import { VIDEO_RESOLUTION_CAPABILITY_OPTIONS } from "@/lib/video-generation-options";
 
 const ratioOptions = ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"];
@@ -27,7 +32,9 @@ function ImageSizeHelp() {
 }
 
 type Props = {
+    children?: ReactNode;
     value?: ModelCapabilityConfig;
+    limits?: CapabilityLimits;
     onChange?: (value: ModelCapabilityConfig) => void;
     protocol?: ModelProtocol;
     capability?: "text" | "image" | "video";
@@ -36,20 +43,67 @@ type Props = {
     section?: "all" | "protocol" | "references";
 };
 
-export function ModelCapabilityEditor({ value, onChange, protocol, capability = "video", model = "", disabled = false, section = "all" }: Props) {
+export function ModelCapabilityEditor({ value, limits, onChange, protocol, capability = "video", model = "", disabled = false, section = "all", children }: Props) {
     if (capability === "text") {
-        return <TextCapabilityEditor value={value} onChange={onChange} protocol={protocol} disabled={disabled} section={section} />;
+        return <><TextCapabilityEditor value={value} onChange={onChange} protocol={protocol} disabled={disabled} section={section} />{children}</>;
     }
     if (capability === "image") {
-        return <ImageCapabilityEditor value={value} onChange={onChange} protocol={protocol} model={model} disabled={disabled} section={section} />;
+        return <ImageCapabilityEditor value={value} limits={limits} onChange={onChange} protocol={protocol} model={model} disabled={disabled} section={section}>{children}</ImageCapabilityEditor>;
     }
-    const defaults = defaultModelCapabilityConfig(protocol, model).video!;
+    const contract = limits?.video;
+    const durationLimit = limits?.duration || contract?.duration;
+    const defaults = contract || defaultModelCapabilityConfig(protocol, model).video!;
     const profile = normalizeModelCapabilityConfig(value || { version: 1, video: defaults }).video!;
-    const update = (patch: Partial<VideoCapabilityConfig>) => onChange?.({ version: 1, video: { ...profile, ...patch } });
+    const update = (patch: Partial<VideoCapabilityConfig>) => {
+        const video = { ...profile, ...patch };
+        if (patch.defaultResolution !== undefined || patch.maxDurationByResolution || patch.duration) {
+            const { seconds } = normalizeVideoValue(video, { resolution: video.defaultResolution, seconds: String(video.duration.default) });
+            video.duration = { ...video.duration, default: Number(seconds) };
+        }
+        onChange?.({ version: 1, video });
+    };
     const updateReferences = (patch: Partial<VideoCapabilityConfig["references"]>) => update({ references: { ...profile.references, ...patch } });
-    const updateDuration = (patch: Partial<VideoCapabilityConfig["duration"]>) => update({ duration: { ...profile.duration, ...patch } });
+    const updateDuration = (patch: Partial<VideoCapabilityConfig["duration"]>) => {
+        const duration = { ...profile.duration, ...patch };
+        if (durationLimit && duration.selection === "range") {
+            const min = duration.min || durationLimit.min || 1;
+            const step = duration.step || 1;
+            const target = Math.max(min, Math.min(duration.default, duration.max || min));
+            duration.default = min + Math.floor((target - min) / step) * step;
+        }
+        update({ duration });
+    };
     const durationValues = (profile.duration.values || []).join(",");
-    const resolutionOptions = Array.from(new Set([...VIDEO_RESOLUTION_CAPABILITY_OPTIONS, ...profile.resolutions]));
+    const durationMode = durationLimit?.selection !== "enum" && <SegmentedControl
+        block
+        disabled={disabled}
+        value={profile.duration.selection}
+        options={[
+            { label: "范围", value: "range" },
+            { label: "固定值", value: "enum" },
+        ]}
+        onChange={value => updateDuration(value === "enum"
+            ? { selection: "enum", values: profile.duration.values?.length ? profile.duration.values : [profile.duration.default] }
+            : { selection: "range", min: profile.duration.min || durationLimit?.min || 1, max: profile.duration.max || durationLimit?.max || 15, step: profile.duration.step || durationLimit?.step || 1 })}
+    />;
+    const fixedDurations = (
+        <Field label="固定时长（秒）">
+            <Input key={durationValues} disabled={disabled} defaultValue={durationValues} placeholder="例如 5,10"
+                onPressEnter={event => event.currentTarget.blur()}
+                onBlur={event => {
+                    const values = parseIntegerList(event.currentTarget.value);
+                    if (!values.length || values.join(",") === durationValues) {
+                        event.currentTarget.value = durationValues;
+                        return;
+                    }
+                    updateDuration({ values, default: values.includes(profile.duration.default) ? profile.duration.default : values[0] });
+                }} />
+        </Field>
+    );
+    const resolutionLimits = Object.entries(contract?.maxDurationByResolution || {}).filter(([resolution]) => profile.resolutions.includes(resolution));
+    const supportedResolutions = limits?.resolutions || contract?.resolutions;
+    const resolutionOptions = supportedResolutions || Array.from(new Set([...VIDEO_RESOLUTION_CAPABILITY_OPTIONS, ...profile.resolutions]));
+    const supportedOperations = operationOptions.filter(item => (limits?.operations || contract?.operations)?.includes(item.value) ?? true);
 
     if (section === "references") {
         return (
@@ -100,7 +154,7 @@ export function ModelCapabilityEditor({ value, onChange, protocol, capability = 
                                 className="w-full"
                                 disabled={disabled}
                                 value={profile.operations}
-                                options={operationOptions}
+                                options={supportedOperations}
                                 onChange={(operations) => update({ operations, defaultOperation: operations.includes(profile.defaultOperation) ? profile.defaultOperation : operations[0] || "text_to_video" })}
                             />
                         </Field>
@@ -115,32 +169,8 @@ export function ModelCapabilityEditor({ value, onChange, protocol, capability = 
                         </Field>
                     </ProtocolParameterCard>
                     <ProtocolParameterCard step="02" title="输出时长" description="定义可用秒数及默认时长">
-                        <SegmentedControl
-                            block
-                            disabled={disabled}
-                            value={profile.duration.selection}
-                            options={[
-                                { label: "范围", value: "range" },
-                                { label: "固定值", value: "enum" },
-                            ]}
-                            onChange={(value) =>
-                                updateDuration(
-                                    value === "enum"
-                                        ? { selection: "enum", values: profile.duration.values?.length ? profile.duration.values : [profile.duration.default] }
-                                        : { selection: "range", min: profile.duration.min || 1, max: profile.duration.max || 15, step: profile.duration.step || 1 },
-                                )
-                            }
-                        />
-                        {profile.duration.selection === "enum" ? (
-                            <Field label="固定时长（秒）">
-                                <Input
-                                    disabled={disabled}
-                                    value={durationValues}
-                                    placeholder="例如：5,10"
-                                    onChange={(event) => updateDuration({ values: parseIntegerList(event.target.value), default: parseIntegerList(event.target.value)[0] || profile.duration.default })}
-                                />
-                            </Field>
-                        ) : (
+                        {durationMode}
+                        {profile.duration.selection === "enum" ? fixedDurations : (
                             <div className="admin-capability-duration-grid">
                                 <NumberField label="最短" value={profile.duration.min} min={1} disabled={disabled} onChange={(value) => updateDuration({ min: value || 1 })} />
                                 <NumberField label="最长" value={profile.duration.max} min={1} disabled={disabled} onChange={(value) => updateDuration({ max: value || 1 })} />
@@ -193,16 +223,28 @@ export function ModelCapabilityEditor({ value, onChange, protocol, capability = 
     }
 
     return (
-        <div className="admin-capability-editor space-y-3 rounded-md bg-muted/10 p-3">
-            <div className="admin-capability-editor-heading flex flex-wrap items-start justify-between gap-2">
-                <div>
-                    <div className="text-sm font-medium">视频能力参数</div>
-                    <div className="mt-0.5 text-[var(--fs-tiny)] text-foreground/48">这些参数会同步到创造页、画布和生成校验</div>
-                </div>
-                <span className="text-[var(--fs-tiny)] text-foreground/40">协议模板可继续调整</span>
-            </div>
-
-            <CapabilityGroup title="视频" description="生成方式、输出规格与视频引用约束">
+        <div className="admin-capability-editor model-output-options">
+            <section className="generation-settings model-output-defaults" aria-label="视频默认参数">
+                <h3>默认参数</h3>
+                <VideoOutputControls profile={profile} ratio={profile.defaultRatio} resolution={profile.defaultResolution} seconds={String(profile.duration.default)}
+                    hideAudio audio={profile.generateAudio.default} disabled={disabled} onChange={(key, value) => {
+                        if (key === "size") update({ defaultRatio: value });
+                        if (key === "vquality") update({ defaultResolution: value });
+                        if (key === "videoSeconds") updateDuration({ default: Number(value) });
+                    }} />
+                {profile.generateAudio.supported && (
+                    <label className="model-default-switch">
+                        生成音频
+                        <Switch
+                            aria-label="默认生成音频"
+                            checked={profile.generateAudio.default}
+                            disabled={disabled}
+                            onChange={checked => update({ generateAudio: { ...profile.generateAudio, default: checked } })}
+                        />
+                    </label>
+                )}
+            </section>
+            <CapabilityGroup title="生成方式与规格" hint={`${profile.ratios.length} 种比例 · ${profile.resolutions.length} 档清晰度`}>
                 <CapabilityBlock title="生成方式">
                     <div className="grid gap-3 sm:grid-cols-2">
                         <Field label="支持模式">
@@ -211,7 +253,7 @@ export function ModelCapabilityEditor({ value, onChange, protocol, capability = 
                                 className="w-full"
                                 disabled={disabled}
                                 value={profile.operations}
-                                options={operationOptions}
+                                options={supportedOperations}
                                 onChange={(operations) => update({ operations, defaultOperation: operations.includes(profile.defaultOperation) ? profile.defaultOperation : operations[0] || "text_to_video" })}
                             />
                         </Field>
@@ -226,41 +268,16 @@ export function ModelCapabilityEditor({ value, onChange, protocol, capability = 
                         </Field>
                     </div>
                 </CapabilityBlock>
-                <CapabilityBlock title="输出时长">
-                    <SegmentedControl
-                        block
-                        disabled={disabled}
-                        value={profile.duration.selection}
-                        options={[
-                            { label: "范围", value: "range" },
-                            { label: "固定值", value: "enum" },
-                        ]}
-                        onChange={(value) =>
-                            updateDuration(
-                                value === "enum"
-                                    ? { selection: "enum", values: profile.duration.values?.length ? profile.duration.values : [profile.duration.default] }
-                                    : { selection: "range", min: profile.duration.min || 1, max: profile.duration.max || 15, step: profile.duration.step || 1 },
-                            )
-                        }
-                    />
-                    {profile.duration.selection === "enum" ? (
-                        <Field label="固定时长（秒）">
-                            <Input
-                                disabled={disabled}
-                                value={durationValues}
-                                placeholder="例如：5,10"
-                                onChange={(event) => updateDuration({ values: parseIntegerList(event.target.value), default: parseIntegerList(event.target.value)[0] || profile.duration.default })}
-                            />
-                        </Field>
-                    ) : (
+                {profile.durationSupported !== false && <CapabilityBlock title="输出时长">
+                    {durationMode}
+                    {profile.duration.selection === "enum" ? fixedDurations : (
                         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-                            <NumberField label="最短" value={profile.duration.min} min={1} disabled={disabled} onChange={(value) => updateDuration({ min: value || 1 })} />
-                            <NumberField label="最长" value={profile.duration.max} min={1} disabled={disabled} onChange={(value) => updateDuration({ max: value || 1 })} />
+                            <NumberField label="最短" value={profile.duration.min} min={durationLimit?.min || 1} max={profile.duration.max} disabled={disabled} onChange={(value) => updateDuration({ min: value || durationLimit?.min || 1 })} />
+                            <NumberField label="最长" value={profile.duration.max} min={profile.duration.min || 1} max={durationLimit?.max || 3600} disabled={disabled} onChange={(value) => updateDuration({ max: value || profile.duration.min || 1 })} />
                             <NumberField label="步长" value={profile.duration.step} min={1} disabled={disabled} onChange={(value) => updateDuration({ step: value || 1 })} />
-                            <NumberField label="默认" value={profile.duration.default} min={1} disabled={disabled} onChange={(value) => updateDuration({ default: value || 1 })} />
                         </div>
                     )}
-                </CapabilityBlock>
+                </CapabilityBlock>}
                 <CapabilityBlock title="画面规格">
                     <div className="grid gap-3 sm:grid-cols-2">
                         <Field label="画面比例">
@@ -269,83 +286,77 @@ export function ModelCapabilityEditor({ value, onChange, protocol, capability = 
                                 className="w-full"
                                 disabled={disabled}
                                 value={profile.ratios}
-                                options={ratioOptions.map((item) => ({ label: item, value: item }))}
+                                options={(limits?.ratios || contract?.ratios || ratioOptions).map((item) => ({ label: item === "adaptive" ? "自适应" : item, value: item }))}
                                 onChange={(ratios) => update({ ratios, defaultRatio: ratios.includes(profile.defaultRatio) ? profile.defaultRatio : ratios[0] || "16:9" })}
                             />
                         </Field>
-                        <Field label="默认比例">
-                            <Select className="w-full" disabled={disabled} value={profile.defaultRatio} options={profile.ratios.map((item) => ({ label: item, value: item }))} onChange={(defaultRatio) => update({ defaultRatio })} />
-                        </Field>
                         <Field label="输出分辨率">
                             <Select
-                                mode="tags"
+                                mode={supportedResolutions ? "multiple" : "tags"}
                                 className="admin-capability-tags w-full"
                                 disabled={disabled}
                                 value={profile.resolutions}
                                 tokenSeparators={[","]}
-                                placeholder="选择标准档位或输入 768p 等模型专属值"
+                                placeholder={supportedResolutions ? "选择分辨率" : "选择标准档位或输入 768p 等模型专属值"}
                                 options={resolutionOptions.map((item) => ({ label: item.toUpperCase(), value: item }))}
                                 onChange={(resolutions) => update({ resolutions, defaultResolution: resolutions.includes(profile.defaultResolution) ? profile.defaultResolution : resolutions[0] || "" })}
                             />
                         </Field>
-                        <Field label="默认分辨率">
-                            <Select
-                                className="w-full"
+                        {resolutionLimits.map(([resolution, limit]) => (
+                            <NumberField
+                                key={resolution}
+                                label={`${resolution} 最长秒数`}
+                                value={profile.maxDurationByResolution?.[resolution] ?? limit}
+                                min={contract?.duration.min || 1}
+                                max={limit}
                                 disabled={disabled}
-                                value={profile.defaultResolution}
-                                options={profile.resolutions.map((item) => ({ label: item.toUpperCase(), value: item }))}
-                                onChange={(defaultResolution) => update({ defaultResolution })}
+                                onChange={value => update({ maxDurationByResolution: { ...profile.maxDurationByResolution, [resolution]: value ?? limit } })}
                             />
-                        </Field>
+                        ))}
                     </div>
                 </CapabilityBlock>
-                {section === "all" ? (
-                    <CapabilityBlock title="视频引用">
-                        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                            <NumberField label="最大视频引用" value={profile.references.maxVideos} min={0} disabled={disabled} onChange={(value) => updateReferences({ maxVideos: value || 0 })} />
-                            <NumberField label="单个视频上限 MB" value={bytesToMB(profile.references.maxVideoBytes)} min={0} disabled={disabled} onChange={(value) => updateReferences({ maxVideoBytes: mbToBytes(value) })} />
-                            <NumberField label="单个视频最长秒数" value={profile.references.maxVideoDurationSeconds} min={0} disabled={disabled} onChange={(value) => updateReferences({ maxVideoDurationSeconds: value || 0 })} />
-                        </div>
-                    </CapabilityBlock>
-                ) : null}
+                {(contract?.generateAudio.supported ?? protocol !== "metaso-video") && <ParameterField label="生成音频" description="在视频设置中显示音频选项" supported={profile.generateAudio.supported} disabled={disabled} onChange={supported => update({ generateAudio: { ...profile.generateAudio, supported } })} />}
+                {!contract || contract.watermark.supported ? <BooleanField label="水印" value={profile.watermark} disabled={disabled} onChange={watermark => update({ watermark })} /> : null}
             </CapabilityGroup>
-
-            {section === "all" ? (
-                <>
-                    <CapabilityGroup title="图片" description="首帧、参考图与多图输入约束">
+            <CapabilityGroup title="输入限制" hint={`图片 ${profile.references.maxImages} · 视频 ${profile.references.maxVideos} · 音频 ${profile.references.maxAudios}`}>
+                    {contract?.references.maxVideos !== 0 && <CapabilityBlock title="视频引用">
                         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                            <NumberField label="最少图片引用" value={profile.references.minImages} min={0} max={profile.references.maxImages} disabled={disabled} onChange={(value) => updateReferences({ minImages: value || 0 })} />
+                            <NumberField label="最大视频引用" value={profile.references.maxVideos} min={0} max={contract?.references.maxVideos} disabled={disabled} onChange={(value) => updateReferences({ maxVideos: value || 0 })} />
+                            <NumberField label="单个视频上限 MB" value={bytesToMB(profile.references.maxVideoBytes)} min={0} max={contract && bytesToMB(contract.references.maxVideoBytes)} disabled={disabled} onChange={(value) => updateReferences({ maxVideoBytes: mbToBytes(value) })} />
+                            <NumberField label="单个视频最长秒数" value={profile.references.maxVideoDurationSeconds} min={0} max={contract?.references.maxVideoDurationSeconds} disabled={disabled} onChange={(value) => updateReferences({ maxVideoDurationSeconds: value || 0 })} />
+                        </div>
+                    </CapabilityBlock>}
+                    {(limits?.maxImages ?? contract?.references.maxImages) !== 0 && <CapabilityBlock title="图片引用">
+                        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                            <NumberField label="最少图片引用" value={profile.references.minImages} min={limits?.minImages ?? 0} max={profile.references.maxImages} disabled={disabled} onChange={(value) => updateReferences({ minImages: value || 0 })} />
                             <NumberField
                                 label="最大图片引用"
                                 value={profile.references.maxImages}
                                 min={0}
+                                max={limits?.maxImages ?? contract?.references.maxImages}
                                 disabled={disabled}
                                 onChange={(value) => {
                                     const maxImages = value || 0;
                                     updateReferences({ maxImages, minImages: Math.min(profile.references.minImages, maxImages) });
                                 }}
                             />
-                            <NumberField label="单张图片上限 MB" value={bytesToMB(profile.references.maxImageBytes)} min={0} disabled={disabled} onChange={(value) => updateReferences({ maxImageBytes: mbToBytes(value) })} />
+                            <NumberField label="单张图片上限 MB" value={bytesToMB(profile.references.maxImageBytes)} min={0} max={contract && bytesToMB(contract.references.maxImageBytes)} disabled={disabled} onChange={(value) => updateReferences({ maxImageBytes: mbToBytes(value) })} />
+                            {contract?.mixedFrameReferences && <ParameterField label="混合参考图" description="允许首尾帧搭配普通参考图" supported={Boolean(profile.mixedFrameReferences)} disabled={disabled} onChange={mixedFrameReferences => update({ mixedFrameReferences })} />}
+                            {contract?.lastFrameOnly && <ParameterField label="单独尾帧" description="可以只指定尾帧" supported={Boolean(profile.lastFrameOnly)} disabled={disabled} onChange={lastFrameOnly => update({ lastFrameOnly })} />}
                         </div>
-                    </CapabilityGroup>
-
-                    <CapabilityGroup title="音频" description="音频引用与视频同步音频输出">
+                    </CapabilityBlock>}
+                    {contract?.references.maxAudios !== 0 && <CapabilityBlock title="音频引用">
                         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                            <NumberField label="最大音频引用" value={profile.references.maxAudios} min={0} disabled={disabled} onChange={(value) => updateReferences({ maxAudios: value || 0 })} />
-                            <NumberField label="单个音频上限 MB" value={bytesToMB(profile.references.maxAudioBytes)} min={0} disabled={disabled} onChange={(value) => updateReferences({ maxAudioBytes: mbToBytes(value) })} />
-                            <NumberField label="单个音频最长秒数" value={profile.references.maxAudioDurationSeconds} min={0} disabled={disabled} onChange={(value) => updateReferences({ maxAudioDurationSeconds: value || 0 })} />
+                            <NumberField label="最大音频引用" value={profile.references.maxAudios} min={0} max={contract?.references.maxAudios} disabled={disabled} onChange={(value) => updateReferences({ maxAudios: value || 0 })} />
+                            <NumberField label="单个音频上限 MB" value={bytesToMB(profile.references.maxAudioBytes)} min={0} max={contract && bytesToMB(contract.references.maxAudioBytes)} disabled={disabled} onChange={(value) => updateReferences({ maxAudioBytes: mbToBytes(value) })} />
+                            <NumberField label="单个音频最长秒数" value={profile.references.maxAudioDurationSeconds} min={0} max={contract?.references.maxAudioDurationSeconds} disabled={disabled} onChange={(value) => updateReferences({ maxAudioDurationSeconds: value || 0 })} />
                         </div>
-                        <BooleanField label="同步音频" value={profile.generateAudio} disabled={disabled} onChange={(generateAudio) => update({ generateAudio })} />
-                    </CapabilityGroup>
-
-                    <CapabilityGroup title="通用限制" description="不属于单一媒体类型的请求与输出约束">
-                        <div className="grid gap-3 sm:grid-cols-2">
-                            <VideoPromptLimitFields references={profile.references} defaults={defaults.references} disabled={disabled} onChange={updateReferences} />
-                            <BooleanField label="水印" value={profile.watermark} disabled={disabled} onChange={(watermark) => update({ watermark })} />
-                        </div>
-                    </CapabilityGroup>
-                </>
-            ) : null}
+                    </CapabilityBlock>}
+                    <CapabilityBlock title="提示词">
+                        <VideoPromptLimitFields references={profile.references} defaults={defaults.references} disabled={disabled} onChange={updateReferences} />
+                    </CapabilityBlock>
+            </CapabilityGroup>
+            {children}
         </div>
     );
 }
@@ -387,7 +398,7 @@ function TextCapabilityEditor({ value, onChange, protocol, disabled, section }: 
     );
 
     const modelLimitsField = (
-        <CapabilityGroup title="上下文与输出上限" description="按渠道实际容量配置，保存后对新轮次生效。">
+        <CapabilityGroup title="上下文与输出上限" expanded description="按渠道实际容量配置，保存后对新轮次生效。">
             <div className="grid gap-3 sm:grid-cols-2">
                 <NumberField label="上下文窗口（token）" value={profile.contextWindow} min={4096} max={10_000_000} disabled={Boolean(disabled)} onChange={(next) => update({ contextWindow: next || DEFAULT_CONTEXT_WINDOW })} />
                 <NumberField label="单次输出上限（token）" value={profile.maxOutputTokens} min={256} max={1_000_000} disabled={Boolean(disabled)} onChange={(next) => update({ maxOutputTokens: next || textModelLimits({ contextWindow: profile.contextWindow }).maxOutputTokens })} />
@@ -399,7 +410,7 @@ function TextCapabilityEditor({ value, onChange, protocol, disabled, section }: 
     if (section === "protocol") {
         return (
             <div className="admin-capability-editor space-y-3 rounded-md bg-muted/20 p-3">
-                <CapabilityGroup title="输出方式" description="控制向上游文本模型请求的响应方式。">
+                <CapabilityGroup title="输出方式" expanded description="控制向上游文本模型请求的响应方式。">
                     <ParameterField label="SSE 流式输出" description="启用后发送 stream=true，并实时推送文本增量；关闭时等待完整 JSON 响应。" supported={profile.streaming !== false} disabled={Boolean(disabled)} onChange={(streaming) => update({ streaming })} />
                 </CapabilityGroup>
                 {toolParameterModeField}
@@ -429,20 +440,17 @@ function TextCapabilityEditor({ value, onChange, protocol, disabled, section }: 
     }
 
     return (
-        <div className="admin-capability-editor space-y-3 rounded-md bg-muted/20 p-3">
-            <div>
-                <div className="text-sm font-medium">文本理解能力</div>
-                <div className="mt-0.5 text-[var(--fs-tiny)] text-foreground/48">默认不假设支持图片或视频，只有明确配置后相关请求才会进入该模型。</div>
-            </div>
-            {toolParameterModeField}
+        <div className="admin-capability-editor model-output-options">
             {modelLimitsField}
-            <CapabilityGroup title="图片" description="文本模型可接收的图片参考范围">
+            <ParameterField label="流式输出" description="实时显示生成的内容" supported={profile.streaming !== false} disabled={Boolean(disabled)} onChange={streaming => update({ streaming })} />
+            {toolParameterModeField}
+            <CapabilityGroup title="图片引用">
                 <div className="grid gap-3 sm:grid-cols-2">
                     <NumberField label="最大参考图片数" value={profile.references.maxImages} min={0} max={100} disabled={Boolean(disabled)} onChange={(next) => updateReferences({ maxImages: next || 0 })} />
                     <NumberField label="单张图片上限 MB" value={bytesToMB(profile.references.maxImageBytes)} min={0} disabled={Boolean(disabled)} onChange={(next) => updateReferences({ maxImageBytes: mbToBytes(next) })} />
                 </div>
             </CapabilityGroup>
-            <CapabilityGroup title="视频" description="文本模型可接收的视频参考范围">
+            <CapabilityGroup title="视频引用">
                 <div className="grid gap-3 sm:grid-cols-2">
                     <NumberField label="最大参考视频数" value={profile.references.maxVideos} min={0} max={100} disabled={Boolean(disabled)} onChange={(next) => updateReferences({ maxVideos: next || 0 })} />
                     <NumberField label="单个视频上限 MB" value={bytesToMB(profile.references.maxVideoBytes)} min={0} disabled={Boolean(disabled)} onChange={(next) => updateReferences({ maxVideoBytes: mbToBytes(next) })} />
@@ -455,7 +463,10 @@ function TextCapabilityEditor({ value, onChange, protocol, disabled, section }: 
     );
 }
 
-function ImageCapabilityEditor({ value, onChange, protocol, model, disabled, section }: Required<Pick<Props, "model" | "disabled">> & Pick<Props, "value" | "onChange" | "protocol" | "section">) {
+function ImageCapabilityEditor({ value, limits, onChange, protocol, model, disabled, section, children }: Required<Pick<Props, "model" | "disabled">> & Pick<Props, "value" | "limits" | "onChange" | "protocol" | "section" | "children">) {
+    const contract = limits?.template?.image;
+    const metaso = protocol === "metaso-h3-image";
+    const showLayers = contract ? contract.layerDecomposition : !metaso;
     const profile = normalizeModelCapabilityConfig(value || { version: 1, image: defaultImageCapabilityConfig(protocol, model) }).image!;
     const update = (patch: Partial<ImageCapabilityConfig>) => onChange?.({ version: 1, image: { ...profile, ...patch } });
     const updateReferences = (patch: Partial<ImageCapabilityConfig["references"]>) => update({ references: { ...profile.references, ...patch } });
@@ -463,14 +474,14 @@ function ImageCapabilityEditor({ value, onChange, protocol, model, disabled, sec
     const updateQuality = (patch: Partial<ImageCapabilityConfig["quality"]>) => update({ quality: { ...profile.quality, ...patch } });
     const imageGenerationField = <ParameterField
         label="普通生图"
-        description="控制此模型是否出现在普通图片生成列表。拆层能力独立配置。"
+        description="控制此模型是否出现在普通图片生成列表"
         supported={imageGenerationEnabled({ version: 1, image: profile }, protocol)}
         disabled={disabled || protocol === "302-qwen-image-layered"}
         onChange={(generation) => update({ generation })}
     />;
     const layerDecompositionField = <ParameterField
         label="图片拆层"
-        description="开启后加入拆层列表；如果协议也支持普通生图，模型仍可用于普通生图。"
+        description="在图片拆层列表中显示此模型"
         supported={imageLayerDecompositionEnabled({ version: 1, image: profile }, protocol)}
         disabled={disabled}
         onChange={(layerDecomposition) => update({ layerDecomposition })}
@@ -575,31 +586,46 @@ function ImageCapabilityEditor({ value, onChange, protocol, model, disabled, sec
         );
     }
 
+    const sizes = new Set(imageSizePresets(profile).map(preset => imagePresetValue(profile, preset)));
+    const otherSizes = profile.size.values.filter(value => value !== "auto" && !sizes.has(value));
+    const showQuality = profile.quality.supported && profile.quality.values.length > 1 && !imageResolutionUsesQuality(profile);
+    const showSizePicker = profile.size.parameter !== "none" && (sizes.size > 0 || profile.size.values.includes("auto") || profile.size.allowCustom);
+    const showOtherSizes = profile.size.parameter !== "none" && otherSizes.length > 0;
+    const showDefaults = showSizePicker || showOtherSizes || showQuality;
     return (
-        <div className="admin-capability-editor space-y-3 rounded-md bg-muted/10 p-3">
-            <div className="admin-capability-editor-heading flex flex-wrap items-start justify-between gap-2">
-                <div>
-                    <div className="text-sm font-medium">图片能力参数</div>
-                    <div className="mt-0.5 text-[var(--fs-tiny)] text-foreground/48">生成界面和后端请求都会按此处裁剪参数</div>
-                </div>
-                <span className="text-[var(--fs-tiny)] text-foreground/40">当前模型独立生效</span>
-            </div>
-            {imageGenerationField}
-            {layerDecompositionField}
-
-            <CapabilityGroup title="图片" description="参考图、蒙版与图片输入约束">
-                <div className="grid gap-3 sm:grid-cols-2">
-                    <NumberField label="最大参考图" value={profile.references.maxImages} min={0} disabled={disabled} onChange={(maxImages) => updateReferences({ maxImages: maxImages || 0 })} />
-                    <NumberField label="单图上限 MB" value={bytesToMB(profile.references.maxImageBytes)} min={0} disabled={disabled} onChange={(maxImageBytes) => updateReferences({ maxImageBytes: mbToBytes(maxImageBytes) })} />
-                </div>
-                <ParameterField label="蒙版编辑" description="允许调用图片编辑接口并提交 mask" supported={profile.references.maskSupported} disabled={disabled} onChange={(maskSupported) => updateReferences({ maskSupported })} />
-            </CapabilityGroup>
-
-            <CapabilityGroup title="输出规格" description="尺寸参数与默认值；多张图会拆成多次单张请求，单次请求张数目前不限制用户可选张数">
-                <CapabilityBlock title="生成数量">
-                    <NumberField label="单次请求张数" value={profile.maxOutputs} min={1} disabled={disabled} onChange={(maxOutputs) => update({ maxOutputs: maxOutputs || 1 })} />
-                </CapabilityBlock>
+        <div className="admin-capability-editor model-output-options">
+            {showDefaults && <section className="image-settings-panel model-output-defaults" aria-label="图片默认参数">
+                <h3>默认参数</h3>
+                {showSizePicker && <fieldset disabled={disabled}>
+                    <ImageSizePicker profile={profile} size={profile.size.default} quality={profile.quality.default} onChange={(size, quality) => {
+                        const values = profile.size.values.includes(size) ? profile.size.values : [...profile.size.values, size];
+                        update({ size: { ...profile.size, values, default: size }, ...(quality && imageResolutionUsesQuality(profile) ? { quality: { ...profile.quality, default: quality } } : {}) });
+                    }} />
+                </fieldset>}
+                {showOtherSizes && <section className="generation-group">
+                    <div className="generation-heading">{showSizePicker ? "其他尺寸" : "尺寸"}</div>
+                    <div className="generation-choices" role="group" aria-label="其他尺寸">
+                        {otherSizes.map(size => <button type="button" key={size} disabled={disabled} aria-pressed={profile.size.default === size} onClick={() => updateSize({ default: size })}>{size}</button>)}
+                    </div>
+                </section>}
+                {showQuality && <section className="generation-group">
+                    <div className="generation-heading">质量</div>
+                    <div role="group" aria-label="默认质量" className="generation-choices">
+                        {profile.quality.values.map(quality => <button type="button" key={quality} disabled={disabled} aria-pressed={quality === profile.quality.default} onClick={() => updateQuality({ default: quality })}>{imageQualityLabel(quality)}</button>)}
+                    </div>
+                </section>}
+            </section>}
+            {(showLayers || !showDefaults) && <CapabilityGroup title="生成用途" expanded>
+                {imageGenerationField}
+                {showLayers && layerDecompositionField}
+            </CapabilityGroup>}
+            <CapabilityGroup title="生成方式与规格" hint={sizes.size ? `${sizes.size} 种尺寸` : undefined}>
+                {showDefaults && !showLayers && imageGenerationField}
+                {!metaso && contract?.maxOutputs !== 1 && <CapabilityBlock title="生成数量">
+                    <NumberField label="单次请求张数" value={profile.maxOutputs} min={1} max={contract?.maxOutputs} disabled={disabled} onChange={(maxOutputs) => update({ maxOutputs: maxOutputs || 1 })} />
+                </CapabilityBlock>}
                 <CapabilityBlock title="尺寸参数">
+                    {!contract && !metaso && <>
                     <ImageSizeHelp />
                     <SegmentedControl
                         block
@@ -617,16 +643,28 @@ function ImageCapabilityEditor({ value, onChange, protocol, model, disabled, sec
                             );
                         }}
                     />
+                    </>}
                     {profile.size.parameter !== "none" ? (
                         <>
-                            <ImageSizePresetsEditor profile={profile} disabled={disabled} onChange={updateSize} />
+                            <ImageSizePresetsEditor hideDefault profile={profile} disabled={disabled} onChange={updateSize} />
                             <ParameterField label="允许自定义" description="允许用户输入支持值之外的尺寸" supported={profile.size.allowCustom} disabled={disabled} onChange={(allowCustom) => updateSize({ allowCustom })} />
                         </>
                     ) : null}
                 </CapabilityBlock>
             </CapabilityGroup>
 
-            <CapabilityGroup title="可选参数" description="质量、背景与响应格式等非必填能力">
+            <CapabilityGroup title="输入限制" hint={`最多 ${profile.references.maxImages} 张参考图`}>
+                <div className="grid gap-3">
+                    {(limits?.maxImages ?? contract?.references.maxImages) !== 0 && <>
+                        <NumberField label="最大参考图" value={profile.references.maxImages} min={0} max={limits?.maxImages ?? contract?.references.maxImages} disabled={disabled} onChange={(maxImages) => updateReferences({ maxImages: maxImages || 0 })} />
+                        <NumberField label="单图上限 MB" value={bytesToMB(profile.references.maxImageBytes)} min={0} max={contract && bytesToMB(contract.references.maxImageBytes)} disabled={disabled} onChange={(maxImageBytes) => updateReferences({ maxImageBytes: mbToBytes(maxImageBytes) })} />
+                    </>}
+                    <NumberField label="提示词最大字符数" value={profile.references.promptMaxChars} min={1} max={contract?.references.promptMaxChars} disabled={disabled} onChange={(promptMaxChars) => updateReferences({ promptMaxChars: promptMaxChars || 1 })} />
+                </div>
+                {!metaso && contract?.references.maskSupported !== false && <ParameterField label="蒙版编辑" description="允许提交局部编辑蒙版" supported={profile.references.maskSupported} disabled={disabled} onChange={(maskSupported) => updateReferences({ maskSupported })} />}
+            </CapabilityGroup>
+
+            {!metaso && <CapabilityGroup title="可选参数" description="质量、背景与响应格式等非必填能力">
                 <ParameterField label="图片质量" description="发送 quality 参数" supported={profile.quality.supported} disabled={disabled} onChange={(supported) => updateQuality({ supported })} />
                 {profile.quality.supported ? (
                     <div className="grid gap-3 sm:grid-cols-2">
@@ -641,15 +679,6 @@ function ImageCapabilityEditor({ value, onChange, protocol, model, disabled, sec
                                 onChange={(values) => updateQuality({ values, default: values.includes(profile.quality.default) ? profile.quality.default : values[0] || "auto" })}
                             />
                         </Field>
-                        <Field label="默认质量">
-                            <Select
-                                className="w-full"
-                                disabled={disabled}
-                                value={profile.quality.default}
-                                options={profile.quality.values.map((item) => ({ label: item, value: item }))}
-                                onChange={(defaultValue) => updateQuality({ default: defaultValue })}
-                            />
-                        </Field>
                     </div>
                 ) : null}
                 <BooleanField label="透明背景" value={profile.transparentBackground} disabled={disabled} onChange={(transparentBackground) => update({ transparentBackground })} />
@@ -658,23 +687,25 @@ function ImageCapabilityEditor({ value, onChange, protocol, model, disabled, sec
                     <ParameterField label="output_format" description="发送 PNG 输出格式" supported={profile.outputFormat.supported} disabled={disabled} onChange={(supported) => update({ outputFormat: { supported } })} />
                     {animatedGifField}
                 </div>
-            </CapabilityGroup>
+            </CapabilityGroup>}
 
-            <CapabilityGroup title="通用限制" description="所有图片请求共用的基础约束">
-                <NumberField label="提示词最大字符数" value={profile.references.promptMaxChars} min={1} disabled={disabled} onChange={(promptMaxChars) => updateReferences({ promptMaxChars: promptMaxChars || 1 })} />
-            </CapabilityGroup>
+            {children}
         </div>
     );
 }
 
-function CapabilityGroup({ title, description, children }: { title: string; description?: string; children: ReactNode }) {
+export function CapabilityGroup({ title, description, hint, children, expanded = false }: { title: string; description?: string; hint?: string; children: ReactNode; expanded?: boolean }) {
     return (
-        <details open className="admin-capability-group rounded-lg bg-muted/10 p-3">
-            <summary className="cursor-pointer list-none pr-5">
-                <span className="admin-capability-group-title block text-xs font-semibold text-foreground/70">{title}</span>
-                {description ? <span className="admin-capability-group-description mt-0.5 block text-[var(--fs-tiny)] font-normal text-foreground/45">{description}</span> : null}
+        <details open={expanded} className="admin-capability-group">
+            <summary>
+                <span>{title}</span>
+                {hint && <span className="model-capability-hint">{hint}</span>}
+                <ChevronDown size={16} aria-hidden />
             </summary>
-            <div className="mt-3 space-y-2">{children}</div>
+            <div className="model-capability-body">
+                {description && <p className="model-capability-hint">{description}</p>}
+                {children}
+            </div>
         </details>
     );
 }
@@ -781,9 +812,9 @@ function parseIntegerList(value: string) {
     return Array.from(
         new Set(
             value
-                .split(",")
+                .split(/[,，]/)
                 .map((item) => Number(item.trim()))
-                .filter((item) => Number.isInteger(item) && item > 0),
+                .filter((item) => Number.isInteger(item) && (item > 0 || item === -1)),
         ),
     ).sort((left, right) => left - right);
 }

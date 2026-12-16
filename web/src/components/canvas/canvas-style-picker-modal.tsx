@@ -6,6 +6,9 @@ import { AppDialog, appConfirm } from "@/components/ui/product/app-modal";
 import { nanoid } from "nanoid";
 
 import { StyleProfileEditorModal } from "@/components/canvas/style-profile-editor-modal";
+import { getActiveUserScope, scopedLocalStorage } from "@/lib/user-scope";
+import { localForageStorageForScope } from "@/lib/localforage-storage";
+import { assertUserScope, captureUserScope } from "@/lib/user-scope-guard";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { createStyleProfileSnapshot, parseStyleProfile, serializeStyleProfile, type StyleProfileSnapshot } from "@/lib/canvas/style-profile";
 import {
@@ -450,9 +453,12 @@ export function CanvasStylePickerModal({ open, value, currentProfile, startInEdi
     const [systemFavoriteIds, setSystemFavoriteIds] = useState<string[]>([]);
     const [recentIds, setRecentIds] = useState<string[]>([]);
     const [editor, setEditor] = useState<StyleEditorState | null>(null);
-    const [localProfiles, setLocalProfiles] = useState<UserStyleProfile[]>(readLocalStyleProfiles);
-    const profilesQuery = useQuery({ queryKey: QUERY_KEYS.styleProfiles, queryFn: listStyleProfiles, enabled: open && !localMode });
-    const profileEntities = localMode ? localProfiles : profilesQuery.data?.profiles || [];
+    const scope = getActiveUserScope();
+    const profilesQuery = useQuery({
+        queryKey: [...QUERY_KEYS.styleProfiles, scope], enabled: open,
+        queryFn: localMode ? async () => ({ profiles: await readLocalStyleProfiles(scope) }) : listStyleProfiles,
+    });
+    const profileEntities = profilesQuery.data?.profiles || [];
 
     useEffect(() => {
         if (!open) return;
@@ -461,9 +467,8 @@ export function CanvasStylePickerModal({ open, value, currentProfile, startInEdi
         setCategory("全部");
         setSystemFavoriteIds(readStyleIds(STORAGE_KEYS.canvasStyleFavorites));
         setRecentIds(readStyleIds(STORAGE_KEYS.canvasStyleRecent));
-        if (localMode) setLocalProfiles(readLocalStyleProfiles());
         setEditor(startInEditor && currentProfile?.source !== "user" && currentProfile ? { profile: editableCopy(currentProfile) } : null);
-    }, [currentProfile, localMode, open, startInEditor]);
+    }, [currentProfile, scope, open, startInEditor]);
 
     const userItems = useMemo<UserStyleLibraryItem[]>(() => profileEntities.flatMap((entity) => {
         const preset = userStylePreset(entity);
@@ -473,7 +478,7 @@ export function CanvasStylePickerModal({ open, value, currentProfile, startInEdi
     const categories = useMemo(() => ["全部", ...Array.from(new Set(canvasStylePresets.map((preset) => preset.category)))], []);
 
     useEffect(() => {
-        if (!open || !startInEditor || !currentProfile || currentProfile.source !== "user" || editor || (!localMode && (profilesQuery.isFetching || profilesQuery.isError))) return;
+        if (!open || !startInEditor || !currentProfile || currentProfile.source !== "user" || editor || profilesQuery.isFetching || profilesQuery.isError) return;
         const sourceId = currentProfile.sourceProfileId || currentProfile.presetId;
         const sourceEntity = profileEntities.find((profile) => profile.id === sourceId);
         const sourceProfile = sourceEntity ? parseStyleProfile(sourceEntity.profileJson) : null;
@@ -481,8 +486,8 @@ export function CanvasStylePickerModal({ open, value, currentProfile, startInEdi
             setEditor({ profile: editableCopy(sourceProfile, sourceEntity.id), entityId: sourceEntity.id });
             return;
         }
-        if (localMode || profilesQuery.isFetched) setEditor({ profile: editableCopy(currentProfile) });
-    }, [currentProfile, editor, localMode, open, profileEntities, profilesQuery.isError, profilesQuery.isFetched, profilesQuery.isFetching, startInEditor]);
+        if (profilesQuery.isFetched) setEditor({ profile: editableCopy(currentProfile) });
+    }, [currentProfile, editor, open, profileEntities, profilesQuery.isError, profilesQuery.isFetched, profilesQuery.isFetching, startInEditor]);
 
     const visibleItems = useMemo(() => {
         const keyword = query.trim().toLocaleLowerCase("zh-CN");
@@ -495,29 +500,28 @@ export function CanvasStylePickerModal({ open, value, currentProfile, startInEdi
     }, [category, query, recentIds, systemFavoriteIds, systemItems, tab, userItems]);
 
     const saveMutation = useMutation({
-        mutationFn: ({ profile, apply }: { profile: StyleProfileSnapshot; apply: boolean }) => {
+        mutationFn: async ({ profile, apply }: { profile: StyleProfileSnapshot; apply: boolean }) => {
             if (localMode) {
                 const id = editor?.entityId || nanoid();
                 const now = new Date().toISOString();
-                const existing = localProfiles.find((item) => item.id === id);
+                const existing = profileEntities.find((item) => item.id === id);
+                const revision = (existing?.revision || 0) + 1;
                 const entity: UserStyleProfile = {
                     id,
-                    userId: "local",
+                    userId: scope,
                     name: profile.title || DEFAULT_NAMES.style,
                     description: profile.description || "",
                     coverUrl: profile.coverUrl || "",
                     tagsJson: JSON.stringify(profile.tags || []),
-                    profileJson: serializeStyleProfile(profile),
+                    profileJson: serializeStyleProfile({ ...profile, revision, presetId: id, sourceProfileId: id }),
                     favorite: existing?.favorite ?? false,
                     lastUsedAt: existing?.lastUsedAt,
-                    revision: (existing?.revision || 0) + 1,
+                    revision,
                     createdAt: existing?.createdAt || now,
                     updatedAt: now,
                 };
-                const next = [entity, ...localProfiles.filter((item) => item.id !== id)];
-                setLocalProfiles(next);
-                persistLocalStyleProfiles(next);
-                return Promise.resolve({ profile: entity, apply });
+                await changeLocalStyleProfiles(scope, items => [entity, ...items.filter(item => item.id !== id)]);
+                return { profile: entity, apply };
             }
             return editor?.entityId
                 ? updateStyleProfile(editor.entityId, serializeStyleProfile(profile)).then((result) => ({ ...result, apply }))
@@ -534,12 +538,10 @@ export function CanvasStylePickerModal({ open, value, currentProfile, startInEdi
         onError: (error) => message.error(getErrorMessage(error, "风格保存失败")),
     });
     const favoriteMutation = useMutation({
-        mutationFn: ({ id, favorite }: { id: string; favorite: boolean }) => {
+        mutationFn: async ({ id, favorite }: { id: string; favorite: boolean }) => {
             if (localMode) {
-                const next = localProfiles.map((item) => item.id === id ? { ...item, favorite, updatedAt: new Date().toISOString() } : item);
-                setLocalProfiles(next);
-                persistLocalStyleProfiles(next);
-                return Promise.resolve({ id, favorite });
+                await changeLocalStyleProfiles(scope, items => items.map(item => item.id === id ? { ...item, favorite, updatedAt: new Date().toISOString() } : item));
+                return { id, favorite };
             }
             return setStyleProfileFavorite(id, favorite);
         },
@@ -547,12 +549,10 @@ export function CanvasStylePickerModal({ open, value, currentProfile, startInEdi
         onError: (error) => message.error(getErrorMessage(error, "收藏状态更新失败")),
     });
     const deleteMutation = useMutation({
-        mutationFn: (id: string) => {
+        mutationFn: async (id: string) => {
             if (localMode) {
-                const next = localProfiles.filter((item) => item.id !== id);
-                setLocalProfiles(next);
-                persistLocalStyleProfiles(next);
-                return Promise.resolve({ id });
+                await changeLocalStyleProfiles(scope, items => items.filter(item => item.id !== id));
+                return { id };
             }
             return deleteStyleProfile(id);
         },
@@ -565,22 +565,19 @@ export function CanvasStylePickerModal({ open, value, currentProfile, startInEdi
         const { preset } = item;
         const next = [preset.id, ...recentIds.filter((id) => id !== preset.id)].slice(0, 12);
         setRecentIds(next);
-        localStorage.setItem(STORAGE_KEYS.canvasStyleRecent, JSON.stringify(next));
+        scopedLocalStorage.setItem(STORAGE_KEYS.canvasStyleRecent, JSON.stringify(next));
         if (item.kind === "user") {
-            if (localMode) {
-                const nextProfiles = localProfiles.map((entity) => entity.id === item.entity.id ? { ...entity, lastUsedAt: new Date().toISOString(), updatedAt: new Date().toISOString() } : entity);
-                setLocalProfiles(nextProfiles);
-                persistLocalStyleProfiles(nextProfiles);
-            } else {
-                void touchStyleProfile(item.entity.id).then(() => queryClient.invalidateQueries({ queryKey: QUERY_KEYS.styleProfiles })).catch(() => recordDiagnosticEvent({ category: "action", level: "warning", code: "style_recent_use_failed", message: "最近使用记录更新失败" }));
-            }
+            const touch = localMode
+                ? changeLocalStyleProfiles(scope, items => items.map(entity => entity.id === item.entity.id ? { ...entity, lastUsedAt: new Date().toISOString() } : entity))
+                : touchStyleProfile(item.entity.id);
+            void touch.then(() => queryClient.invalidateQueries({ queryKey: QUERY_KEYS.styleProfiles })).catch(() => recordDiagnosticEvent({ category: "action", level: "warning", code: "style_recent_use_failed", message: "最近使用记录更新失败" }));
         }
         onSelect(preset);
     }
     function toggleSystemFavorite(presetId: string) {
         const next = systemFavoriteIds.includes(presetId) ? systemFavoriteIds.filter((id) => id !== presetId) : [presetId, ...systemFavoriteIds];
         setSystemFavoriteIds(next);
-        localStorage.setItem(STORAGE_KEYS.canvasStyleFavorites, JSON.stringify(next));
+        scopedLocalStorage.setItem(STORAGE_KEYS.canvasStyleFavorites, JSON.stringify(next));
     }
     function createNewStyle() {
         setEditor({ profile: blankUserStyle() });
@@ -648,7 +645,7 @@ export function CanvasStylePickerModal({ open, value, currentProfile, startInEdi
                                     onDelete={item.kind === "user" ? () => confirmDelete(item.entity) : undefined}
                                 />
                             ))}
-                            {!visibleItems.length ? <EmptyStyleCenter tab={tab} loading={!localMode && profilesQuery.isLoading} failed={!localMode && profilesQuery.isError} color={theme.node.muted} onCreate={createNewStyle} onBrowse={() => { setTab("system"); setQuery(""); }} /> : null}
+                            {!visibleItems.length ? <EmptyStyleCenter tab={tab} loading={tab !== "system" && profilesQuery.isLoading} failed={profilesQuery.isError} color={theme.node.muted} onCreate={createNewStyle} onBrowse={() => { setTab("system"); setQuery(""); }} /> : null}
                             </div>
                         </main>
                     </div>
@@ -662,28 +659,40 @@ export function CanvasStylePickerModal({ open, value, currentProfile, startInEdi
 
 function readStyleIds(key: string) {
     try {
-        const parsed = JSON.parse(localStorage.getItem(key) || "[]");
+        const parsed = JSON.parse(scopedLocalStorage.getItem(key) || localStorage.getItem(key) || "[]");
         return Array.isArray(parsed) ? parsed.filter((value): value is string => typeof value === "string").slice(0, 100) : [];
     } catch {
         return [];
     }
 }
 
-function readLocalStyleProfiles(): UserStyleProfile[] {
-    try {
-        const parsed = JSON.parse(localStorage.getItem(STORAGE_KEYS.canvasStyleProfiles) || "[]") as unknown;
-        return Array.isArray(parsed) ? parsed.filter((value): value is UserStyleProfile => Boolean(value && typeof value === "object" && typeof (value as UserStyleProfile).id === "string" && typeof (value as UserStyleProfile).profileJson === "string")) : [];
-    } catch {
-        return [];
+async function readLocalStyleProfiles(scope: string): Promise<UserStyleProfile[]> {
+    const key = STORAGE_KEYS.canvasStyleProfiles;
+    const store = localForageStorageForScope(scope);
+    const current = await store.getItem(key);
+    const legacy = current === null && scope === getActiveUserScope() ? localStorage.getItem(key) : null;
+    const profiles = JSON.parse(current || legacy || "[]") as UserStyleProfile[];
+    if (!Array.isArray(profiles) || profiles.some(item => !item?.id || typeof item.profileJson !== "string")) throw new Error("本地风格库格式无效");
+    if (legacy) {
+        await store.setItem(key, legacy);
+        if (localStorage.getItem(key) === legacy) localStorage.removeItem(key);
     }
+    return profiles;
 }
 
-function persistLocalStyleProfiles(profiles: UserStyleProfile[]) {
-    try {
-        localStorage.setItem(STORAGE_KEYS.canvasStyleProfiles, JSON.stringify(profiles));
-    } catch {
-        // Private browsing or a full local quota should not make system styles unusable.
-    }
+// 收藏、使用记录与编辑共享一份风格库，串行读取最新快照后写入。
+let localStyleWrite = Promise.resolve();
+function changeLocalStyleProfiles(scope: string, update: (items: UserStyleProfile[]) => UserStyleProfile[]) {
+    const expected = captureUserScope(scope);
+    const write = localStyleWrite.then(async () => {
+        assertUserScope(expected);
+        const items = await readLocalStyleProfiles(scope);
+        assertUserScope(expected);
+        await localForageStorageForScope(scope).setItem(STORAGE_KEYS.canvasStyleProfiles, JSON.stringify(update(items)));
+        assertUserScope(expected);
+    });
+    localStyleWrite = write.catch(() => undefined);
+    return write;
 }
 
 function StyleCenterCard({ item, active, applying, favorite, theme, onApply, onDetail, onFavorite, onCopy, onEdit, onDelete }: { item: StyleLibraryItem; active: boolean; applying: boolean; favorite: boolean; theme: (typeof canvasThemes)[keyof typeof canvasThemes]; onApply: () => void; onDetail: () => void; onFavorite: () => void; onCopy: () => void; onEdit?: () => void; onDelete?: () => void }) {

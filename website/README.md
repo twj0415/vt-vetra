@@ -1,6 +1,8 @@
-# Vetra website
+# Vetra 官网与交互演示
 
-独立的 React、TypeScript、Vite 官网工程。首页包含产品介绍和可展开的交互演示。顶栏提供演示、GitHub 和中转入口。
+官网使用 React、TypeScript 和 Vite 构建。首页包含产品介绍和可展开的交互演示。顶栏提供演示、GitHub 和中转入口。
+
+本版本的 Vetra 自有内容仅限个人自用，禁止商用。演示素材按各自许可使用。[项目首页](../README.md) · [项目许可](../LICENSE) · [素材说明](public/demo-assets/CREDITS.md)
 
 ## 运行
 
@@ -14,7 +16,7 @@ bun install --frozen-lockfile
 bun run dev
 ```
 
-打开 http://localhost:3100/ 。创作演示可直接访问 http://localhost:3100/demo/ 。在演示的「作品」中打开「麦田风景海报」，可以查看参考图、创作简报和海报文案节点。图片来源与许可见[素材说明](public/demo-assets/CREDITS.md)。
+启动后，在演示的「作品」中打开「麦田风景海报」，可以查看参考图、创作简报和海报文案节点。[本地首页](http://localhost:3100/) · [创作演示](http://localhost:3100/demo/)
 
 在 `website/` 运行 `bun run build` 构建，运行 `bun run preview` 预览。开发和预览共用 3100 端口，不能同时启动。
 
@@ -42,6 +44,6 @@ bun run dev
 
 修改上述共用源码时，本地官网通过 Vite 热更新同步；已部署的静态站点需要重新构建并部署才会更新。产品新增业务功能不会自动接入演示，仍需明确配置交互边界。
 
-## 部署
+## 官网维护者部署
 
 将 `dist/` 整体部署到静态站点根目录，保留 `/demo/` 的目录入口。部署后不需要产品源码或后端。开发和构建依赖同仓 `web/src/` 中的共享展示源码。

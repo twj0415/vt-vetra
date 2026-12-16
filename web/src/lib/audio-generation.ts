@@ -66,6 +66,38 @@ export type AudioSpeechProfile = {
 
 const OPENAI_SPEECH_VOICES = new Set(audioVoiceOptions.map((item) => item.value));
 
+export type AudioCapabilityConfig = {
+    voices: string[];
+    formats: string[];
+    speedMin: number;
+    speedMax: number;
+    instructions: boolean;
+};
+
+export function defaultAudioCapability(model: string): AudioCapabilityConfig {
+    const base = audioSpeechProfile(model);
+    return {
+        voices: base.voices.map(item => item.value), formats: base.formats.map(item => item.value),
+        speedMin: base.speedMin, speedMax: base.speedMax, instructions: base.showInstructions,
+    };
+}
+
+export function configuredAudioProfile(model: string, limits?: AudioCapabilityConfig): AudioSpeechProfile {
+    const profile = audioSpeechProfile(model);
+    if (!limits) return profile;
+    const voices = limits.voices.map(value => profile.voices.find(item => item.value === value) || { value, label: value });
+    const formats = profile.formats.filter(item => limits.formats.includes(item.value));
+    const speedMin = Math.max(profile.speedMin, limits.speedMin);
+    const speedMax = Math.min(profile.speedMax, limits.speedMax);
+    return {
+        ...profile, voices, formats, speedMin, speedMax,
+        defaultVoice: voices[0]?.value || profile.defaultVoice,
+        defaultFormat: formats[0]?.value || profile.defaultFormat,
+        speedOptions: profile.speedOptions.filter(value => Number(value) >= speedMin && Number(value) <= speedMax),
+        showInstructions: profile.showInstructions && limits.instructions,
+    };
+}
+
 export function audioModelId(model: string) {
     const trimmed = model.trim();
     const separator = trimmed.lastIndexOf("::");
@@ -207,12 +239,16 @@ export function resolveAudioSpeechSettings(
         audioVolume?: string;
         audioInstructions?: string;
     },
+    limits?: AudioCapabilityConfig,
 ) {
-    const profile = audioSpeechProfile(model);
+    const profile = configuredAudioProfile(model, limits);
+    const voice = values.audioVoice?.trim() || "";
+    const format = normalizeAudioFormatValue(values.audioFormat || "", model);
+    const speed = Number(normalizeAudioSpeedValue(values.audioSpeed || "", model));
     return {
-        audioVoice: normalizeAudioVoiceValue(values.audioVoice || "", model),
-        audioFormat: normalizeAudioFormatValue(values.audioFormat || "", model),
-        audioSpeed: normalizeAudioSpeedValue(values.audioSpeed || "", model),
+        audioVoice: limits && profile.showVoice ? (limits.voices.includes(voice) ? voice : profile.defaultVoice) : normalizeAudioVoiceValue(voice, model),
+        audioFormat: profile.formats.some(item => item.value === format) ? format : profile.defaultFormat,
+        audioSpeed: String(Math.max(profile.speedMin, Math.min(profile.speedMax, speed))),
         audioPitch: profile.showPitch ? normalizeAudioPitchValue(values.audioPitch || "") : "0",
         audioVolume: profile.showVolume ? normalizeAudioVolumeValue(values.audioVolume || "") : "1",
         audioInstructions: profile.showInstructions ? String(values.audioInstructions || "") : "",

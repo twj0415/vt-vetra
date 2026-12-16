@@ -1,4 +1,5 @@
 export const ASSISTANT_ATTACHMENT_LIMIT = 16;
+export const ASSISTANT_ATTACHMENT_LIMIT_TEXT = `每条消息最多添加 ${ASSISTANT_ATTACHMENT_LIMIT} 个附件`;
 export type AssistantAttachmentFileKind = "image" | "video" | "audio" | "file";
 export type AssistantAttachmentFileType = { kind: AssistantAttachmentFileKind; label: string; extensions: readonly string[] };
 

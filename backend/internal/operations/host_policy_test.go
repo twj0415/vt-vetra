@@ -28,6 +28,9 @@ func TestHostPolicyContract(t *testing.T) {
 	if string(expected) != string(raw) {
 		t.Fatal("host descriptor fixture drift; regenerate with UPDATE_HOST_POLICY_FIXTURE=1")
 	}
+	if _, exists := registry.ops["canvas.script.create"]; exists {
+		t.Fatal("new scripts must use Markdown documents")
+	}
 	for _, id := range []string{"canvas.script.rows.append", "canvas.script.row.update", "canvas.script.row.remove"} {
 		op := registry.ops[id]
 		if !op.AssistantVisible("canvas") || op.AssistantVisible("read-only") || op.Descriptor().Replay != "safe" {

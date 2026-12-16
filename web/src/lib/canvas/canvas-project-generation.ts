@@ -11,7 +11,7 @@ import { isSeedanceVideoConfig } from "@/lib/seedance-video";
 import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
 import { resolveVideoOperation } from "@/lib/model-selection";
 import { imageMetadata } from "@/lib/canvas/canvas-generation-task-sync";
-import { ensureMediaNodeMinimumSize } from "@/lib/canvas/canvas-node-size";
+import { normalizeMediaNodeSize } from "@/lib/canvas/canvas-node-size";
 import { interruptFileUpload } from "@/lib/canvas/canvas-file-upload";
 import { isCanvasWorkflowProvider } from "@/lib/canvas/canvas-workflow";
 import type { CanvasNodeGenerationMode } from "@/components/canvas/canvas-node-prompt-panel";
@@ -345,6 +345,7 @@ export function audioExtension(mimeType?: string) {
 export function buildImageGenerationMetadata(type: CanvasImageGenerationType, config: AiConfig, count: number, references: ReferenceImage[]): CanvasNodeMetadata {
     return {
         ...generationWorkflowMetadata(config),
+        generationParameters: config.generationParameters,
         generationType: type,
         model: config.model,
         size: config.size,
@@ -390,6 +391,7 @@ export function nodeReferenceImage(node: CanvasNodeData): ReferenceImage | null 
 export function buildAudioGenerationMetadata(config: AiConfig): CanvasNodeMetadata {
     return {
         ...generationWorkflowMetadata(config),
+        generationParameters: config.generationParameters,
         model: config.model,
         audioVoice: config.audioVoice,
         audioFormat: config.audioFormat,
@@ -478,6 +480,7 @@ export function buildVideoGenerationMetadata(
     const endFrame = workflowVideo ? undefined : requireConnectedVideoFrame(metadata?.videoEndFrameNodeId, "尾帧", referenceImageIds);
     return {
         ...(config ? generationWorkflowMetadata(config) : {}),
+        generationParameters: config?.generationParameters,
         videoEditOperation:
             config && isH3Model(config.model)
                 ? h3VideoOperation(config.model, { imageCount: context?.referenceImages.length || 0, videoCount: context?.referenceVideos.length || 0, audioCount: context?.referenceAudios.length || 0 }, metadata?.videoEditOperation)
@@ -561,6 +564,7 @@ export function generationWorkflowMetadata(config: AiConfig): Pick<CanvasNodeMet
 export { buildGenerationConfig, resolveCanvasGenerationModel } from "./canvas-generation-config";
 
 export function supportsVideoReferenceAudio(config: AiConfig) {
+    if (modelCapabilityConfigFor(config, config.model).video?.references.maxAudios) return true;
     const interfaceType = resolveModelRequestConfig(config, config.model).interfaceType;
     return interfaceType === "newapi-channel-1" || interfaceType === "newapi-channel-2" || isSeedanceVideoConfig(config);
 }
@@ -570,7 +574,7 @@ export function resetInterruptedGeneration(nodes: CanvasNodeData[]) {
     const configHeight = NODE_DEFAULT_SIZE[CanvasNodeType.Config].height;
     let changed = false;
     const reset = nodes.map((node) => {
-        const mediaNode = ensureMediaNodeMinimumSize(interruptFileUpload(node));
+        const mediaNode = normalizeMediaNodeSize(interruptFileUpload(node));
         const resizedNode =
             mediaNode.type === CanvasNodeType.Config && (mediaNode.width < configWidth || mediaNode.height < configHeight)
                 ? { ...mediaNode, width: Math.max(mediaNode.width, configWidth), height: Math.max(mediaNode.height, configHeight) }

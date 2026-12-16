@@ -1,6 +1,7 @@
-import { defaultModelCapabilityConfig, sanitizeServerVideoCapability, type ModelCapabilityConfig, type VideoCapabilityConfig } from "@/lib/model-capabilities";
-import { modelProtocolCapability, protocolForModelCatalog, type ModelProtocol } from "@/lib/model-protocols";
+import { creationParameters, defaultModelCapabilityConfig, normalizeVideoValue, sanitizeServerVideoCapability, videoDurationAllowed, videoDurationOptions, videoResolutionRequest, type ModelCapabilityConfig, type VideoCapabilityConfig } from "@/lib/model-capabilities";
+import { modelProtocolCapability, protocolForModelCatalog, type ModelProtocol, type ModelProtocolDefinition } from "@/lib/model-protocols";
 import type { ModelChannel } from "@/stores/use-config-store";
+import { defaultAudioCapability } from "@/lib/audio-generation";
 import { sanitizeVideoPriceQuote, seedancePortraitModel, type VideoPriceQuote } from "@/lib/seedance-portrait";
 
 export type ChannelModelCatalogOption = { value: string; label?: string };
@@ -28,6 +29,7 @@ export type ChannelModelCatalogItem = {
     videoPricing?: VideoPriceQuote | null;
 };
 
+export type CatalogLimits = Pick<ChannelModelCatalogItem, "defaultParameters" | "options" | "supportsImages" | "minImages" | "maxImages">;
 type ChannelModelProfile = NonNullable<ModelChannel["modelProfiles"]>[number];
 
 export function sanitizeChannelModelCatalogItem(value: unknown): ChannelModelCatalogItem | null {
@@ -194,6 +196,197 @@ function protocolTemplateForNewCatalogModel(capability: ChannelModelProfile["cap
     if (modelProtocolCapability(channelProtocol) === capability) return channelProtocol;
     const templates: Record<ChannelModelProfile["capability"], ModelProtocol> = { text: "chat-completion", image: "openai-image", video: "newapi", audio: "openai-audio" };
     return templates[capability];
+}
+
+// Arrays are choices edited as a unit. Compare individual properties in nested
+// objects so editing one limit doesn't freeze every other limit on refresh.
+function mergeCapabilityEdits(previous: unknown, current: unknown, incoming: unknown): unknown {
+    if (current === undefined || JSON.stringify(current) === JSON.stringify(previous)) return incoming;
+    if (!incoming || typeof incoming !== "object" || Array.isArray(incoming) || !current || typeof current !== "object") return current;
+    const old = previous as Record<string, unknown> | undefined;
+    const edits = current as Record<string, unknown>;
+    const merged = Object.fromEntries(Object.entries(incoming).map(([key, next]) => [key, mergeCapabilityEdits(old?.[key], edits[key], next)]));
+    for (const [key, value] of Object.entries(edits)) {
+        if (!Object.hasOwn(incoming, key) && JSON.stringify(value) !== JSON.stringify(old?.[key])) merged[key] = value;
+    }
+    return merged;
+}
+
+export function protocolCapabilities(definition: ModelProtocolDefinition | undefined, model: string, protocol = definition?.value) {
+    const template = definition?.modelCapabilities && Object.hasOwn(definition.modelCapabilities, model) ? definition.modelCapabilities[model] : undefined;
+    if (!template) return defaultModelCapabilityConfig(protocol, model);
+    return structuredClone({ ...template, parameters: creationParameters(protocol, template.parameters) });
+}
+
+// Only a declared template or an advertised field is a limit. Generic defaults
+// such as 15 seconds must remain editable for models without a template.
+export function channelCapabilityLimits(profile: ChannelModelProfile, definition?: ModelProtocolDefinition) {
+    const { model, capabilityBaseline, catalogLimits, videoCapabilitiesVersion } = profile;
+    const template = Object.hasOwn(definition?.modelCapabilities || {}, model) ? definition?.modelCapabilities?.[model] : undefined;
+    const video = capabilityBaseline?.video;
+    const complete = videoCapabilitiesVersion !== undefined;
+    const options = catalogLimits?.options;
+    const defaults = catalogLimits?.defaultParameters;
+    const imageLimit = catalogLimits?.supportsImages === false ? 0 : catalogLimits?.maxImages;
+    const hasImageLimit = complete || imageLimit !== undefined;
+    const maxImages = hasImageLimit ? (video || capabilityBaseline?.image)?.references.maxImages ?? imageLimit : undefined;
+    return {
+        template,
+        duration: complete || options?.durationSeconds?.length || defaults?.durationSeconds ? video?.duration : template?.video?.duration,
+        resolutions: complete || options?.resolution?.length || defaults?.resolution ? video?.resolutions : template?.video?.resolutions,
+        ratios: complete || options?.aspectRatio?.length || defaults?.aspectRatio ? video?.ratios : template?.video?.ratios,
+        operations: complete || catalogLimits?.minImages || imageLimit === 0 ? video?.operations : template?.video?.operations,
+        maxImages,
+        minImages: complete || catalogLimits?.minImages !== undefined ? video?.references.minImages : template?.video?.references.minImages,
+        video: complete ? video : template?.video,
+    };
+}
+
+export type CapabilityLimits = ReturnType<typeof channelCapabilityLimits>;
+
+function restrictDuration(video: VideoCapabilityConfig, limit: VideoCapabilityConfig["duration"]) {
+    const requested = video.duration;
+    if (requested.selection === "range" && limit.selection === "range") {
+        const min = Math.max(requested.min || 1, limit.min || 1);
+        const max = Math.min(requested.max || min, limit.max || 3600);
+        const step = limit.step || 1;
+        const aligned = (requested.step || 1) % step === 0 && (min - (limit.min || 1)) % step === 0 && (min - (requested.min || 1)) % (requested.step || 1) === 0;
+        if (limit.continuous || (!requested.continuous && aligned)) {
+            video.duration = min <= max ? { ...requested, min, max } : { ...limit };
+            if (video.duration.continuous) {
+                video.duration.fractionalMin = Math.max(video.duration.fractionalMin ?? min, limit.fractionalMin ?? min);
+            }
+            return;
+        }
+    }
+    const allowed = { ...video, duration: limit };
+    const values = videoDurationOptions(allowed).filter(seconds => videoDurationAllowed(video, seconds));
+    if (values.length === 0) {
+        video.duration = structuredClone(limit);
+        return;
+    }
+    const defaultValue = values.includes(requested.default) ? requested.default : values[0];
+    if (requested.selection === "range" && limit.selection === "range" && values.length > 1) {
+        video.duration = { selection: "range", min: values[0], max: values.at(-1), step: values[1] - values[0], default: defaultValue };
+        return;
+    }
+    video.duration = { selection: "enum", values, default: defaultValue };
+}
+
+function restrictChoices(values: string[], supported: string[]) {
+    const choices = values.filter(value => supported.includes(value));
+    return choices.length ? choices : [...supported];
+}
+
+// Apply the same bounds when refreshing a catalog and editing a channel. The
+// saved baseline is independent from the editable copy, including nested maps.
+export function constrainChannelCapabilities(config: ModelCapabilityConfig, limits: CapabilityLimits) {
+    const selected = structuredClone(config);
+    const image = selected.image;
+    if (image) image.references.maxImages = Math.min(image.references.maxImages, limits.maxImages ?? Infinity, limits.template?.image?.references.maxImages ?? Infinity);
+    const video = selected.video;
+    if (!video) return selected;
+    if (limits.duration) restrictDuration(video, limits.duration);
+    if (limits.ratios) video.ratios = restrictChoices(video.ratios, limits.ratios);
+    if (limits.operations) video.operations = restrictChoices(video.operations, limits.operations);
+    if (limits.resolutions) {
+        const supported = { ...video, resolutions: limits.resolutions };
+        const canonical = video.resolutions.map(value => videoResolutionRequest(supported, value) || value);
+        video.resolutions = restrictChoices([...new Set(canonical)], limits.resolutions);
+        video.defaultResolution = videoResolutionRequest(video, video.defaultResolution) || video.defaultResolution;
+        if (video.maxDurationByResolution) {
+            const durations: Record<string, number> = {};
+            for (const [name, seconds] of Object.entries(video.maxDurationByResolution)) {
+                const resolution = videoResolutionRequest(supported, name) || name;
+                durations[resolution] = Math.min(durations[resolution] ?? seconds, seconds);
+            }
+            video.maxDurationByResolution = durations;
+        }
+    }
+    if (limits.minImages !== undefined) {
+        video.references.minImages = Math.max(video.references.minImages, limits.minImages);
+        video.references.maxImages = Math.max(video.references.maxImages, limits.minImages);
+    }
+    if (limits.maxImages !== undefined) video.references.maxImages = Math.min(video.references.maxImages, limits.maxImages);
+    const bound = limits.video;
+    if (bound) {
+        for (const key of ["maxImages", "maxVideos", "maxAudios"] as const) {
+            video.references[key] = Math.min(video.references[key], bound.references[key]);
+        }
+        for (const key of ["generateAudio", "watermark"] as const) {
+            if (!bound[key].supported) video[key] = { supported: false, default: false };
+        }
+        for (const [resolution, max] of Object.entries(bound.maxDurationByResolution || {})) {
+            video.maxDurationByResolution ??= {};
+            video.maxDurationByResolution[resolution] = Math.min(video.maxDurationByResolution[resolution] || max, max);
+        }
+    }
+    video.references.minImages = Math.min(video.references.minImages, video.references.maxImages);
+    if (!video.resolutions.includes(video.defaultResolution)) video.defaultResolution = video.resolutions[0] || "";
+    if (!video.ratios.includes(video.defaultRatio)) video.defaultRatio = video.ratios[0] || "";
+    if (!video.operations.includes(video.defaultOperation)) video.defaultOperation = video.operations[0] || "";
+    if (video.duration.selection === "enum" && !video.duration.values?.includes(video.duration.default)) video.duration.default = video.duration.values?.[0] ?? 1;
+    video.duration.default = Number(normalizeVideoValue(video, { seconds: String(video.duration.default) }).seconds);
+    return selected;
+}
+
+// Switching adapters discards adapter-specific edits. The channel's advertised
+// limits still belong to this model when its media type stays the same.
+export function changeModelProtocol(current: ChannelModelProfile, capability: ChannelModelProfile["capability"], definition?: ModelProtocolDefinition, item?: ChannelModelCatalogItem) {
+    const profile = { ...current, capability, protocol: definition?.value, authType: definition?.authType };
+    delete profile.defaultOptions;
+    delete profile.capabilityConfig;
+    if (current.capability !== capability) {
+        delete profile.catalogLimits;
+        delete profile.videoCapabilitiesVersion;
+    }
+    if (profile.videoCapabilitiesVersion === undefined) delete profile.capabilityBaseline;
+    return refreshModelCapabilities(profile, definition, item);
+}
+
+export function refreshModelCapabilities(profile: ChannelModelProfile, definition?: ModelProtocolDefinition, item?: ChannelModelCatalogItem, reset = false): ChannelModelProfile {
+    const { model, protocol, capability } = profile;
+    if (definition && definition.value !== protocol) return profile;
+    if (!protocol && !item?.videoCapabilities && !(item && hasCatalogCapabilityConfig(item))) return profile;
+    const defaults = protocolCapabilities(definition, model, protocol);
+    const template: ModelCapabilityConfig = { version: 1, [capability]: defaults[capability], parameters: defaults.parameters };
+    if (capability === "audio" && !template.audio) template.audio = defaultAudioCapability(model);
+    const catalog = !reset && item?.id === model ? item : undefined;
+    const video = capability === "video" && sanitizeServerVideoCapability(catalog?.videoCapabilities);
+    // Reapply only the advertised fields when a later listing contains just IDs.
+    // A saved copy of the whole profile would also pin unrelated plugin defaults.
+    let catalogLimits = reset || video ? undefined : profile.catalogLimits;
+    if (!video && catalog && hasCatalogCapabilityConfig(catalog) && (capability === "image" || capability === "video")) {
+        const { defaultParameters, options, supportsImages, minImages, maxImages } = catalog;
+        catalogLimits = { defaultParameters, options, supportsImages, minImages, maxImages };
+    }
+    let baseline = template;
+    if (video) baseline = { ...template, video: { ...template.video, ...video, references: { ...template.video?.references, ...video.references } } };
+    else if (catalogLimits && (capability === "image" || capability === "video")) {
+        const omitResolution = !definition?.modelCapabilities?.[model] && (!profile.capabilityConfig || profile.capabilityBaseline?.video?.resolutions.length === 0);
+        baseline = catalogCapabilityConfig({ id: model, ...catalogLimits }, protocol, capability, template, omitResolution);
+    } else if (!reset && profile.videoCapabilitiesVersion !== undefined) {
+        const saved = profile.capabilityBaseline?.[capability] || profile.capabilityConfig?.[capability];
+        if (saved) baseline = { ...template, [capability]: { ...template[capability], ...saved } };
+    }
+    if (baseline !== template && Object.hasOwn(definition?.modelCapabilities || {}, model)) {
+        baseline = constrainChannelCapabilities(baseline, channelCapabilityLimits({ model, capability }, definition));
+    }
+    const refreshed = {
+        ...profile, capabilityBaseline: baseline, catalogLimits,
+        videoCapabilitiesVersion: reset || catalogLimits ? undefined : video ? catalog?.videoCapabilitiesVersion ?? "" : profile.videoCapabilitiesVersion,
+    };
+    const previous = profile.capabilityBaseline || defaultModelCapabilityConfig(protocol, model);
+    const merged = reset ? baseline : mergeCapabilityEdits(previous, profile.capabilityConfig, baseline) as ModelCapabilityConfig;
+    const config = constrainChannelCapabilities(merged, channelCapabilityLimits(refreshed, definition));
+    if (template.parameters) {
+        const parameters = config.parameters;
+        config.parameters = Object.fromEntries(Object.entries(template.parameters).map(([name, field]) => {
+            const custom = parameters?.[name];
+            return [name, { ...field, enabled: custom?.enabled ?? field.enabled, default: custom?.default ?? field.default }];
+        }));
+    } else delete config.parameters;
+    return { ...refreshed, capabilityConfig: config };
 }
 
 function hasCatalogCapabilityConfig(item: ChannelModelCatalogItem) {

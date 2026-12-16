@@ -17,6 +17,12 @@ export type ImagePresetToolId =
     | "characterFourView"
     | "characterThreeView"
     | "characterFaceThreeView"
+    | "characterExpressions"
+    | "characterWardrobe"
+    | "productPoster"
+    | "productDetails"
+    | "dayAndNight"
+    | "fourSeasons"
     | "productThreeView";
 
 export type ImagePresetTool = { id: ImagePresetToolId; label: string; description: string; prompt: string; ratio?: "16:9" | "3:2" };
@@ -44,6 +50,36 @@ const SAME_RATIO_CELLS = ["- Each cell must preserve the source image aspect rat
 const FULL_SHEET = "- Fill the whole output canvas; do not add black bars, letterboxing, UI, or watermark.";
 
 export const IMAGE_PRESET_TOOLS: Record<ImagePresetToolId, ImagePresetTool> = {
+    characterExpressions: {
+        id: "characterExpressions", label: "角色表情表", ratio: "3:2",
+        description: "同一角色的平静、喜悦、悲伤、惊讶、愤怒和疑惑",
+        prompt: "Create a 3-column, 2-row expression sheet of the same character: neutral, joyful, sad, surprised, angry, puzzled. Match the face, hair, clothing, eye line, framing and lighting across all six headshots. Use a plain backdrop and no captions.",
+    },
+    characterWardrobe: {
+        id: "characterWardrobe", label: "角色换装", ratio: "16:9",
+        description: "同一角色并排展示休闲、正式和户外三套造型",
+        prompt: "Show three full-body wardrobe variations of the same character side by side: casual, formal and outdoor. Preserve facial identity, proportions, hair, pose and illustration style. Use equal scale, consistent light and a clean neutral background without text.",
+    },
+    productPoster: {
+        id: "productPoster", label: "产品海报",
+        description: "保留产品外观与标识，为海报文案留出空间",
+        prompt: "Create a single studio campaign photograph of the reference product. Preserve its actual shape, materials, colors, packaging and original markings. Place it on the right with a grounded contact shadow. Leave clean negative space on the left for copy. Do not invent text, logos or claims.",
+    },
+    productDetails: {
+        id: "productDetails", label: "材质特写",
+        description: "放大可见的纹理和工艺细节，突出真实质感",
+        prompt: "Create a single macro photograph of a distinctive visible detail of the source product. Show the surface texture and craftsmanship with grazing light and shallow depth of field. Preserve the original materials, finish, colors and geometry. Use only features visible in the source.",
+    },
+    dayAndNight: {
+        id: "dayAndNight", label: "场景昼夜", ratio: "16:9",
+        description: "同一地点、同一机位，左右对照日景与夜景",
+        prompt: "Make a two-panel diptych showing the source location in daylight on the left and at night on the right. Lock framing, perspective, architecture and object positions. Adapt practical lights, shadows and reflections to each time. Keep the source art style. No labels.",
+    },
+    fourSeasons: {
+        id: "fourSeasons", label: "四季变化",
+        description: "固定场景构图，以四宫格展示春夏秋冬",
+        prompt: "Create a 2x2 sheet of the same location in spring, summer, autumn and winter in reading order. Preserve the viewpoint, landmarks, scale and style across all panels. Vary foliage, weather, ground cover and natural light consistently with local seasons. No labels.",
+    },
     cinematicLight: {
         id: "cinematicLight",
         label: "电影级光影",

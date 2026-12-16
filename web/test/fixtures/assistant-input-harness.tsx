@@ -1,6 +1,7 @@
 import { createRoot } from "react-dom/client";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { useState } from "react";
+import { useCanvasThemeStore } from "@/stores/canvas/use-canvas-theme-store";
 import { MemoryRouter } from "react-router";
 import { App } from "antd";
 import { AgentConnectPanel } from "@/pages/agents/agent-connect-panel";
@@ -41,12 +42,25 @@ Object.assign(window, { assistantInputFixture: {
 } });
 function Harness() {
     const [externalOpen, setExternalOpen] = useState(false);
+    const [selection, setSelection] = useState<string[]>([]);
+    const bulk = new URLSearchParams(location.search).has("bulk");
+    const pictures = bulk ? Array.from({ length: 101 }, (_, i) => ({ id: `pic${i}`, nodeId: `pic${i}`, kind: "image" as const,
+        label: `镜头${i}`, title: `镜头${i}`, active: true, storageKey: resourceStorageKey(`sample-${i}`) })) : [];
+    Object.assign((window as any).assistantInputFixture, { select: setSelection, theme: (theme: "light" | "dark") => {
+        document.documentElement.classList.toggle("dark", theme === "dark");
+        useCanvasThemeStore.setState({ active: true, theme });
+    } });
     const assistant = useCanvasAssistant({ canvasId: "input-canvas", onCanvasChanged: canvasId => { changedCanvases.push(canvasId); } });
-    return <App><div style={{ height: "100vh", width: "100%", display: "flex" }}><CanvasAssistantSidebar assistant={assistant} canvasTitle="附件流程验证" dockable readOnly={false}
-        selectedNodeIds={[]} references={[{ id: "node:n1", nodeId: "n1", kind: "image", label: "画布人像", title: "画布人像", active: true, storageKey: resourceStorageKey("existing"), previewUrl: resourceFileUrl("existing") }]}
+    return <><div style={{ height: "100vh", width: "100%", display: "flex" }}><CanvasAssistantSidebar assistant={assistant} canvasTitle="附件流程验证" dockable readOnly={false}
+        selectedNodeIds={selection} references={[
+            ...pictures,
+            { id: "group", nodeId: "group", kind: "text", title: "第一组", label: "第一组", active: true, memberCount: pictures.length, memberIds: pictures.map(pic => pic.id) },
+            { id: "node:n1", nodeId: "n1", kind: "image", label: "画布人像", title: "画布人像", active: true, storageKey: resourceStorageKey("existing"), previewUrl: resourceFileUrl("existing") },
+            { id: "node:n2", nodeId: "n2", kind: "image", label: "未保存的画布图片", title: "未保存的画布图片", active: false },
+        ]}
         onLocateNodes={nodeIds => { locatedNodes.push(nodeIds); }} onRunProposal={() => {}} onOpenModelSettings={() => {}} /></div>
-        <button style={{ position: "fixed", left: 4, top: 4 }} onClick={() => setExternalOpen(true)}>连接外部 Agent</button>
+        <button style={{ position: "fixed", right: 4, top: "50%" }} onClick={() => setExternalOpen(true)}>连接外部 Agent</button>
         {externalOpen ? <AgentConnectPanel kind="codex" onClose={() => setExternalOpen(false)} onConfigured={() => {}} verifiedClientIds={[]} onBusyChange={() => {}} /> : null}
-    </App>;
+    </>;
 }
-createRoot(document.getElementById("root")!).render(<QueryClientProvider client={appQueryClient}><MemoryRouter initialEntries={["/canvas/input-canvas"]}><Harness /></MemoryRouter></QueryClientProvider>);
+createRoot(document.getElementById("root")!).render(<QueryClientProvider client={appQueryClient}><MemoryRouter initialEntries={["/canvas/input-canvas"]}><App><Harness /></App></MemoryRouter></QueryClientProvider>);

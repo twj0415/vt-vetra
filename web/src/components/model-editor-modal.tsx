@@ -39,7 +39,7 @@ export function ModelEditorModal({
             maskClosable={false}
             onClose={onClose}
             rootClassName={admin ? "admin-modal-root" : undefined}
-            className={`model-editor-modal${activeKey === "protocol" ? " is-protocol-tab" : ""}`}
+            className={`model-editor-modal${activeKey === "protocol" ? " is-protocol-tab" : activeKey === "capabilities" ? " is-capability-tab" : ""}`}
             title={title}
             subtitle={subtitle}
             footer={footer}

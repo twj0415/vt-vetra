@@ -14,6 +14,7 @@ import (
 	"infinite-canvas/backend/internal/agentops"
 	"infinite-canvas/backend/internal/app"
 	"infinite-canvas/backend/internal/assistant"
+	"infinite-canvas/backend/internal/canvas"
 	httptransport "infinite-canvas/backend/internal/transport/http"
 )
 
@@ -116,8 +117,9 @@ func RegisterAgentOpsRoutes(r gin.IRouter, svc *app.Service, store *agentops.Sto
 		// 只读能力只由客户端身份（登记模式）决定：请求体不接受 readOnly，
 		// 免得调用方误以为声明一个字段就能改能力模式。
 		var req struct {
-			OpID   string          `json:"opId"`
-			Params json.RawMessage `json:"params"`
+			OpID      string               `json:"opId"`
+			Params    json.RawMessage      `json:"params"`
+			Placement canvas.NodePlacement `json:"placement"`
 		}
 		if len(strings.TrimSpace(string(body))) > 0 {
 			if err := json.Unmarshal(body, &req); err != nil {
@@ -142,7 +144,7 @@ func RegisterAgentOpsRoutes(r gin.IRouter, svc *app.Service, store *agentops.Sto
 		result, execErr := registry.Execute(agentops.Request{
 			Context: c.Request.Context(),
 			OpID:    req.OpID, Op: c.Param("op"), UserID: user.ID, Caller: caller, Params: req.Params,
-			TurnID: turnID,
+			TurnID: turnID, Placement: req.Placement,
 		})
 		if execErr != nil {
 			opErr := agentops.AsError(execErr)

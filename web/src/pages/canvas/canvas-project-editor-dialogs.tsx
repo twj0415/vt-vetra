@@ -138,6 +138,8 @@ export type CanvasProjectEditorDialogsProps = {
     };
     script: {
         node: CanvasNodeData | null;
+        onSyncPrompt?: (row: StoryboardRow, kind: "image" | "video") => void;
+        onViewSource?: () => void;
         focusRowId?: string;
         onClose: () => void;
         onUpdateRows: (rows: StoryboardRow[]) => void;
@@ -274,6 +276,8 @@ export function CanvasProjectEditorDialogs({
             />
             <CanvasScriptEditor
                 node={script.node}
+                onSyncPrompt={script.onSyncPrompt}
+                onViewSource={script.onViewSource}
                 focusRowId={script.focusRowId}
                 nodes={nodes}
                 open={Boolean(script.node)}

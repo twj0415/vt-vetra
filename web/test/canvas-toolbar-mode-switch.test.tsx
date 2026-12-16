@@ -100,22 +100,18 @@ describe("canvas toolbar mode switch", () => {
         expect(addCommand?.kind === "command" && addCommand.prominent).toBeFalsy();
     });
 
-    test("hides rarely used arrange tools from the selection toolbar by default", () => {
-        const prefs = defaultToolbarPrefs("selection");
-        expect(prefs.hidden).toEqual(expect.arrayContaining([
-            "selection-arrange-row",
-            "selection-arrange-column",
-            "selection-arrange-grid",
-            "selection-arrange-flow",
-            "selection-create-reference-group",
-        ]));
-
-        const entries = resolveToolbarEntries("selection", createMainContext(), null);
-        expect(entries.some((entry) => entry.id === "selection-align-left")).toBe(true);
-        expect(entries.some((entry) => entry.id === "selection-distribute-x")).toBe(true);
+    test("offers three non-overlapping arrangements and neutral grouping with existing preferences", () => {
+        const prefs = migrateToolbarPrefs("selection", {
+            order: ["selection-align-left", "selection-distribute-x"],
+            hidden: ["selection-arrange-grid", "selection-arrange-row", "selection-arrange-column"],
+        });
+        const entries = resolveToolbarEntries("selection", createMainContext(), prefs);
+        expect(entries.some((entry) => entry.id === "selection-align-left")).toBe(false);
+        expect(entries.some((entry) => entry.id === "selection-distribute-x")).toBe(false);
         expect(entries.some((entry) => entry.id === "selection-batch-connect")).toBe(true);
-        expect(entries.some((entry) => entry.id === "selection-arrange-grid")).toBe(false);
-        expect(entries.some((entry) => entry.id === "selection-create-reference-group")).toBe(false);
+        expect(entries.map((entry) => entry.id)).toEqual(expect.arrayContaining([
+            "selection-arrange-grid", "selection-arrange-row", "selection-arrange-column", "selection-group",
+        ]));
     });
 
     test("renders the pill switch with an active circular thumb", () => {

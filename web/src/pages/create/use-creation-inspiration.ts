@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { ASSISTANT_ATTACHMENT_LIMIT } from "@/lib/assistant-attachment-files";
+import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
+import { creationAttachmentLimit } from "./creation-upload";
 import { assertUserScope, captureUserScope } from "@/lib/user-scope-guard";
 import { referenceAssistantImageResource, type CreationInputSettings } from "@/services/assistant-attachments";
 import type { AssistantAttachment } from "@/services/api/agent-assistant";
@@ -38,7 +39,8 @@ export function useCreationInspiration(input: Input, creation: CreationInputSett
             if (!referenceOnly && !modelReady) nextCreation[kind].model = "";
             const images = referenceOnly ? [item.cover] : item.references;
             const existing = referenceOnly ? start.input.attachments : [];
-            if (existing.length + images.length > ASSISTANT_ATTACHMENT_LIMIT) throw new Error("参考素材数量已达上限，请先移除部分素材");
+            const limit = creationAttachmentLimit(kind, kind === "video" && modelReady ? modelCapabilityConfigFor(start.config, nextCreation.video.model) : undefined);
+            if (existing.length + images.length > limit) throw new Error("参考素材数量已达上限，请先移除部分素材");
             if (modelReady) validateInspirationReferences(start.config, nextCreation, [...existing.filter(value => value.kind === "image").map(value => value.bytes), ...images.map(image => image.size)]);
             const skills = referenceOnly ? start.input.skills : item.skillIds.length ? inspirationSkills(item.skillIds, (await listAvailableSkills()).skills) : [];
             guard();

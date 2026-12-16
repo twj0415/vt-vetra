@@ -1,5 +1,6 @@
 import { defaultImageCapabilityConfig, imageGenerationEnabled, modelCapabilityConfigFor, normalizeImageValue, normalizeVideoValue, STANDARD_IMAGE_SIZE_VALUES, videoDurationAllowed, type ImageCapabilityConfig } from "@/lib/model-capabilities";
 import { normalizeVideoBoolean, normalizeVideoResolutionValue, videoResolutionComparisonKey } from "@/lib/video-generation-options";
+import { generationParameters } from "@/lib/generation-parameters";
 import { imagePresetValue, imageQualityForTier, imageResolutionUsesQuality, imageSizePresets } from "@/lib/image-size-presets";
 import { sanitizeVideoPriceQuote, seedancePortraitLabel, seedancePortraitModel } from "@/lib/seedance-portrait";
 import { channelModelProfile, modelOptionName, normalizeModelOptionValue, resolveModelChannel, selectableModelsByCapability, type AiConfig, type ModelCapability } from "@/stores/use-config-store";
@@ -107,10 +108,11 @@ export function modelCompatibilityError(config: AiConfig, model: string, require
 
     if (capability === "video") {
         const profile = modelCapabilityConfigFor(config, model).video!;
-        if (requirements.videoSeconds && !videoDurationAllowed(profile, Number(requirements.videoSeconds))) return "不支持当前视频时长";
+        if (requirements.videoSeconds && !videoDurationAllowed(profile, Number(requirements.videoSeconds), String(requirements.options?.vquality || ""))) return "不支持当前视频时长";
         if (!input) return "";
         if (visualInputCount > profile.references.maxImages) return `最多支持 ${profile.references.maxImages} 张参考图`;
-        if (input.videoCount > profile.references.maxVideos) return `最多支持 ${profile.references.maxVideos} 个参考视频`;
+        const baseVideo = logicalCost?.protocol === "metaso-video" && generationParameters({ ...config, model }).options.mode === "base_video";
+        if (input.videoCount > profile.references.maxVideos + Number(baseVideo)) return `最多支持 ${profile.references.maxVideos} 个参考视频`;
         if (input.audioCount > profile.references.maxAudios) return `最多支持 ${profile.references.maxAudios} 个参考音频`;
         const operation = resolveVideoOperation(input, requirements.videoOperation);
         if (operation !== "concat" && !profile.operations.includes(operation)) return `不支持${videoOperationLabel(operation)}`;
@@ -351,7 +353,8 @@ export function resolveModelGenerationDefaults(
     }
 
     if (capability === "video" && capabilityProfile.video) {
-        const normalized = normalizeVideoValue(capabilityProfile.video, {
+        const video = capabilityProfile.video;
+        const normalized = normalizeVideoValue(video, {
             seconds: source("videoSeconds"),
             ratio: source("size"),
             resolution: source("vquality"),
@@ -360,8 +363,8 @@ export function resolveModelGenerationDefaults(
             videoSeconds: normalized.seconds,
             size: normalized.ratio,
             vquality: normalized.resolution.replace(/p$/i, ""),
-            videoGenerateAudio: normalizeVideoBoolean(source("videoGenerateAudio")) ?? String(capabilityProfile.video.generateAudio.default),
-            videoWatermark: source("videoWatermark") ?? String(capabilityProfile.video.watermark.default),
+            videoGenerateAudio: profile?.capabilityConfig?.video && !video.generateAudio.supported ? "false" : normalizeVideoBoolean(source("videoGenerateAudio")) ?? String(video.generateAudio.default),
+            videoWatermark: profile?.capabilityConfig?.video && !video.watermark.supported ? "false" : normalizeVideoBoolean(source("videoWatermark")) ?? String(video.watermark.default),
         };
     }
 

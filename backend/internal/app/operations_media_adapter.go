@@ -24,14 +24,16 @@ func (s *operationSession) OpenMediaResource(ctx context.Context, userID, resour
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if _, err := s.OwnedReadyResource(userID, resourceID); err != nil {
+	resource, err := s.OwnedReadyResource(userID, resourceID)
+	if err != nil {
 		return nil, err
 	}
-	_, reader, err := s.service.OpenResource(userID, resourceID)
+	// 批量导入已经持有写事务，复用该事务查到的资源，避免再借一条连接。
+	stream, err := s.service.openResourceRange(userID, resource, "")
 	if err != nil {
 		return nil, operations.PreconditionFailed("media_read_failed", "素材暂时无法读取", nil)
 	}
-	return reader, err
+	return stream.Body, nil
 }
 
 var _ operations.MediaSourceOpener = (*operationSession)(nil)

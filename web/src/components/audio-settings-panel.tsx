@@ -1,7 +1,8 @@
 import { type ReactNode } from "react";
 
 import { ImageSettingsTheme } from "@/components/image-settings-panel";
-import { audioPitchLabel, audioSpeedLabel, audioSpeechProfile, audioVolumeLabel, normalizeAudioFormatValue, normalizeAudioPitchValue, normalizeAudioSpeedValue, normalizeAudioVolumeValue, normalizeAudioVoiceValue } from "@/lib/audio-generation";
+import { audioPitchLabel, audioSpeedLabel, configuredAudioProfile, audioVolumeLabel, normalizeAudioPitchValue, normalizeAudioVolumeValue, resolveAudioSpeechSettings } from "@/lib/audio-generation";
+import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
 import { type CanvasTheme } from "@/lib/canvas-theme";
 import type { AiConfig } from "@/stores/use-config-store";
 
@@ -17,10 +18,9 @@ type AudioSettingsPanelProps = {
 
 export function AudioSettingsPanel({ config, onConfigChange, theme, showTitle = true, className = "w-[var(--panel-width-compact)] space-y-4 rounded-2xl px-1 py-0.5" }: AudioSettingsPanelProps) {
     const model = config.model || config.audioModel;
-    const profile = audioSpeechProfile(model);
-    const voice = normalizeAudioVoiceValue(config.audioVoice, model);
-    const format = normalizeAudioFormatValue(config.audioFormat, model);
-    const speed = normalizeAudioSpeedValue(config.audioSpeed, model);
+    const limits = modelCapabilityConfigFor(config, model).audio;
+    const profile = configuredAudioProfile(model, limits);
+    const { audioVoice: voice, audioFormat: format, audioSpeed: speed } = resolveAudioSpeechSettings(model, config, limits);
     const pitch = normalizeAudioPitchValue(config.audioPitch);
     const volume = normalizeAudioVolumeValue(config.audioVolume);
 
@@ -66,7 +66,7 @@ export function AudioSettingsPanel({ config, onConfigChange, theme, showTitle = 
                             style={{ borderColor: theme.node.stroke, color: theme.node.text, WebkitTextFillColor: theme.node.text }}
                             value={config.audioSpeed || "1"}
                             onChange={(event) => onConfigChange("audioSpeed", event.target.value)}
-                            onBlur={(event) => onConfigChange("audioSpeed", normalizeAudioSpeedValue(event.target.value, model))}
+                            onBlur={(event) => onConfigChange("audioSpeed", resolveAudioSpeechSettings(model, { audioSpeed: event.target.value }, limits).audioSpeed)}
                             onMouseDown={(event) => event.stopPropagation()}
                         />
                     </SettingGroup>

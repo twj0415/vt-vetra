@@ -102,6 +102,24 @@ func NormalizeCatalogVideoCapability(raw json.RawMessage) (map[string]any, bool)
 		}
 		video["durationSupported"] = supported
 	}
+	for _, flag := range []string{"mixedFrameReferences", "lastFrameOnly"} {
+		if value, ok := object[flag].(bool); ok {
+			video[flag] = value
+		}
+	}
+	if limits, present := object["maxDurationByResolution"]; present {
+		values, ok := limits.(map[string]any)
+		if !ok {
+			return nil, false
+		}
+		for resolution, raw := range values {
+			limit, ok := raw.(float64)
+			if !ok || !containsCatalogString(resolutions, resolution) || limit < 1 || limit > 3600 || limit != math.Trunc(limit) {
+				return nil, false
+			}
+		}
+		video["maxDurationByResolution"] = values
+	}
 	return video, true
 }
 

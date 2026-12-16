@@ -93,10 +93,7 @@ export function ChartNodeContent({ node, theme }: ChartNodeContentProps) {
     return (
         <div
             className="h-full w-full px-2 py-2"
-            data-canvas-no-zoom
             style={{ color: theme.node.text }}
-            onWheel={(event) => event.stopPropagation()}
-            onMouseDown={(event) => event.stopPropagation()}
         >
             <ResponsiveContainer width="100%" height="100%">
                 {asLine ? (

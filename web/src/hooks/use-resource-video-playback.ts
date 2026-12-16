@@ -16,7 +16,7 @@ export function useResourceVideoPlayback(storageKey: string, fallback: string, a
     const [loadedIdentity, setLoadedIdentity] = useState("");
     const [retryEpoch, setRetryEpoch] = useState(0);
     const [scopeEpoch, setScopeEpoch] = useState(getActiveUserScopeEpoch);
-    const desktopEpoch = useSyncExternalStore(desktopRuntimeSession.subscribe, desktopRuntimeSession.getEpoch);
+    const desktopEpoch = useSyncExternalStore(desktopRuntimeSession.subscribe, desktopRuntimeSession.getEpoch, desktopRuntimeSession.getEpoch);
     const waitingForDesktop = isTauriWorkspaceDocument() && storageKey.startsWith("resource:") && desktopEpoch === 0;
     const identity = JSON.stringify([storageKey, fallback, scopeEpoch, desktopEpoch]);
     const needsCompatible = compatibleTarget === identity;

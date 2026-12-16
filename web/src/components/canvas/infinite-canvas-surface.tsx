@@ -511,7 +511,7 @@ function CanvasGrid({ colorTheme, appearance, mode, viewport }: { colorTheme: Ca
     if (mode === "blank") return null;
     // 网格锚定在画布坐标上，和节点一起平移；交互中由 applyCanvasLiveViewport 逐帧更新同一组样式。
     const base = mode === "dots" ? CANVAS_DOT_GRID_BASE : CANVAS_GRID_BASE;
-    const { spacing, offsetX, offsetY } = canvasGridMetrics(viewport, base);
+    const { spacing, offsetX, offsetY, opacity } = canvasGridMetrics(viewport, base);
 
     return (
         <div
@@ -526,7 +526,7 @@ function CanvasGrid({ colorTheme, appearance, mode, viewport }: { colorTheme: Ca
                 backgroundImage,
                 backgroundSize: `${spacing}px ${spacing}px`,
                 transform: `translate3d(${offsetX}px, ${offsetY}px, 0)`,
-                opacity: mode === "dots" ? 0.62 : 0.40,
+                opacity,
             }}
         />
     );

@@ -7,6 +7,7 @@ export type AssistantStatusNotice = {
     actionLabel?: string;
     action?: AssistantStatusAction;
     starting?: boolean;
+    tone?: "error" | "warning" | "loading";
 };
 
 const ASSISTANT = creativeCopy.assistantName;
@@ -27,15 +28,15 @@ export function assistantStatusNotice(reason: string | undefined): AssistantStat
             return { text: "工具参数模式配置无效，请重新保存该文本模型的设置", actionLabel: "去配置", action: "model-settings" };
         // 模型已经配好，是本机运行时没能初始化：重试或重启，而不是去改配置。
         case "model_runtime_init_failed":
-            return { text: `${ASSISTANT}的模型没有初始化成功，请重试；仍不行请重启应用`, actionLabel: "重试", action: "retry" };
+            return { text: `${ASSISTANT}的模型没有初始化成功，请重试；仍不行请重启应用`, actionLabel: "重试", action: "retry", tone: "error" };
         case "host_starting":
-            return { text: `${ASSISTANT}正在启动…`, starting: true };
+            return { text: `${ASSISTANT}正在启动…`, starting: true, tone: "loading" };
         case "host_busy":
             return { text: `${ASSISTANT}正在处理任务，请稍后重试`, actionLabel: "重试", action: "retry" };
         case "host_start_failed":
         case "host_unreachable":
-            return { text: `${ASSISTANT}连接失败，请重试`, actionLabel: "重试", action: "retry" };
+            return { text: `${ASSISTANT}连接失败，请重试`, actionLabel: "重试", action: "retry", tone: "error" };
         default:
-            return { text: ASSISTANT_UNAVAILABLE_FALLBACK, actionLabel: "重试", action: "retry" };
+            return { text: ASSISTANT_UNAVAILABLE_FALLBACK, actionLabel: "重试", action: "retry", tone: "error" };
     }
 }

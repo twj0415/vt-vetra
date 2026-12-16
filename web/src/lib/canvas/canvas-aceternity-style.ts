@@ -7,11 +7,19 @@ export function canvasDockStyle(theme: CanvasTheme, color: string = theme.toolba
         background: "var(--dock-surface)",
         borderColor: "var(--dock-border)",
         color,
-        boxShadow: "var(--elevation-overlay)",
+        boxShadow: "var(--canvas-chrome-shadow, var(--elevation-overlay))",
+        ...canvasDockCommandStyle(theme),
+    };
+}
+
+export function canvasDockCommandStyle(theme: CanvasTheme): CSSProperties {
+    return {
         "--dock-command-bg": theme.spatial.surface,
         "--dock-command-hover": theme.toolbar.itemHover,
         "--dock-command-active": theme.toolbar.activeBg,
         "--dock-command-active-text": theme.toolbar.activeText,
+        "--canvas-composer-submit-action": theme.composer.submit,
+        "--canvas-composer-submit-action-fg": theme.composer.submitText,
         "--dock-command-danger": theme.accent.danger,
         "--dock-tooltip-bg": theme.spatial.elevated,
         "--dock-tooltip-border": theme.toolbar.border,

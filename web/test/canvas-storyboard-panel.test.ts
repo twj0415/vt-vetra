@@ -7,7 +7,8 @@ const source = (name: string) => readFileSync(resolve(import.meta.dir, `../src/p
 describe("storyboard prompt panel boundaries", () => {
     test("creation and duplication clear the previous node panel", () => {
         const operations = source("use-canvas-node-operations.ts");
-        expect(operations).toContain("if (type === CanvasNodeType.Script) setDialogNodeId(null)");
+        expect(operations).toContain("getCanvasNodeCreationDisabledReason(type)");
+        expect(operations).toMatch(/if \(type === CanvasNodeType.Markdown\) \{\s*setDialogNodeId\(null\)/);
         expect(operations).toContain("canOpenCanvasNodePromptPanel(copiedNodes.find((node) => node.id === id)) ? id : null");
         expect(operations).toContain("canOpenCanvasNodePromptPanel(primaryNode) ? primaryNode!.id : null");
     });
@@ -23,9 +24,10 @@ describe("storyboard prompt panel boundaries", () => {
 
     test("click and overlay guards remain while the storyboard editor stays available", () => {
         const project = source("project.tsx");
-        expect(project).toMatch(/else if \(node.type === CanvasNodeType.Script\) \{\s*setDialogNodeId\(null\)/);
+        expect(project).toMatch(/node.type === CanvasNodeType.Markdown \|\| node.type === CanvasNodeType.Script\) \{\s*setDialogNodeId\(null\)/);
         expect(project).toContain("dialogNode.type !== CanvasNodeType.Script");
-        expect(project).toContain("onOpen={() => setScriptEditorNodeId(contentNode.id)}");
+        expect(project).toContain('onOpen={() => openNode(contentNode, "script")}');
+        expect(project).toContain('action === "script" && !viewOnly');
         expect(project).toContain("onGenerateScript={(prompt) => void generateScriptRows(contentNode.id, prompt)}");
     });
 });

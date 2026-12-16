@@ -1,51 +1,38 @@
-/* 画布图像设置：紧凑版。颜色由面板根节点按画布主题写入 --is-* 变量；
-   共用的 ImageSizePicker 只在这里收紧，创作页等其他调用方不受影响。 */
-.image-settings-panel { display: grid; gap: 12px; font-size: var(--fs-label); }
-.image-settings-title { font-size: 13px; font-weight: 600; line-height: 1.4; }
-.image-settings-group { display: grid; gap: 6px; }
-.image-settings-label { color: var(--is-muted); font-size: var(--fs-label); font-weight: 500; line-height: 1.2; }
-.image-settings-hint { color: var(--is-muted); font-size: var(--fs-tiny); line-height: 1.5; }
-.image-settings-switch-row { display: flex; min-height: 24px; align-items: center; justify-content: space-between; gap: 12px; }
-
-/* 分段控件：轨道底色 + 选中块，选项不画边框。 */
-.image-settings-segmented { display: grid; grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; gap: 2px; padding: 2px; border-radius: var(--r-md); background: var(--is-track); }
-.image-settings-option {
-    height: 26px;
-    min-width: 0;
-    padding: 0 6px;
-    border: 0;
-    border-radius: 6px;
-    background: transparent;
-    color: inherit;
-    font-size: var(--fs-label);
-    cursor: pointer;
-    transition: background-color var(--motion-dur-fast) ease;
+.image-settings-panel {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-4);
+    font-size: var(--fs-caption);
 }
-.image-settings-option:hover:not(:disabled):not([aria-pressed="true"]) { background: var(--is-hover); }
-.image-settings-option[aria-pressed="true"] { background: var(--is-active); box-shadow: inset 0 0 0 1px var(--is-ring); font-weight: 600; }
-.image-settings-option:focus-visible { outline: 2px solid var(--is-muted); outline-offset: 1px; }
+.image-settings-title { font-size: var(--fs-body); font-weight: 600; }
+.image-settings-group, .image-settings-panel .image-size-picker { display: grid; gap: var(--gen-gap); min-width: 0; }
+.image-settings-panel .image-size-label, .image-settings-label {
+    padding-inline: var(--space-1);
+    font-size: var(--gen-label);
+    font-weight: 600;
+    line-height: 20px;
+}
+.image-settings-panel .image-size-label:not(:first-child),
+.image-settings-panel .image-size-tiers + .generation-group { margin-top: var(--space-2); }
+.image-settings-hint, .image-settings-panel .image-size-hint, .image-settings-panel .image-size-custom summary,
+.image-settings-panel .image-size-output {
+    background: transparent;
+    padding: 0 var(--space-1);
+    color: var(--gen-muted);
+    font-size: var(--fs-caption);
+    line-height: 1.5;
+    opacity: 1;
+}
+.image-settings-switch-row { display: flex; min-height: 24px; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.image-settings-segmented, .image-settings-panel .image-size-tiers {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    gap: var(--gen-gap);
+}
+.image-settings-panel .image-size-ratios { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--gen-gap); }
+.image-settings-panel .image-size-ratios:empty { display: none; }
 .image-settings-option:disabled { cursor: not-allowed; opacity: .4; }
-.image-settings-count-input { height: 26px; min-width: 0; padding: 0 4px; border: 0; border-radius: 6px; background: transparent; color: inherit; font-size: var(--fs-label); text-align: center; outline: none; appearance: textfield; }
+.image-settings-panel .image-settings-count-input { appearance: textfield; width: 100%; cursor: text; text-align: center; }
 .image-settings-count-input::-webkit-inner-spin-button, .image-settings-count-input::-webkit-outer-spin-button { appearance: none; margin: 0; }
-.image-settings-count-input::placeholder { color: inherit; opacity: .55; }
-.image-settings-count-input.is-active { background: var(--is-active); box-shadow: inset 0 0 0 1px var(--is-ring); font-weight: 600; }
-.image-settings-count-input:focus-visible { box-shadow: inset 0 0 0 1px var(--is-muted); }
-
-/* ImageSizePicker 在画布面板里的紧凑覆盖（选择器加一级 .image-size-picker，压过组件自身规则）。 */
-.image-settings-panel .image-size-picker { gap: 6px; }
-.image-settings-panel .image-size-picker .image-size-label { margin-top: 6px; color: var(--is-muted); font-size: var(--fs-label); font-weight: 500; }
-.image-settings-panel .image-size-picker .image-size-label:first-child { margin-top: 0; }
-.image-settings-panel .image-size-picker .image-size-tiers { gap: 2px; padding: 2px; border-radius: var(--r-md); background: var(--is-track); }
-.image-settings-panel .image-size-picker .image-size-tiers button,
-.image-settings-panel .image-size-picker .image-size-auto { height: 26px; padding: 0 6px; border-radius: 6px; background: transparent; font-size: var(--fs-label); }
-.image-settings-panel .image-size-picker .image-size-auto { height: 28px; background: var(--is-track); }
-.image-settings-panel .image-size-picker .image-size-ratios { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
-.image-settings-panel .image-size-picker .image-size-ratios button { min-height: 46px; gap: 4px; padding: 6px 2px; border-radius: var(--r-md); background: var(--is-track); font-size: var(--fs-tiny); }
-.image-settings-panel .image-size-picker .image-size-ratio-icon { width: 18px; transform: scale(.75); transform-origin: center; }
-.image-settings-panel .image-size-picker button:hover:not(:disabled):not([aria-pressed="true"]) { background: var(--is-hover); }
-.image-settings-panel .image-size-picker button[aria-pressed="true"] { background: var(--is-active); box-shadow: inset 0 0 0 1px var(--is-ring); font-weight: 600; }
-.image-settings-panel .image-size-picker .image-size-output { padding: 0; background: none; color: var(--is-muted); font-size: var(--fs-label); }
-.image-settings-panel .image-size-picker .image-size-hint { font-size: var(--fs-tiny); }
-.image-settings-panel .image-size-picker .image-size-custom summary { padding: 2px 0; color: var(--is-muted); font-size: var(--fs-label); }
-.image-settings-panel .image-size-picker .image-size-custom-input { margin-top: 6px; }
-@media (prefers-reduced-motion: reduce) { .image-settings-option { transition: none; } }
+.image-settings-count-input::placeholder { color: var(--gen-muted); }

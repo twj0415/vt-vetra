@@ -6,7 +6,7 @@ import { ModelLogo } from "@/components/model-logo";
 import { ChannelHeadersEditor, validateChannelHeaders } from "@/components/channel-headers-editor";
 import { fetchChannelModels, type ChannelModelFetchResult } from "@/services/api/image-models";
 import { fetchPluginProviderCatalog } from "@/services/api/plugin-catalog";
-import { mergeFetchedChannelModelProfiles, type ChannelModelCatalogItem } from "@/lib/channel-model-catalog";
+import { refreshModelCapabilities, type ChannelModelCatalogItem } from "@/lib/channel-model-catalog";
 import { MODEL_SERVICE_PRESETS, serviceConnectionError, serviceModelProfile, servicePresetFor, type ModelServicePresetId } from "@/lib/model-service-presets";
 import type { ModelProtocolDefinition } from "@/lib/model-protocols";
 import { seedancePortraitLabel } from "@/lib/seedance-portrait";
@@ -37,7 +37,7 @@ export function ModelServiceEditor({ initial, onClose, onSave }: { initial?: Mod
     const [query, setQuery] = useState("");
     const [filter, setFilter] = useState("all");
     const [manualName, setManualName] = useState("");
-    const [manualCapability, setManualCapability] = useState<ModelCapability>("text");
+    const [manualCapability, setManualCapability] = useState<ModelCapability>();
     const [editingCapabilities, setEditingCapabilities] = useState(false);
     const alive = useRef(true);
     const receipts = useModelConnectionTests((state) => state.receipts);
@@ -75,13 +75,10 @@ export function ModelServiceEditor({ initial, onClose, onSave }: { initial?: Mod
         for (const item of result.catalog) byId.set(item.id, item);
         for (const id of result.models) if (!byId.has(id)) byId.set(id, { id });
         const next = [...byId.values()];
-        const profiles = next.map((item) => serviceModelProfile(draft, item, protocols));
-        // Catalog refresh enriches new entries; explicitly configured profiles win.
-        const enriched = mergeFetchedChannelModelProfiles({ ...draft, modelProfiles: [] }, result.catalog);
-        const existing = new Set(draft.modelProfiles?.map((item) => item.model));
-        setDraft((current) => ({ ...current, modelProfiles: profiles.map((profile) => {
-            const metadata = enriched.find((item) => item.model === profile.model);
-            return existing.has(profile.model) || !metadata?.capabilityConfig ? profile : { ...profile, capabilityConfig: metadata.capabilityConfig };
+        setDraft((current) => ({ ...current, modelProfiles: next.map((item) => {
+            const profile = serviceModelProfile(current, item, protocols);
+            const definition = protocols.find(p => p.value === profile.protocol);
+            return definition && result.catalog.includes(item) ? refreshModelCapabilities(profile, definition, item) : profile;
         }) }));
         setCatalog(next);
         setCatalogRead(true);
@@ -119,14 +116,16 @@ export function ModelServiceEditor({ initial, onClose, onSave }: { initial?: Mod
         const id = manualName.trim();
         if (!id) return;
         if (draft.models.includes(id)) { setError("这个模型已在列表中"); return; }
-        const profile = serviceModelProfile(draft, { id }, protocols, manualCapability);
+        const item = catalog.find(entry => entry.id === id) || { id };
+        const profile = serviceModelProfile(draft, item, protocols, manualCapability);
         if (!profile.protocol) {
             void message.info("请在高级模型设置中，为这个模型选择服务商要求的请求协议。");
             setEditingCapabilities(true);
         }
-        setCatalog((current) => current.some((item) => item.id === id) ? current : [...current, { id, modelType: manualCapability }]);
+        setCatalog((current) => current.some((item) => item.id === id) ? current : [...current, { id, modelType: profile.capability }]);
         setDraft((current) => ({ ...current, models: [...current.models, id], modelProfiles: [...(current.modelProfiles || []).filter((p) => p.model !== id), profile] }));
         setManualName("");
+        setManualCapability(undefined);
         setError("");
     };
     const save = async () => {
@@ -202,8 +201,8 @@ export function ModelServiceEditor({ initial, onClose, onSave }: { initial?: Mod
                         return <label key={item.id} className="model-service-model"><Checkbox disabled={busy} checked={draft.models.includes(item.id)} onChange={(event) => toggleModel(item.id, event.target.checked)} /><span><strong>{displayName}</strong>{displayName !== item.id && <small>{item.id}</small>}</span><span className="model-service-kind">{MEDIA_KIND_LABELS[profile.capability]}</span><Tooltip title={receipt?.detail}><small tabIndex={receipt ? 0 : undefined}>{receipt ? receipt.success ? "测试通过" : "测试失败" : "未测试"}</small></Tooltip></label>;
                     }) : <div className="model-service-empty"><Search size={23} /><strong>{query ? "没有找到匹配的模型" : "添加你的第一个模型"}</strong><p>{query ? "换个关键词，或在下方手动添加。" : "获取渠道的模型列表，或填写准确的模型 ID。"}</p></div>}
                 </div>
-                <div className="model-service-manual"><Input aria-label="模型 ID" placeholder="手动输入模型 ID" value={manualName} disabled={busy} onChange={(event) => setManualName(event.target.value)} onPressEnter={addManual} /><Select aria-label="模型类型" value={manualCapability} disabled={busy} onChange={setManualCapability} options={Object.entries(MEDIA_KIND_LABELS).map(([value, label]) => ({ value, label }))} /><Button disabled={busy || protocolLoading || !manualName.trim()} onClick={addManual}>添加</Button></div>
-                {draft.models.length > 0 && <><button type="button" className="model-service-advanced" aria-expanded={editingCapabilities} onClick={() => setEditingCapabilities(!editingCapabilities)}><Settings2 size={15} />高级模型设置与测试<ChevronDown size={14} /></button>{editingCapabilities && <ChannelModelSettings draft channel={draft} onChange={(modelProfiles) => setDraft((current) => ({ ...current, modelProfiles }))} />}</>}
+                <div className="model-service-manual"><Input aria-label="模型 ID" placeholder="手动输入模型 ID" value={manualName} disabled={busy} onChange={(event) => setManualName(event.target.value)} onPressEnter={addManual} /><Select aria-label="模型类型" placeholder="自动识别" allowClear value={manualCapability} disabled={busy} onChange={setManualCapability} options={Object.entries(MEDIA_KIND_LABELS).map(([value, label]) => ({ value, label }))} /><Button disabled={busy || protocolLoading || !manualName.trim()} onClick={addManual}>添加</Button></div>
+                {draft.models.length > 0 && <><button type="button" className="model-service-advanced" aria-expanded={editingCapabilities} onClick={() => setEditingCapabilities(!editingCapabilities)}><Settings2 size={15} />高级模型设置与测试<ChevronDown size={14} /></button>{editingCapabilities && <ChannelModelSettings draft channel={draft} catalog={catalog} onChange={(modelProfiles) => setDraft((current) => ({ ...current, modelProfiles }))} />}</>}
             </div>}
             {error && <div className="model-service-feedback"><Alert type="error" showIcon title={error} /></div>}
         </div>

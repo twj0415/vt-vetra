@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test";
 import {
     assistantChangeSummary,
     assistantChangedNodeIds,
+    assistantContinuation,
     assistantCompactionNote,
     assistantLifecycleText,
     assistantTurnCanContinue,
@@ -13,7 +14,7 @@ import {
 import { assistantActivityLabel } from "@/lib/assistant-activity-copy";
 import { creativeCopy } from "@/constants/creative-copy";
 import { ASSISTANT_UNAVAILABLE_FALLBACK, assistantStatusNotice } from "@/lib/assistant-status";
-import { ASSISTANT_DEFAULT_WIDTH, ASSISTANT_MAX_WIDTH, ASSISTANT_MIN_WIDTH, clampAssistantWidth, dismissedProposalKey, resolveCanvasRightPanel } from "@/pages/canvas/use-canvas-assistant";
+import { ASSISTANT_DEFAULT_WIDTH, ASSISTANT_MAX_WIDTH, ASSISTANT_MIN_WIDTH, clampAssistantWidth, dismissedProposalKey } from "@/pages/canvas/use-canvas-assistant";
 import { agentAssistantFailureText, type AssistantTurnChange } from "@/services/api/agent-assistant";
 
 describe("助手不可用原因映射成一句用户语加一个出路", () => {
@@ -62,11 +63,12 @@ describe("助手不可用原因映射成一句用户语加一个出路", () => {
 
 describe("失败提示与过程区同一种说法", () => {
     test("画布操作失败沿用过程区的失败文案", () => {
-        for (const tool of ["canvas.nodes.create", "canvas.node.update", "canvas.timeline.update", "canvas.edge.create", "canvas.generation.propose", "media.overview", "media.check"]) {
+        for (const tool of ["canvas.nodes.create", "canvas.storyboard_group.create", "canvas.node.update", "canvas.timeline.update", "canvas.edge.create", "canvas.generation.propose", "media.overview", "media.check"]) {
             expect(assistantUnresolvedFailures([{ tool, args: {}, isError: true }])).toEqual([assistantActivityLabel(tool, "failed")]);
         }
         expect(assistantActivityLabel("canvas.node.update", "failed")).toBe("未能修改节点");
         expect(assistantActivityLabel("canvas.edge.create", "failed")).toBe("未能连接节点");
+        expect(assistantActivityLabel("canvas_storyboard_group_create", "failed")).toBe("未能创建图片分镜组");
     });
 
     test("没有明确对象的工具不在失败提示里单列，也不露出内部名字", () => {
@@ -86,6 +88,7 @@ describe("按轮改动摘要", () => {
     });
 
     test("只报告真实落地的对象", () => {
+        expect(assistantChangeSummary(change({ createdNodeIds: ["a", "b"], updatedNodeIds: ["a", "a", "b", "c"] }))).toBe("已新建 2 个节点，修改 1 个节点");
         expect(assistantChangeSummary(change({ createdNodeIds: ["a", "b", "c"], createdEdgeIds: ["e1", "e2"] }))).toBe("已新建 3 个节点，连接 2 条线");
         expect(assistantChangeSummary(change({ updatedNodeIds: ["a", "b"] }))).toBe("已修改 2 个节点");
         expect(assistantChangeSummary(change({ timelineUpdated: true }))).toBe("已修改时间线");
@@ -152,16 +155,10 @@ describe("付费生成确认", () => {
     });
 });
 
-describe("右侧栏位互斥", () => {
-    test("版本记录占住栏位时助手不渲染", () => {
-        expect(resolveCanvasRightPanel(true, true)).toBe("versions");
-        expect(resolveCanvasRightPanel(false, true)).toBe("versions");
-    });
-
-    test("只开助手时是助手，两个都没开时栏位是空的", () => {
-        expect(resolveCanvasRightPanel(true, false)).toBe("assistant");
-        expect(resolveCanvasRightPanel(false, false)).toBeNull();
-    });
+test("版本记录已经移到左侧，右侧助手由自己的打开状态控制", async () => {
+    const project = await Bun.file(import.meta.dir + "/../src/pages/canvas/project.tsx").text();
+    expect(project).toContain("const assistantPanelOpen = assistant.open;");
+    expect(project).toContain("versionsOpen={versions.open}");
 });
 
 describe("官方生命周期进度", () => {
@@ -292,6 +289,27 @@ describe("assistantVisibleReply", () => {
 });
 
 describe("assistantUnresolvedFailures", () => {
+    test("连续两次尝试同一分镜组只显示一次，其他字段成功不能消除正文冲突", () => {
+        const failed = { tool: "canvas_storyboard_group_create", args: { images: [{ assetId: "a" }], expectedRevision: 41 }, isError: true };
+        const retry = { ...failed, args: { ...failed.args, expectedRevision: 42 } };
+        expect(assistantUnresolvedFailures([failed, retry])).toEqual(["未能创建图片分镜组"]);
+        expect(assistantUnresolvedFailures([failed, { ...retry, isError: false }])).toEqual([]);
+        expect(assistantUnresolvedFailures([
+            { tool: "canvas.node.update", args: { nodeId: "a", patch: { content: "新正文" } }, isError: true },
+            { tool: "canvas.node.update", args: { nodeId: "a", patch: { title: "新标题" } }, isError: false },
+        ])).toEqual(["未能修改节点"]);
+    });
+    test("继续处理恢复最初的选区、要求及补充附件，重复续做不会叠加要求", () => {
+        const image = { resourceId: "img", assetId: "asset", kind: "image", name: "1.png", mimeType: "image/png", bytes: 10, purpose: "analysis" } as const;
+        const turn = { turnId: "t", createdAt: "", selectedNodeIds: ["a"], userText: "导入图片", reply: "", attachments: [image],
+            supplementInputs: [{ message: "再加上剧本", attachments: [image, { ...image, resourceId: "text", assetId: "script" }] }],
+            change: null, proposals: [], error: null, cancelled: true, toolCalls: [] };
+        const restored = assistantContinuation(turn);
+        expect(restored.selectedNodeIds).toEqual(["a"]);
+        expect(restored.attachments.map(item => item.resourceId)).toEqual(["img", "text"]);
+        expect(restored.text).toContain("导入图片\n再加上剧本");
+        expect(assistantContinuation({ ...turn, userText: restored.text, supplementInputs: [] }).text).toBe(restored.text);
+    });
     test("同一素材 overview 补齐资源重试成功不留下误报，其他素材仍报告", async () => {
         const { assistantUnresolvedFailures } = await import("@/pages/canvas/canvas-assistant-copy");
         for (const tool of ["media.overview", "media_overview"]) {

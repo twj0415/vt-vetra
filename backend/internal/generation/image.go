@@ -61,6 +61,10 @@ func RunImageTask(ctx context.Context, input Input) (map[string]interface{}, err
 		}
 		return runSeedreamImageTask(ctx, input)
 	}
+	if input.Config.InterfaceType == "metaso-h3-image" {
+		ctx = EnsureOfficialProtocolAdapter(ctx, input.Config.InterfaceType)
+		return RunDeclarativeProtocolTask(ctx, input)
+	}
 	if _, ok := DeclarativeProtocolAdapterForContext(ctx, input.Config.InterfaceType); ok {
 		return RunDeclarativeProtocolTask(ctx, input)
 	}

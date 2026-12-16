@@ -30,16 +30,49 @@ export function measureCanvasOcclusion(container: HTMLElement | null): CanvasOcc
         const overlapLeft = Math.max(rect.left, box.left);
         const overlapRight = Math.min(rect.right, box.right);
         const overlapHeight = Math.min(rect.bottom, box.bottom) - Math.max(rect.top, box.top);
-        if (overlapRight <= overlapLeft || overlapHeight < box.height * MIN_OCCLUDER_HEIGHT_RATIO) return;
+        const rail = element.getAttribute(CANVAS_OCCLUDER_ATTRIBUTE) === "rail";
+        if (overlapRight <= overlapLeft || overlapHeight <= 0 || (!rail && overlapHeight < box.height * MIN_OCCLUDER_HEIGHT_RATIO)) return;
         if ((rect.left + rect.right) / 2 < box.left + box.width / 2) left = Math.max(left, overlapRight - box.left + OCCLUDER_GAP);
         else right = Math.max(right, box.right - overlapLeft + OCCLUDER_GAP);
     });
     return fitCanvasOcclusion({ left, right }, box.width);
 }
 
+/** 浮窗可以只移动而不改变尺寸。仅在遮挡物发生变化时重新测量，平移画布时复用结果。 */
+export function observeCanvasOcclusion(container: HTMLElement, onChange: (insets: CanvasOcclusion) => void) {
+    const root = container.closest(`[${CANVAS_OCCLUSION_ROOT_ATTRIBUTE}]`) ?? container.parentElement ?? container;
+    const selector = `[${CANVAS_OCCLUDER_ATTRIBUTE}]`;
+    const measure = () => onChange(measureCanvasOcclusion(container));
+    const resize = new ResizeObserver(measure);
+    const positions = new MutationObserver(measure);
+    const refresh = () => {
+        resize.disconnect();
+        positions.disconnect();
+        resize.observe(container);
+        for (const panel of root.querySelectorAll(selector)) {
+            resize.observe(panel);
+            positions.observe(panel, { attributes: true, attributeFilter: ["style", "class", CANVAS_OCCLUDER_ATTRIBUTE] });
+        }
+        measure();
+    };
+    const panels = new MutationObserver(records => {
+        if (records.some(record => record.type === "attributes" || [...record.addedNodes, ...record.removedNodes].some(node =>
+            node instanceof Element && (node.matches(selector) || node.querySelector(selector))))) refresh();
+    });
+    panels.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: [CANVAS_OCCLUDER_ATTRIBUTE] });
+    refresh();
+    return () => {
+        panels.disconnect();
+        resize.disconnect();
+        positions.disconnect();
+    };
+}
+
 /** 两侧都避让后放不下时，只保留挡得少的一侧；仍放不下就不避让。 */
 export function fitCanvasOcclusion(occlusion: CanvasOcclusion, width: number): CanvasOcclusion {
-    if (width - occlusion.left - occlusion.right >= MIN_VISIBLE_WIDTH) return occlusion;
+    // 窄屏仍为侧边工具栏预留空间，同时保留至少四分之三的画布。
+    const minWidth = Math.min(MIN_VISIBLE_WIDTH, width * 0.75);
+    if (width - occlusion.left - occlusion.right >= minWidth) return occlusion;
     const single = occlusion.left <= occlusion.right ? { left: occlusion.left, right: 0 } : { left: 0, right: occlusion.right };
-    return width - single.left - single.right >= MIN_VISIBLE_WIDTH ? single : NO_OCCLUSION;
+    return width - single.left - single.right >= minWidth ? single : NO_OCCLUSION;
 }

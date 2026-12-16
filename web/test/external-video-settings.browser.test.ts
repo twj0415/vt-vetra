@@ -1,8 +1,9 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
-import { chromium, type Browser } from "playwright";
+import { chromium, type Browser, type Locator } from "playwright";
 import postcss from "postcss";
 import tailwind from "@tailwindcss/postcss";
+import manifest from "../../plugin-packages/metaso/manifest.json";
 
 let browser: Browser;
 let server: ReturnType<typeof Bun.serve>;
@@ -40,6 +41,144 @@ beforeAll(async () => {
     browser = await chromium.launch({ executablePath, headless: true });
 }, 60000);
 afterAll(async () => { server?.stop(true); await browser?.close(); }, 30000);
+
+async function expectStackedSections(dialog: Locator) {
+    const sections = await dialog.locator(".model-output-defaults, .admin-capability-group").evaluateAll(elements =>
+        elements.map(element => element.getBoundingClientRect().toJSON()),
+    );
+    expect(sections.length).toBeGreaterThan(1);
+    for (let index = 1; index < sections.length; index++) {
+        expect(sections[index].top).toBeGreaterThanOrEqual(sections[index - 1].bottom);
+        expect(sections[index].width).toBeCloseTo(sections[0].width, 0);
+    }
+}
+
+test("Metaso image defaults keep both pixel sizes under the same 16:9 ratio", async () => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    const provider = manifest.contributes.providers.find(item => item.id === "metaso-h3-image")!;
+    try {
+        await page.route("**/api/plugins/catalog**", route => route.fulfill({ json: { code: 0, data: { providers: [{
+            id: provider.id, name: provider.label, modelCapabilities: provider.modelCapabilities, categories: ["image"], enabled: true,
+            create: "POST /v2/image_generation", version: manifest.version, vendor: "vetra",
+        }] } } }));
+        await page.goto(`${server.url}?theme=dark`);
+        await page.getByText("模型管理", { exact: true }).click();
+        await page.getByRole("textbox", { name: "模型 ID" }).fill("MiniMax-H3-Image");
+        await page.getByRole("combobox", { name: "模型类型" }).click();
+        await page.locator('.ant-select-item-option[title="图片"]').click();
+        await page.getByRole("button", { name: /^添\s*加$/ }).click();
+        const toggle = page.getByRole("button", { name: "高级模型设置与测试" });
+        if (await toggle.getAttribute("aria-expanded") === "false") await toggle.click();
+        await page.locator(".channel-model-row").click();
+        await page.locator('input[type="radio"][value="metaso-h3-image"]').check();
+        await page.getByRole("tab", { name: "能力与参数" }).click();
+        const defaults = page.getByRole("region", { name: "图片默认参数" });
+        await defaults.waitFor();
+        const dialog = page.locator(".model-editor-modal");
+        await expectStackedSections(dialog);
+        await dialog.getByText("高级参数", { exact: true }).click();
+        expect(await dialog.getByText("输出格式", { exact: true }).isVisible()).toBe(true);
+        expect(await dialog.getByText(/提示词增强|秘塔图片 ID|输出质量/).count()).toBe(0);
+        await dialog.getByText("高级参数", { exact: true }).click();
+        expect(await defaults.getByRole("button", { name: "16:9", exact: true }).count()).toBe(1);
+        expect(await defaults.getByRole("button", { name: "2560 × 1440" }).getAttribute("aria-pressed")).toBe("true");
+        await defaults.getByRole("button", { name: "2720 × 1536" }).click();
+        const output = process.env.VETRA_TEST_SCREENSHOT_DIR;
+        if (output) {
+            mkdirSync(output, { recursive: true });
+            await dialog.locator(".ant-tabs-body-holder").evaluate(element => element.scrollTop = 0);
+            await dialog.screenshot({ path: `${output}/model-image-parameters.png`, animations: "disabled" });
+        }
+        await page.getByText("生成方式与规格", { exact: true }).click();
+        await page.getByRole("button", { name: "2K 1:1", exact: true }).click();
+        if (output) {
+            await dialog.locator(".admin-capability-group[open]").evaluate(element => element.scrollIntoView({ block: "start" }));
+            await dialog.screenshot({ path: `${output}/model-image-specs.png`, animations: "disabled" });
+        }
+        expect(await defaults.getByRole("button", { name: "2720 × 1536" }).getAttribute("aria-pressed")).toBe("true");
+        await page.getByRole("button", { name: /^完\s*成$/ }).click();
+        await page.getByRole("button", { name: "保存修改" }).click();
+        await page.waitForFunction(() => document.querySelector('[data-testid="saved-config"]')?.textContent !== "unsaved");
+        const saved = JSON.parse((await page.getByTestId("saved-config").textContent())!);
+        expect(saved.modelProfiles[0].capabilityConfig.image.size.default).toBe("2720x1536");
+        expect(saved.modelProfiles[0].capabilityConfig.image.size.values).toContain("2560x1440");
+        expect(saved.modelProfiles[0].capabilityConfig.image.size.values).not.toContain("2048x2048");
+    } finally { await page.close(); }
+}, 60000);
+
+test("a new video ID accepts a selected plugin and retains the site's limits on save", async () => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    const provider = manifest.contributes.providers.find(item => item.id === "metaso-video")!;
+    try {
+        await page.route("**/api/plugins/catalog**", route => route.fulfill({ json: { code: 0, data: { providers: [{
+            id: provider.id, name: provider.label, modelCapabilities: provider.modelCapabilities, categories: ["video"], enabled: true,
+            create: "POST /v2/video_generation", version: manifest.version, vendor: "vetra",
+        }] } } }));
+        await page.route("**/api/ai/models", route => route.fulfill({ json: { code: 0, data: { models: [{
+            id: "future-model", modelType: "video", options: { durationSeconds: [{ value: "6" }, { value: "18" }], resolution: [{ value: "4K" }] },
+        }] } } }));
+        await page.goto(server.url.toString());
+        await page.getByText("模型管理", { exact: true }).click();
+        await page.getByRole("button", { name: "获取模型列表" }).click();
+        await page.locator(".model-service-model").filter({ hasText: "future-model" }).click();
+        await page.locator(".channel-model-row").click();
+        await page.locator('input[type="radio"][value="metaso-video"]').check();
+        await page.getByRole("tab", { name: "能力与参数" }).click();
+        const dialog = page.locator(".model-editor-modal");
+        await dialog.getByText(/渠道规格/).waitFor();
+        await dialog.getByRole("button", { name: "18s", exact: true }).click();
+        await dialog.getByRole("button", { name: "恢复默认" }).click();
+        await page.getByRole("button", { name: /^恢\s*复$/ }).click();
+        await dialog.locator('button[aria-pressed="true"]').filter({ hasText: /^6s$/ }).waitFor();
+        await dialog.getByRole("button", { name: "18s", exact: true }).click();
+        expect(await dialog.getByText("高级参数", { exact: true }).count()).toBe(0);
+        await page.getByRole("button", { name: /^完\s*成$/ }).click();
+        await page.getByRole("button", { name: "保存修改" }).click();
+        await page.waitForFunction(() => document.querySelector('[data-testid="saved-profile"]')?.textContent === "metaso-video");
+        const saved = JSON.parse((await page.getByTestId("saved-config").textContent())!);
+        expect(saved.modelProfiles[0].capabilityConfig.video).toMatchObject({ duration: { values: [6, 18], default: 18 }, resolutions: ["4K"] });
+        expect(generationRequests).toBe(0);
+    } finally { await page.close(); }
+}, 60000);
+
+test("video defaults are editable before opening channel limits on desktop and narrow screens", async () => {
+    for (const width of [1280, 390]) {
+        const page = await browser.newPage({ viewport: { width, height: width === 390 ? 640 : 900 } });
+        try {
+            await page.goto(`${server.url}?inherited=1&theme=${width === 390 ? "light" : "dark"}`);
+            await page.getByText("模型管理", { exact: true }).click();
+            await page.getByRole("button", { name: "高级模型设置与测试" }).click();
+            await page.locator(".channel-model-row").click();
+            await page.getByRole("tab", { name: "能力与参数" }).click();
+            const dialog = page.locator(".model-editor-modal");
+            const defaults = dialog.getByRole("region", { name: "视频默认参数" });
+            await defaults.waitFor();
+            expect(await dialog.locator("details[open]").count()).toBe(0);
+            await expectStackedSections(dialog);
+            await defaults.getByRole("button", { name: "9:16", exact: true }).click();
+            expect(await defaults.getByRole("button", { name: "9:16", exact: true }).getAttribute("aria-pressed")).toBe("true");
+            const audio = defaults.getByRole("switch", { name: "默认生成音频" });
+            const nextAudio = await audio.getAttribute("aria-checked") !== "true";
+            await audio.click();
+            expect(await audio.getAttribute("aria-checked")).toBe(String(nextAudio));
+            const output = process.env.VETRA_TEST_SCREENSHOT_DIR;
+            if (output) {
+                mkdirSync(output, { recursive: true });
+                await dialog.locator(".ant-tabs-body-holder").evaluate(element => element.scrollTop = 0);
+                await dialog.screenshot({ path: `${output}/model-parameters-${width}.png`, animations: "disabled" });
+            }
+            await dialog.getByText("输入限制", { exact: true }).click();
+            await dialog.getByText("最大视频引用", { exact: true }).scrollIntoViewIfNeeded();
+            expect(await dialog.locator(".ant-tabs-body-holder").evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+            await page.getByRole("button", { name: /^完\s*成$/ }).click();
+            await page.getByRole("button", { name: "保存修改" }).click();
+            await page.waitForFunction(() => document.querySelector('[data-testid="saved-config"]')?.textContent !== "unsaved");
+            const saved = JSON.parse((await page.getByTestId("saved-config").textContent())!);
+            expect(saved.modelProfiles[0].capabilityConfig.video.defaultRatio).toBe("9:16");
+            expect(saved.modelProfiles[0].capabilityConfig.video.generateAudio.default).toBe(nextAudio);
+        } finally { await page.close(); }
+    }
+}, 60000);
 
 test("an unconfigured model displays, tests and saves its explicitly selected channel protocol", async () => {
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });

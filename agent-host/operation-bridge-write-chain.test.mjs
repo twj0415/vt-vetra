@@ -49,6 +49,7 @@ async function fixture(run) {
     const result = { canvasId: params.canvasId, nodeId: params.nodeId,
       revision: ++state.revisions[params.canvasId] };
     if (isRebase) result.previousRevision = currentRevision;
+    if (params.fieldBaselines) result.nodeFieldBaselines = { [params.nodeId]: state.fieldBaselines[params.nodeId] };
     if (op === 'canvas.nodes.create') result.created = Object.entries(state.baselines)
       .map(([id, configurationBaseline]) => ({ id, configurationBaseline, fieldBaselines: state.fieldBaselines[id] }));
     state.receipts.set(opId, { body, result });
@@ -74,6 +75,24 @@ async function fixture(run) {
     await new Promise(resolve => server.close(resolve));
   }
 }
+
+test('sparse write receipts preserve sibling proofs and block stale or unknown targets', async () => {
+  await fixture(async ({ state, build, turn }) => {
+    turn.canvasId = 'A';
+    state.fieldBaselines = { node: { title: 'first' }, second: { title: 'next' }, third: { title: 'draft' } };
+    turn.nodeFieldSnapshots = [{ canvasId: 'A', revision: 9, complete: true, nodes: structuredClone(state.fieldBaselines) }];
+    state.revisions.A = 11;
+    state.fieldBaselines.third.title = 'user-edited';
+    const call = build(turn);
+    await expect(call('bad', 'A', 9, { title: 'wrong' }, 'canvas_node_update', undefined, 'missing')).rejects.toThrow('canvas_read_node_missing');
+    expect(state.posts).toHaveLength(0);
+    await call('first');
+    await call('second', 'A', 12, { title: 'two' }, 'canvas_node_update', undefined, 'second');
+    expect(state.posts[1].params.fieldBaselines).toEqual({ title: 'next' });
+    await expect(call('conflict', 'A', 13, { title: 'three' }, 'canvas_node_update', undefined, 'third')).rejects.toThrow('revision_conflict');
+    expect(state.writes).toBe(2);
+  });
+});
 
 test('a user edit keeps its revision and the assistant proposal remains available for review', async () => {
   await fixture(async ({ state, build, turn }) => {

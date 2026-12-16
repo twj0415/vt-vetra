@@ -4,7 +4,7 @@ import { clampAssistantWindow, resizeAssistantWindow, type AssistantWindowEdge }
 describe("Agent 窗口几何边界", () => {
     test("初次打开靠右，刷新旧偏好和非法尺寸后仍在可视区", () => {
         // 默认从顶栏下方开始，右上角的搜索、版本和助手按钮不被盖住。
-        expect(clampAssistantWindow(null, { width: 1200, height: 800 })).toEqual({ x: 788, y: 60, width: 400, height: 728 });
+        expect(clampAssistantWindow(null, { width: 1200, height: 800 })).toEqual({ x: 788, y: 148, width: 400, height: 640 });
         expect(clampAssistantWindow({ x: 9000, y: -80, width: 1600, height: 1000 }, { width: 800, height: 600 })).toEqual({ x: 12, y: 12, width: 776, height: 576 });
         const result = clampAssistantWindow({ x: NaN, y: Infinity, width: NaN, height: Infinity }, { width: 800, height: 600 });
         expect(Object.values(result).every(Number.isFinite)).toBe(true);

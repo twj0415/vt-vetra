@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import type { MouseEvent } from "react";
 
-import type { CanvasAlignmentMode } from "@/lib/canvas/canvas-layout";
+import type { CanvasArrangementMode, CanvasArrangementSpacing } from "@/lib/canvas/canvas-layout";
 import type { CanvasBackgroundMode } from "@/lib/canvas-theme";
 import type { CanvasNodeData, CanvasNodeMetadata, CanvasNodeTypeId, CanvasToolMode, CanvasWorkspaceMode } from "@/types/canvas";
 
@@ -60,8 +60,11 @@ export type ToolbarHandlers = {
     // 主工具栏——删除选中
     onDeleteSelected: () => void;
     // 多选工具栏
-    onAlign: (mode: CanvasAlignmentMode) => void;
-    onArrange: (mode: "row" | "column" | "grid" | "flow") => void;
+    onArrange: (mode: CanvasArrangementMode, spacing?: CanvasArrangementSpacing) => void;
+    onGroup?: () => void;
+    onDuplicateSelection?: () => void;
+    onSaveSelection?: () => void;
+    onDownloadSelection?: () => void;
     onCreateStoryboard: () => void;
     onCreateReferenceGroup: () => void;
     onBatchConnect: () => void;
@@ -72,7 +75,6 @@ export type ToolbarHandlers = {
     onNodeInfo: (node: CanvasNodeData) => void;
     onNodeDelete: (node: CanvasNodeData) => void;
     onNodeRetry: (node: CanvasNodeData) => void;
-    onNodeEditText: (node: CanvasNodeData) => void;
     onNodeDecreaseFont: (node: CanvasNodeData) => void;
     onNodeIncreaseFont: (node: CanvasNodeData) => void;
     onNodeToggleDialog: (node: CanvasNodeData) => void;
@@ -80,7 +82,7 @@ export type ToolbarHandlers = {
     onNodeGenerateImage: (node: CanvasNodeData) => void;
     onNodeUpload: (node: CanvasNodeData) => void;
     onNodeDownload: (node: CanvasNodeData) => void;
-    onNodeSaveAsset: (node: CanvasNodeData) => void;
+    onNodeSaveAsset?: (node: CanvasNodeData) => void;
     onNodeMaskEdit: (node: CanvasNodeData) => void;
     onNodeEmotion: (node: CanvasNodeData) => void;
     onNodePortraitTexture: (node: CanvasNodeData) => void;
@@ -89,7 +91,6 @@ export type ToolbarHandlers = {
     onNodeUpscale: (node: CanvasNodeData) => void;
     onNodeSuperResolve: (node: CanvasNodeData) => void;
     onNodeAngle: (node: CanvasNodeData) => void;
-    onNodeViewImage: (node: CanvasNodeData) => void;
     onNodeExtractVideoFrames: (node: CanvasNodeData, preset?: "current" | "first" | "last") => void;
     onNodeExtractAudioFromVideo: (node: CanvasNodeData) => void;
     onNodeTrimVideoSegments: (node: CanvasNodeData) => void;
@@ -109,6 +110,7 @@ export type ToolContext = {
     selectedCount: number;
     selectedNodeTypes: Set<CanvasNodeTypeId>;
     selectedVideoCount: number;
+    arrangementSpacing?: CanvasArrangementSpacing;
     canvasTool: CanvasToolMode;
     workspaceMode: CanvasWorkspaceMode;
     isProjectLinked: boolean;
@@ -152,7 +154,7 @@ export type AddNodeMenuContext = {
         | "onOpenMyAssets"
         | "onOpenProjectCharacters"
         | "onOpenGenerationHistory"
-    >;
+    > & { onAddCharacter: () => void };
 };
 
 /** 工具定义——注册表的基本单元 */

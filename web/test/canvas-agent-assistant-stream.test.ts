@@ -120,6 +120,22 @@ afterEach(() => {
 
 const TURN_END = JSON.stringify({ type: "turn_end", reply: "完成", toolCalls: [], error: null, cancelled: false });
 
+test("已采纳回答与已保存画布进度均早于最终回执", async () => {
+    const progress = { revisionBefore: 10, revisionAfter: 11, createdNodeIds: ["n1"], updatedNodeIds: [], createdEdgeIds: [] };
+    chatResponse = () => chatResponseOf([
+        JSON.stringify({ type: "questions_accepted", turnId: "t1" }) + "\n",
+        JSON.stringify({ type: "lifecycle", phase: "tool_end", success: true, canvasProgress: progress }) + "\n",
+        TURN_END,
+    ]);
+    const events: unknown[] = [];
+    await streamAgentChat("c1", "确定", {
+        onQuestionsAccepted: () => events.push("accepted"),
+        onLifecycle: event => events.push(event.canvasProgress),
+        onTurnEnd: () => events.push("end"),
+    });
+    expect(events).toEqual(["accepted", progress, "end"]);
+});
+
 test("上下文用量流在分片后独立更新，不把用量事件当成轮次结束", async () => {
     const usage = { sessionId: "s1", modelId: "m", usedTokens: 67000, contextWindow: 128000, outputReserveTokens: 16384, estimated: true };
     const line = JSON.stringify({ type: "context_usage", sessionId: "s1", usage });

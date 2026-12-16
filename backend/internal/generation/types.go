@@ -100,6 +100,7 @@ type Config struct {
 	GIFFrameDurationMs       string                    `json:"gifFrameDurationMs,omitempty"`
 	Count                    string                    `json:"count"`
 	VideoSeconds             string                    `json:"videoSeconds"`
+	GenerationParameters     string                    `json:"generationParameters,omitempty"`
 	VQuality                 string                    `json:"vquality"`
 	VideoGenerateAudio       string                    `json:"videoGenerateAudio"`
 	VideoWatermark           string                    `json:"videoWatermark"`

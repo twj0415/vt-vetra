@@ -41,11 +41,21 @@ const COPY: Array<[test: (key: string) => boolean, copy: ToolCopy]> = [
     [key => key.includes("contextupdate"), { running: "正在记下要点", done: "记下要点", failed: "未能记录要点", noun: "" }],
     [key => key.includes("generationcontext"), { running: "正在整理提示词和参数", done: "整理提示词和参数", failed: "未能整理生成要求", noun: "" }],
     [key => key === "generationpropose", { running: "正在整理{x}方案", done: "给出{x}方案", failed: "未能给出{x}方案", noun: "生成" }],
-    [key => key.includes("canvasget") || key.includes("canvassearch"), { running: "正在查看画布", done: "查看画布", failed: "未能读取画布", noun: "" }],
+    [key => key.includes("canvasget") || key.includes("canvassearch"), { running: "正在查看画布", done: "查看画布", failed: "未能读取画布", noun: "", group: "canvas-read" }],
     [key => key === "canvasdocumentscreate", { running: "正在创建{x}", done: "创建{x}", failed: "未能创建{x}", noun: "文档", group: "canvas" }],
+    [key => key === "canvasstoryboardgroupcreate", { running: "正在创建图片分镜组", done: "创建图片分镜组", failed: "未能创建图片分镜组", noun: "", group: "canvas" }],
+    [key => key === "canvasassetsimport", { running: "正在导入素材", done: "导入画布素材", failed: "未能导入画布素材", noun: "", group: "canvas" }],
+    [key => key === "canvasnodesarrange", { running: "正在整理节点", done: "整理节点", failed: "未能整理节点", noun: "", group: "canvas" }],
+    [key => key === "canvasedgescreate", { running: "正在批量连接节点", done: "批量连接节点", failed: "未能批量连接节点", noun: "", group: "canvas" }],
+    [key => key === "canvascharactersave", { running: "正在保存角色卡", done: "保存角色卡", failed: "未能保存角色卡", noun: "", group: "canvas" }],
+    [key => key === "canvasscriptcreate", { running: "正在创建分镜脚本", done: "创建分镜脚本", failed: "未能创建分镜脚本", noun: "", group: "canvas" }],
+    [key => key === "canvasbatchrowsappend", { running: "正在填写批量表", done: "填写批量表", failed: "未能填写批量表", noun: "", group: "canvas" }],
     [key => key.includes("canvasnodescreate") || key.includes("canvasnodecreate"), { running: "正在添加{x}", done: "添加{x}", failed: "未能添加{x}", noun: "节点", group: "canvas" }],
-    [key => key.includes("canvasnodeconfigure"), { running: "正在设置生成参数", done: "设置生成参数", failed: "未能设置生成参数", noun: "", group: "canvas" }],
-    [key => key.includes("canvasnodeupdate"), { running: "正在修改{x}", done: "修改{x}", failed: "未能修改{x}", noun: "节点", group: "canvas" }],
+    [key => key.includes("canvasnodeconfigure") || key === "canvasnodesconfigure", { running: "正在设置生成参数", done: "设置生成参数", failed: "未能设置生成参数", noun: "", group: "canvas" }],
+    [key => key.includes("canvasnodeupdate") || key === "canvasnodesupdate", { running: "正在修改{x}", done: "修改{x}", failed: "未能修改{x}", noun: "节点", group: "canvas" }],
+    [key => key === "canvasnodebindasset", { running: "正在将素材放入节点", done: "将素材放入节点", failed: "未能将素材放入节点", noun: "", group: "canvas" }],
+    [key => key === "canvastaskbind", { running: "正在关联生成结果", done: "关联生成结果", failed: "未能关联生成结果", noun: "", group: "canvas" }],
+    [key => key === "canvasdocumentcommit", { running: "正在保存画布内容", done: "保存画布内容", failed: "未能保存画布内容", noun: "", group: "canvas" }],
     [key => key.includes("canvasnodemove"), { running: "正在调整节点位置", done: "调整节点位置", failed: "未能调整节点位置", noun: "", group: "canvas" }],
     [key => key.includes("canvasnodedelete") || key.includes("canvasedgedelete"), { running: "正在删除画布内容", done: "删除画布内容", failed: "未能删除画布内容", noun: "", group: "canvas" }],
     [key => key.includes("canvasedgecreate"), { running: "正在连接节点", done: "连接节点", failed: "未能连接节点", noun: "", group: "canvas" }],
@@ -62,6 +72,7 @@ const MANY: Record<string, (count: number, subjects: string[]) => string> = {
     skill: (count, subjects) => subjects.length === count ? `读取 ${new Set(subjects).size} 个技能：${[...new Set(subjects)].map(plain).join("、")}` : `读取技能 ${count} 次`,
     document: (count, subjects) => subjects.length === count ? `读取 ${new Set(subjects).size} 个文件：${[...new Set(subjects)].map(plain).join("、")}` : `读取文件 ${count} 次`,
     media: count => `查看 ${count} 个素材`,
+    "canvas-read": count => `查看画布 ${count} 次`,
     canvas: count => `画布操作 ${count} 次`,
 };
 
@@ -101,7 +112,17 @@ export function assistantActivityGroup(toolName: string) {
 }
 
 /** 同类连续完成的多次调用合成一句；没有合并文案的组返回 undefined。 */
-export function assistantActivityMany(group: string, count: number, subjects: string[]) {
+export function assistantActivityMany(group: string, count: number, subjects: string[], toolName?: string) {
+    if (toolName) {
+        const key = toolKey(toolName);
+        if (key === "hostimageread") return `查看了 ${count} 张图片`;
+        if (key === "hostdocumentread") return `读取了 ${count} 份文件`;
+        if (key === "canvasnodecreate") return `添加了 ${count} 个节点`;
+        if (key === "canvasnodescreate" && subjects.length === count && subjects.every(subject => /^\d+ 个节点$/.test(subject))) {
+            return `添加了 ${subjects.reduce((sum, subject) => sum + parseInt(subject, 10), 0)} 个节点`;
+        }
+        if (group === "canvas" || group === "media") return `${assistantActivityLabel(toolName, "completed")} ${count} 次`;
+    }
     return MANY[group]?.(count, subjects);
 }
 

@@ -36,17 +36,17 @@ Windows 桌面标题栏使用工作区主题。WebView 的窗口外观经 Tauri 
 
 | Token | 亮色 | 暗色 | 用途 |
 | --- | --- | --- | --- |
-| `--modal-surface` | `#ffffff` | `#242424` | 面板底，等于 `--user-overlay-bg` |
+| `--modal-surface` | `#ffffff` | `#1f1f1f` | 面板底，等于 `--user-overlay-bg` |
 | `--modal-surface-header` | 同 `--modal-surface` | 同 `--modal-surface` | 顶栏；靠 hairline 分隔，不再抬色 |
-| `--modal-surface-footer` | `#f5f5f5` | `#2d2d2d` | 底栏，`--user-ink` 4% 混合，比面板抬一阶 |
-| `--modal-surface-raised` | `#f2f2f2` | `#2e2e2e` | 面板内卡片、上传块（6% 混合） |
+| `--modal-surface-footer` | `#f5f5f5` | `#272727` | 底栏，`--user-ink` 4% 混合，比面板抬一阶 |
+| `--modal-surface-raised` | `#f2f2f2` | `#2b2b2b` | 面板内卡片、上传块（6% 混合） |
 | `--modal-hairline` | `--user-ink` 12% | 同 | 顶/底分隔线；替代深色下几乎不可见的 `--border` |
 | `--modal-scrim` | `rgb(0 0 0 / 0.5)` | 同 | 遮罩，由 `--modal-overlay-opacity` 控制 |
 | `--modal-shadow` | `--elevation-overlay` | 同 | 投影。不要用 `--shadow-2xl`，它在暗色下是白色发光 |
 | `--modal-radius` | `--r-lg` | 同 | 面板圆角 |
 | `--modal-width-compact / standard / wide / full` | 480 / 640 / 920 / 1280 | 同 | 弹窗宽度档位 |
 | `--modal-header-h / footer-h / body-pad` | 60px / 64px / `--space-5` | 同 | 三段高度与内距 |
-| `--color-field`（Tailwind `bg-field`） | `#ffffff` | `#202020` | 输入类控件的字段底色，等于 `--user-input-bg`。antd `Input`/`Select` 与自研 RAC 控件共用；**不要用 `bg-background`**，那是页面壳底色（暗色 `#0f0f0f`），放进弹窗就是一个黑洞 |
+| `--color-field`（Tailwind `bg-field`） | `#ffffff` | `#252525` | 输入类控件的字段底色，等于 `--user-input-bg`。antd `Input`/`Select` 与自研 RAC 控件共用。`bg-background` 用于页面壳（暗色 `#121212`） |
 
 两侧必须同时成立：
 
@@ -149,7 +149,7 @@ Windows 桌面标题栏使用工作区主题。WebView 的窗口外观经 Tauri 
 | 项 | 值 | token |
 | --- | --- | --- |
 | 标题行高 | 56px（标题单行） | — |
-| 标题 | 16px / 500 / 行高 22 / `-0.01em` | `--fs-heading` |
+| 标题 | 20px / 600 / 行高 28 / `-0.01em` | `--fs-title` |
 | 左基线 | 56px（右侧浮动“收起/展开”按钮让位，标题与内容同一条线） | — |
 | 右侧内距 | 20px；≤720px 12px | `--space-5` / `--space-3` |
 | 内容宽 | 跟随窗口，不再设 `max-width` 居中 | — |

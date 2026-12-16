@@ -80,12 +80,11 @@ export default function ProjectDetailPage() {
             : undefined;
         const shots = unit ? detail?.shots.filter((shot) => shot.unitId === unit.id) || [] : [];
         try {
-            const [{ createCanvasProjectWithRemoteSync }, storyboard] = await Promise.all([
+            const [{ createCanvasProjectWithRemoteSync }, chapter] = await Promise.all([
                 import("@/services/local-workspace-sync"),
-                unit && shots.length ? import("@/lib/canvas/project-chapter-storyboard") : Promise.resolve(null),
+                unit && shots.length ? import("@/lib/canvas/project-chapter-document") : Promise.resolve(null),
             ]);
-            const seed = unit && shots.length ? storyboard?.upsertProjectChapterStoryboard([], [], { unit, shots }) : undefined;
-            const initialContent = seed ? { nodes: seed.nodes, connections: seed.connections } : undefined;
+            const initialContent = chapter && unit ? { nodes: [chapter.createChapterDocument(unit, shots)], connections: [] } : undefined;
             const title = unit ? `${unit.title} · ${shots.length ? "分镜画布" : "画布"}` : `${detail?.project.name || "作品"} · 新画布`;
             // 本地 vetra 项目库不建立云端项目关联；章节/项目 API 仍可供
             // 显式 hosted build 使用，但默认创建路径只写入本地画布存储。

@@ -9,7 +9,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const targets = { 'darwin/arm64': ['darwin', 'arm64'], 'darwin/amd64': ['darwin', 'x64'], 'windows/amd64': ['win32', 'x64'], 'linux/amd64': ['linux', 'x64'] };
 const runtimeModules = ['session-identity.mjs', 'canvas-turn.mjs', 'tool-parameter-mode.mjs', 'request-budget.mjs', 'durable-request-budget.mjs', 'durable-file.mjs',
   'durable-session-owner.mjs', 'failed-inputs.mjs', 'creation-image-parts.mjs', 'context-usage.mjs', 'context-assembly.mjs', 'context-compile.mjs', 'context-policy.mjs', 'context-continuity.mjs', 'context-runtime.mjs', 'conversation-context.mjs', 'durable-turn-budget.mjs', 'media-content.mjs', 'native-part-store.mjs', 'native-history.mjs', 'skill-resource.mjs', 'skill-routing.mjs',
-  'operation-bridge.mjs', 'canvas-read-view.mjs', 'session-owner.mjs', 'system-prompt.mjs', 'model-stream-idle.mjs', 'host-actions.mjs', 'attachment-content.mjs',
+  'operation-bridge.mjs', 'canvas-command.mjs', 'canvas-read-view.mjs', 'session-owner.mjs', 'system-prompt.mjs', 'model-stream-idle.mjs', 'host-actions.mjs', 'attachment-content.mjs',
   'creation-system-prompt.mjs', 'creation-question.mjs', 'creation-plan.mjs', 'generation-proposal.mjs', 'agent-config.mjs', 'tool-display.mjs',
   'durable-event-view.mjs', 'model-request-log.mjs', 'runtime-diagnostics.mjs'];
 const sourceFiles = ['server.mjs', ...runtimeModules, 'package.json', 'bun.lock'];

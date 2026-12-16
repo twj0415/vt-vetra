@@ -81,7 +81,7 @@ export function imageQualityForSelection(profile: ImageCapabilityConfig, tier: I
 export function imageSizePresets(profile: ImageCapabilityConfig): ImageResolutionOption[] {
     if (profile.size.parameter === "none") return [];
     if (profile.size.presets) return profile.size.presets;
-    const pixels = buildImageResolutionOptions(profile.size.values);
+    const pixels = buildImageResolutionOptions(profile.size.values, profile.size.maxPixels);
     const tiers = profile.size.parameter === "aspect_ratio" ? IMAGE_RESOLUTIONS.filter((tier) => imageQualityForTier(profile, tier)) : [];
     const ratios = tiers.flatMap((tier) =>
         profile.size.values.flatMap((ratio) => {

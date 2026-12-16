@@ -125,6 +125,10 @@ func newAssistantTestEnv(t *testing.T, host func(env *assistantTestEnv) http.Han
 // opsRaw 走真实的 /api/ops/:op HTTP 入口，用来验证归属、严格解码与 scope 边界。
 func (e *assistantTestEnv) opsRaw(op, opID, turnID, params string) (int, string) {
 	body := `{"opId":` + strconv.Quote(opID) + `,"params":` + params + `}`
+	return e.opsBody(op, turnID, body)
+}
+
+func (e *assistantTestEnv) opsBody(op, turnID, body string) (int, string) {
 	request := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:18090/api/ops/"+op, strings.NewReader(body))
 	request.Host = "127.0.0.1:18090"
 	request.RemoteAddr = "127.0.0.1:12345"

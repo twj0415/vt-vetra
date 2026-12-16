@@ -71,7 +71,7 @@ func (s *Service) saveChatDraft(userID, turnID, operationID string, draft ChatDr
 		return nil, kernel.BadAuthRequest("默认数量仅适用于未指定张数的图片草稿")
 	}
 	draft.Prompt = strings.TrimSpace(draft.Prompt)
-	if draft.Prompt == "" || len(draft.Prompt) > 24000 || draft.Count < 1 || draft.Count > 15 || (draft.Kind == "video" && draft.Count != 1) || len(draft.References) > 16 {
+	if draft.Prompt == "" || len(draft.Prompt) > 24000 || draft.Count < 1 || draft.Count > 15 || (draft.Kind == "video" && draft.Count != 1) || len(draft.References) > contextcontract.ReferenceLimit(draft.Kind) {
 		return nil, kernel.BadAuthRequest("草稿提示词、数量或引用无效")
 	}
 	if err := ValidateJSON(draft); err != nil {

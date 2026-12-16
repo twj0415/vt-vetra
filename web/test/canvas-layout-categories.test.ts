@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
-import { canvasLayoutLane, layoutCanvasAuto, layoutCanvasFlow, layoutCanvasNodesByMediaType, spreadCanvasNodes } from "@/lib/canvas/canvas-layout";
+import { applyCanvasArrangement, canvasLayoutLane, layoutCanvasAuto, layoutCanvasFlow, layoutCanvasNodes, layoutCanvasNodesByMediaType, spreadCanvasNodes } from "@/lib/canvas/canvas-layout";
+import { fitFrameToChildren } from "@/lib/canvas/canvas-frame";
 import { CanvasNodeType, type CanvasConnection, type CanvasNodeData } from "@/types/canvas";
 
 function node(id: string, type: CanvasNodeType, width = 320, height = 180, locked = false): CanvasNodeData {
@@ -8,6 +9,37 @@ function node(id: string, type: CanvasNodeType, width = 320, height = 180, locke
 }
 
 describe("canvas media-aware layout", () => {
+    test("排列 9 个不同尺寸的节点时按行阅读，三种排列都完整可见", () => {
+        const items = Array.from({ length: 9 }, (_, index) => ({
+            ...node(String(index), CanvasNodeType.Image, 300 + index, 150 + index),
+            position: { x: (index % 5) * 340, y: Math.floor(index / 5) * 200 + (index % 2 ? 0 : 4) },
+        }));
+        for (const mode of ["grid", "row", "column"] as const) {
+            const positions = layoutCanvasNodes([...items].reverse(), mode);
+            expect([...positions.keys()]).toEqual(items.map((item) => item.id));
+            const arranged = applyCanvasArrangement(items, positions);
+            expect(new Set(arranged.map((item) => item.position.x)).size).toBe({ grid: 3, row: 9, column: 1 }[mode]);
+            for (const [index, first] of arranged.entries()) {
+                for (const second of arranged.slice(index + 1)) {
+                    expect(first.position.x + first.width < second.position.x || first.position.y + first.height < second.position.y).toBe(true);
+                }
+            }
+        }
+    });
+
+    test("重排折叠组时展开并重算边界，保留组色和成员属性", () => {
+        const frame = node("frame", CanvasNodeType.Frame);
+        const background = { color: "#568AFF", opacity: 15 };
+        frame.metadata = { frame: { collapsed: true, expandedWidth: 600, expandedHeight: 500, background } };
+        const members = [node("image", CanvasNodeType.Image), node("audio", CanvasNodeType.Audio)].map((item) => ({ ...item, parentId: frame.id }));
+        const [result, ...children] = applyCanvasArrangement([frame, ...members], layoutCanvasNodes(members, "row"), frame);
+        expect(result.metadata?.frame?.background).toEqual(background);
+        expect(result.metadata?.frame?.collapsed).toBe(false);
+        expect(result).toEqual(fitFrameToChildren(frame, children));
+        expect(children.map((item) => item.metadata)).toEqual(members.map((item) => item.metadata));
+        expect(result.width).toBeGreaterThan(640);
+    });
+
     test("无连线时按文本、图片、视频、音频分成纵向泳道", () => {
         const text = node("text", CanvasNodeType.Text, 300, 120);
         const image = node("image", CanvasNodeType.Image, 420, 260);
@@ -52,7 +84,7 @@ describe("canvas media-aware layout", () => {
         const frame = node("frame", CanvasNodeType.Frame);
         const positions = layoutCanvasAuto([image, video, locked, frame], [{ id: "external", fromNodeId: image.id, toNodeId: "outside" }]);
 
-        expect([...positions.keys()].sort()).toEqual(["image", "video"]);
+        expect([...positions.keys()].sort()).toEqual(["frame", "image", "video"]);
         expect(positions.get("image")!.y).toBeLessThan(positions.get("video")!.y);
     });
 

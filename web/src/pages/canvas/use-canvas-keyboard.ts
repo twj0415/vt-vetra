@@ -1,10 +1,21 @@
 import { useEffect, type Dispatch, type SetStateAction } from "react";
 
 import { isTextEditableTarget } from "@/lib/backspace-navigation-guard";
+import { CANVAS_POPUP_SELECTOR } from "@/lib/canvas/canvas-wheel-intent";
 import type { CanvasNodeData, ContextMenuState } from "@/types/canvas";
+
+function targetsCanvasPopup(target: Element | null) {
+    if (target?.closest(CANVAS_POPUP_SELECTOR)) return true;
+    // 菜单刚打开时焦点可能仍在 body，已关闭的 AntD 浮层也可能留在 DOM 中。
+    if (target && target !== document.body) return false;
+    // 小地图可以常驻，只有焦点在小地图内时才应拦截画布快捷键。
+    return Array.from(document.querySelectorAll(CANVAS_POPUP_SELECTOR)).some(element =>
+        !element.hasAttribute("data-canvas-minimap") && element.getClientRects().length > 0 && getComputedStyle(element).visibility === "visible");
+}
 
 type UseCanvasKeyboardOptions = {
     enabled?: boolean;
+    exitNodeInteraction?: () => boolean;
     nodesRef: { current: CanvasNodeData[] };
     selectedNodeIdsRef: { current: Set<string> };
     selectedConnectionId: string | null;
@@ -54,6 +65,7 @@ export function hasCanvasTextSelection(selection: TextSelectionLike | null | und
 
 export function useCanvasKeyboard({
     enabled = true,
+    exitNodeInteraction,
     nodesRef,
     selectedNodeIdsRef,
     selectedConnectionId,
@@ -100,7 +112,7 @@ export function useCanvasKeyboard({
             // propagation so their own handlers still receive the key.
             if ((event.key === "Delete" || event.key === "Backspace") && !isTextEditableTarget(event.target)) event.preventDefault();
             const target = event.target instanceof Element ? event.target : null;
-            if (target?.closest(".canvas-node-toolbar, .canvas-node-toolbar-menu")) return;
+            if (target?.closest(".canvas-node-toolbar, .canvas-node-toolbar-menu") || targetsCanvasPopup(target)) return;
             const key = event.key.toLowerCase();
             const isModifierShortcut = event.metaKey || event.ctrlKey;
             const isTextEditingTarget = isTextEditableTarget(event.target) || isTextEditableTarget(document.activeElement);
@@ -128,7 +140,6 @@ export function useCanvasKeyboard({
                 return;
             }
             if (isModifierShortcut && !event.altKey && key === "f") {
-                if (target?.closest(".ant-modal-wrap, .ant-dropdown, .ant-popover")) return;
                 event.preventDefault();
                 event.stopPropagation();
                 if (!event.repeat) {
@@ -139,20 +150,16 @@ export function useCanvasKeyboard({
             }
             // 助手开合在输入框里也要能用（面板自己的输入框就是输入框）。
             if (isModifierShortcut && !event.altKey && !event.shiftKey && key === "j") {
-                if (target?.closest(".ant-modal-wrap, .ant-dropdown, .ant-popover")) return;
                 event.preventDefault();
                 event.stopPropagation();
                 if (!event.repeat) onToggleAssistant?.();
                 return;
             }
             if (isTextEditingTarget) return;
-            // 弹窗浮在画布上方时，删除、撤销、全选、复制粘贴等节点快捷键归弹窗自己处理；
-            // 穿透到背后会删掉或撤销用户此刻看不见的节点。焦点落到 body 时以是否有打开的弹窗为准。
-            if (target?.closest(".ant-modal-wrap") || ((!target || target === document.body) && document.querySelector(".ant-modal-wrap:not([style*='display: none'])"))) return;
             const isCanvasControlTarget = Boolean(target?.closest("[data-canvas-no-zoom]"));
-            if (isCanvasControlTarget && !(isModifierShortcut && !event.altKey && (key === "c" || key === "v"))) return;
+            const selectionHistoryShortcut = target?.closest(".canvas-selection-commands") && (key === "z" || key === "y");
+            if (isCanvasControlTarget && !(isModifierShortcut && !event.altKey && (key === "c" || key === "v" || selectionHistoryShortcut))) return;
             if (event.altKey && event.shiftKey && !isModifierShortcut && key === "f") {
-                if (target?.closest(".ant-modal-wrap, .ant-dropdown, .ant-popover")) return;
                 event.preventDefault();
                 if (!event.repeat) autoArrangeCanvasNodes();
                 return;
@@ -226,9 +233,8 @@ export function useCanvasKeyboard({
                 return;
             }
             if (event.key === "Escape") {
-                // 沉浸专注：无选中且无弹窗/下拉/右键菜单时，Esc 退出专注；否则保留原有取消选择行为。
-                const hasFocusOverlay = Boolean(document.querySelector(".ant-modal-wrap, .ant-dropdown, .ant-select-dropdown, .ant-popover, [data-canvas-context-menu]"));
-                if (focusMode && !selectedNodeIdsRef.current.size && !hasFocusOverlay) {
+                if (exitNodeInteraction?.()) return;
+                if (focusMode && !selectedNodeIdsRef.current.size) {
                     event.stopPropagation();
                     exitFocusMode();
                     return;
@@ -243,6 +249,7 @@ export function useCanvasKeyboard({
 
         const handlePaste = (event: ClipboardEvent) => {
             const target = event.target instanceof Element ? event.target : null;
+            if (targetsCanvasPopup(target)) return;
             if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLSelectElement || target?.closest("[contenteditable='true']")) return;
             // 节点标记写入失败或仍在写入时避开旧系统图片，其余情况保持系统内容优先。
             event.preventDefault();
@@ -261,5 +268,5 @@ export function useCanvasKeyboard({
             window.removeEventListener("keydown", handleKeyDown, true);
             window.removeEventListener("paste", handlePaste, true);
         };
-    }, [enabled, autoArrangeCanvasNodes, beginBatchConnection, cancelSelectionBox, copySelectedNodes, deleteConnection, deleteNodes, deselectCanvas, exitFocusMode, fitCanvasContent, fitCanvasSelection, focusMode, nodesRef, onOpenSearch, onToggleAssistant, pasteCopiedNodes, pasteSystemClipboard, redoCanvas, restoreCopiedNodesFromText, saveCanvasProject, selectedConnectionId, selectedNodeIdsRef, setAnnotationNodeId, setContextMenu, setCropNodeId, setInfoNodeId, setMaskEditNodeId, setSelectedConnectionId, setSelectedNodeIds, setShortcutRequestNonce, shouldPreferCopiedNodes, toggleFocusMode, undoCanvas, zoomCanvasIn, zoomCanvasOut, zoomToActualSize]);
+    }, [enabled, exitNodeInteraction, autoArrangeCanvasNodes, beginBatchConnection, cancelSelectionBox, copySelectedNodes, deleteConnection, deleteNodes, deselectCanvas, exitFocusMode, fitCanvasContent, fitCanvasSelection, focusMode, nodesRef, onOpenSearch, onToggleAssistant, pasteCopiedNodes, pasteSystemClipboard, redoCanvas, restoreCopiedNodesFromText, saveCanvasProject, selectedConnectionId, selectedNodeIdsRef, setAnnotationNodeId, setContextMenu, setCropNodeId, setInfoNodeId, setMaskEditNodeId, setSelectedConnectionId, setSelectedNodeIds, setShortcutRequestNonce, shouldPreferCopiedNodes, toggleFocusMode, undoCanvas, zoomCanvasIn, zoomCanvasOut, zoomToActualSize]);
 }

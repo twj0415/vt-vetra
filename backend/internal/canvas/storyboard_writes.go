@@ -183,6 +183,9 @@ func (s *Service) loadStoryboardRows(userID, canvasID, nodeID string) (map[strin
 			"分镜行操作只接受 script 节点，目标节点类型是 "+canvasNodeType(node))
 	}
 	metadata, _ := node["metadata"].(map[string]any)
+	if metadata["locked"] == true {
+		return nil, nil, nil, lockedNodeError()
+	}
 	if metadata == nil {
 		metadata = map[string]any{}
 		node["metadata"] = metadata

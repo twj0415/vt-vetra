@@ -32,6 +32,9 @@ var (
 	customGeminiOperationPath  = regexp.MustCompile(`(?:^|/)(?:models/[^/]+/)?operations/[^/]+$`)
 	customNovitaTaskResultPath = regexp.MustCompile(`(?:^|/)async/task-result$`)
 	customMiniMaxTaskPath      = regexp.MustCompile(`(?:^|/)v2/query/video_generation/[^/]+$`)
+	metasoUsagePath            = regexp.MustCompile(`^/api/minimax/v2/query/video_generation/[0-9A-Za-z_-]{1,128}/usage$`)
+	metasoTaskIDs              = regexp.MustCompile(`^[0-9A-Za-z_-]{1,128}(,[0-9A-Za-z_-]{1,128})*$`)
+	metasoModelID              = regexp.MustCompile(`^[0-9A-Za-z_.-]{1,128}$`)
 	systemMiniMaxTaskPath      = regexp.MustCompile(`^/v2/query/video_generation/[^/]+$`)
 	openAIPostEndpoints        = map[string]bool{
 		"/responses": true, "/chat/completions": true, "/images/generations": true, "/images/edits": true,
@@ -58,6 +61,9 @@ func authorizeCustomRelay(method string, target *url.URL, apiFormat string, cont
 	apiFormat = strings.ToLower(strings.TrimSpace(apiFormat))
 	if apiFormat != "openai" && apiFormat != "gemini" && apiFormat != "claude" {
 		return errors.New("自定义渠道调用格式无效")
+	}
+	if apiFormat == "openai" && target.Scheme == "https" && target.Host == "metaso.cn" && allowMetasoAccountRequest(method, requestPath, query, contentType) {
+		return nil
 	}
 	if method == http.MethodGet {
 		if apiFormat == "openai" && requestPath == "/agnesapi" {
@@ -117,6 +123,59 @@ func authorizeCustomRelay(method string, target *url.URL, apiFormat string, cont
 		return nil
 	}
 	return errors.New("自定义渠道不允许使用该查询参数")
+}
+
+func allowMetasoAccountRequest(method, path string, query url.Values, contentType string) bool {
+	if method == http.MethodPost {
+		mediaType, _, err := mime.ParseMediaType(contentType)
+		return err == nil && mediaType == "application/json" && path == "/api/minimax/v2/credits/estimate" && len(query) == 0
+	}
+	if method != http.MethodGet {
+		return false
+	}
+	if path == "/api/h3/prices" || path == "/api/minimax/v2/credits/balance" || metasoUsagePath.MatchString(path) {
+		return len(query) == 0
+	}
+	videoList := path == "/api/minimax/v2/query/video_generation"
+	if !videoList && path != "/api/minimax/v2/credits/transactions" {
+		return false
+	}
+	for key, values := range query {
+		if len(values) != 1 {
+			return false
+		}
+		switch key {
+		case "page_num", "page_size":
+			n, err := strconv.ParseUint(values[0], 10, 32)
+			if err != nil || n == 0 || key == "page_size" && n > 100 {
+				return false
+			}
+		case "filter.model":
+			if !videoList || !metasoModelID.MatchString(values[0]) {
+				return false
+			}
+		case "filter.task_ids":
+			if !videoList || !metasoTaskIDs.MatchString(values[0]) {
+				return false
+			}
+		case "filter.task_type":
+			if !videoList || (values[0] != "generation" && values[0] != "regeneration" && values[0] != "h3_context_ir") {
+				return false
+			}
+		case "filter.status":
+			if !videoList {
+				return false
+			}
+			switch values[0] {
+			case "queued", "running", "succeeded", "failed", "cancelled":
+			default:
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func normalizedCustomRelayPath(value string) (string, error) {

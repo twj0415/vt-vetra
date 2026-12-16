@@ -309,6 +309,7 @@ export type CanvasNodeMetadata = {
     seconds?: string;
     vquality?: string;
     generateAudio?: string;
+    generationParameters?: string;
     watermark?: string;
     audioVoice?: string;
     audioFormat?: string;
@@ -361,6 +362,7 @@ export type CanvasNodeMetadata = {
     characterPrompt?: string;
     characterAliases?: string[];
     characterDefinition?: Record<string, unknown>;
+    characterImage?: { storageKey: string; mimeType: string };
     characterAssetId?: string;
     characterVersionId?: string;
     characterVersionPolicy?: "current" | "pinned";
@@ -511,6 +513,7 @@ export type CanvasNodeMetadata = {
         collapsed: boolean;
         expandedWidth: number;
         expandedHeight: number;
+        background?: { color: string; opacity: number };
     };
     folder?: {
         style: CanvasFolderStyle;

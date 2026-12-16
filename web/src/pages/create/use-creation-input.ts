@@ -18,6 +18,12 @@ export function restorablePendingGeneration(pending?: AssistantInputDraft["pendi
 }
 
 export type CreationInputUpload = { id: string; file: File; progress: number | null; order: number; error?: string; attachment?: AssistantAttachment };
+export class CreationDraftSaveError extends Error {
+    constructor(cause: unknown) {
+        super("输入草稿未能缓存，请在离开前重新保存", { cause });
+    }
+}
+
 /**
  * 已点击发送、尚未确认受理的输入。输入框立即清空，本地草稿仍保存这份内容：
  * 确认受理后由 clearSubmitted 清除，被明确拒绝时由 restoreSubmission 放回输入框。
@@ -33,6 +39,7 @@ export function useCreationInput(conversationId: string, accountId: string) {
     const [pendingGeneration, setPendingGeneration] = useState<AssistantInputDraft["pendingGeneration"]>();
     const [uploads, setUploads] = useState<Upload[]>([]);
     const [loadedKey, setLoadedKey] = useState("");
+    const [readAttempt, setReadAttempt] = useState(0);
     const [cacheError, setCacheError] = useState("");
     const [saveFailed, setSaveFailed] = useState(false);
     const requestId = useRef(nanoid());
@@ -90,8 +97,9 @@ export function useCreationInput(conversationId: string, accountId: string) {
                 await saveAssistantInputDraft(key, { ...persisted(draftKey), clientRequestId: requestId.current }, expected);
                 if (epoch === generation.current && userScopeMatches(expected)) { setCacheError(""); setSaveFailed(false); }
             } catch (cause) {
-                if (epoch === generation.current && userScopeMatches(expected)) { setCacheError("输入草稿未能缓存，请在离开前重新保存"); setSaveFailed(true); }
-                throw cause;
+                const error = new CreationDraftSaveError(cause);
+                if (epoch === generation.current && userScopeMatches(expected)) { setCacheError(error.message); setSaveFailed(true); }
+                throw error;
             }
         };
         flushRef.current = flush;
@@ -107,9 +115,12 @@ export function useCreationInput(conversationId: string, accountId: string) {
             setText(draft?.text || ""); setAttachments(draft?.attachments || []); setSkills(draft?.skills || []); restored = true; setLoadedKey(`${accountId}:${key}`);
             setCreation(draft?.creation); setPendingGeneration(restorablePendingGeneration(draft?.pendingGeneration));
             setSkillMode(draft?.skillMode || "default");
-        }).catch(() => { if (epoch === generation.current && userScopeMatches(expected)) { setCacheError("输入草稿读取失败，当前输入仍可使用"); restored = true; setLoadedKey(`${accountId}:${key}`); } });
+        }).catch(() => {
+            // 保留原草稿，读取成功前避免自动保存空输入。
+            if (epoch === generation.current && userScopeMatches(expected)) setCacheError("无法读取草稿");
+        });
         return () => { void flush().catch(() => undefined); generation.current += 1; for (const controller of controllers.current.values()) controller.abort(); controllers.current.clear(); };
-    }, [key, accountId]);
+    }, [key, accountId, readAttempt]);
     useEffect(() => { if (!ready) return; const timer = setTimeout(() => { void flushRef.current().catch(() => undefined); }, 400); return () => clearTimeout(timer); }, [text, attachments, skills, skillMode, creation, pendingGeneration, ready]);
     useEffect(() => {
         const promotable: Upload[] = [];
@@ -145,13 +156,13 @@ export function useCreationInput(conversationId: string, accountId: string) {
                 .finally(() => { if (epoch === generation.current) { controllers.current.delete(item.id); retrying.current.delete(item.id); active.current -= 1; pump(); } });
         }
     };
-    const addFiles = (files: File[], fileTypes = ASSISTANT_ATTACHMENT_FILE_TYPES) => {
+    const addFiles = (files: File[], fileTypes = ASSISTANT_ATTACHMENT_FILE_TYPES, limit: number = ASSISTANT_ATTACHMENT_LIMIT) => {
         if (!files.length) return "";
         const rejected = files.filter(file => !assistantAttachmentFileKind(file, fileTypes));
-        const capacity = Math.max(0, ASSISTANT_ATTACHMENT_LIMIT - saved.current.attachments.length - pendingIds.current.size);
+        const capacity = Math.max(0, limit - saved.current.attachments.length - pendingIds.current.size);
         const feedback = [
             rejected.length ? `有 ${rejected.length} 个文件不支持：${rejected.slice(0, 3).map(file => file.name).join("、")}${rejected.length > 3 ? "等" : ""}` : "",
-            files.length > capacity ? `本次选择 ${files.length} 个文件，超过当前可添加的 ${capacity} 个，不能导入（每条消息上限 ${ASSISTANT_ATTACHMENT_LIMIT} 个）` : "",
+            files.length > capacity ? `本次选择 ${files.length} 个文件，超过当前可添加的 ${capacity} 个，不能导入（每条消息上限 ${limit} 个）` : "",
         ].filter(Boolean).join("；");
         if (feedback) return `${feedback}；本次选择的文件均未导入`;
         const next = files.map(file => ({ id: nanoid(), file, progress: null, order: nextAttachmentOrder.current++ }));
@@ -257,5 +268,6 @@ export function useCreationInput(conversationId: string, accountId: string) {
         await flushRef.current();
     };
     return { text, setText, attachments, setAttachments, attachmentPosition: (resourceId: string) => attachmentOrder.current.get(resourceId) ?? 0, skills, setSkills, skillMode: effectiveSkillMode, setSkillMode, creation, setCreation, pendingGeneration, markPendingGeneration, restoreGeneration, uploads, ready, error: cacheError, saveFailed, addFiles, retry, removeUpload, clearSubmitted, releaseSettledRequest, transferTo, requestId: () => requestId.current, flush: () => flushRef.current(),
+        retryRead: () => setReadAttempt(value => value + 1),
         submission: submissionState?.key === scopedKey ? submissionState : null, beginSubmit, restoreSubmission, restoreUnsent };
 }

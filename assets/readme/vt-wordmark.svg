@@ -1,10 +1,36 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 200">
-  <title>vetra</title>
-  <rect width="840" height="200" rx="28" fill="#101010"/>
-  <g transform="translate(24 36)">
-    <path d="M12 34H32L54 86L78 28H98L65 104H43Z" fill="#FFFFFF"/>
-    <path d="M61 20H122L114 38H53Z" fill="#FFFFFF"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="180" viewBox="0 0 960 180" role="img" aria-labelledby="title">
+  <title id="title">Vetra</title>
+  <defs>
+    <linearGradient id="paper" x1="0" y1="1" x2="1" y2="0">
+      <stop stop-color="#dceaff"/>
+      <stop offset="0.5" stop-color="#f5f5ff"/>
+      <stop offset="1" stop-color="#e7dfff"/>
+    </linearGradient>
+    <pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse">
+      <circle cx="10" cy="10" r="1" fill="#6557a8" opacity="0.17"/>
+    </pattern>
+    <g id="connections" stroke="#9284db" stroke-width="2" fill="none">
+      <path d="M0 40H72C144 40 118 90 190 90H222M0 140H72C144 140 118 90 190 90"/>
+      <circle cx="72" cy="40" r="5" fill="#fff"/>
+      <circle cx="72" cy="140" r="5" fill="#fff"/>
+      <circle cx="222" cy="90" r="7" fill="#674aca" stroke="#fff" stroke-width="3"/>
+    </g>
+  </defs>
+  <rect width="960" height="180" rx="20" fill="url(#paper)"/>
+  <rect width="960" height="180" rx="20" fill="url(#grid)"/>
+  <use href="#connections"/>
+  <use href="#connections" transform="translate(960 0) scale(-1 1)"/>
+
+  <g transform="translate(289 28)" fill="#5839c3">
+    <path d="M12 34H32L54 86L78 28H98L65 104H43Z"/>
+    <path d="M61 20H122L114 38H53Z"/>
   </g>
-  <text x="178" y="105" fill="#FFFFFF" font-family="Microsoft YaHei, PingFang SC, sans-serif" font-size="48" font-weight="600" letter-spacing="2">vetra</text>
-  <text x="181" y="143" fill="#BDBDBD" font-family="sans-serif" font-size="16" letter-spacing="5">VETRA</text>
+  <!-- Outlined lettering keeps both the symbol and the name centered at y=90. -->
+  <g transform="translate(427 56.5)" fill="#201c37">
+    <path d="M0 0H15L31 50L47 0H62L39 66H23Z"/>
+    <path fill-rule="evenodd" d="M84 15C99 15 109 25 109 41V45H73C74 53 78 57 85 57C90 57 94 55 96 51L108 53C105 62 97 67 85 67C69 67 59 57 59 41C59 26 69 15 84 15ZM73 36H96C95 29 91 25 84 25C78 25 74 29 73 36Z"/>
+    <path d="M120 3H134V16H145V27H134V49Q134 56 140 56L145 55V66Q141 67 136 67Q120 67 120 51V27H112V16H120Z"/>
+    <path d="M152 16H165V25Q169 14 181 15V28C172 27 166 31 166 40V66H152Z"/>
+    <path fill-rule="evenodd" d="M185 31C187 21 195 15 209 15C224 15 232 22 232 34V66H219V59C216 64 211 67 203 67C192 67 185 61 185 52C185 42 192 37 205 36L218 35V33C218 28 215 25 209 25Q200 25 198 32ZM218 44L207 45Q198 46 198 51Q198 57 206 57C213 57 218 53 218 47Z"/>
+  </g>
 </svg>

@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
-import { renderToStaticMarkup } from "react-dom/server";
-import { createElement } from "react";
+import { renderToStaticMarkup as render } from "react-dom/server";
+import { createElement, type ReactElement } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ModelPicker } from "../src/components/model-picker";
 import { ModelDefaultGrid } from "../src/pages/settings/model-default-grid";
 import { portraitPriceLines, portraitTaskRetryError, seedancePortraitLabel } from "../src/lib/seedance-portrait";
@@ -9,6 +10,10 @@ import { compatibleModelInGroup, groupModelsByDisplayName, modelCompatibilityErr
 import { resolveCanvasGenerationModel } from "../src/lib/canvas/canvas-project-generation";
 import { defaultModelCapabilityConfig } from "../src/lib/model-capabilities";
 import { defaultConfig, normalizeConfigSnapshot, normalizeModelOptionValue, type AiConfig } from "../src/stores/use-config-store";
+
+function renderToStaticMarkup(element: ReactElement) {
+    return render(createElement(QueryClientProvider, { client: new QueryClient() }, element));
+}
 
 function fixture(): AiConfig {
     const ids = ["seedance-2.0", "seedance-2.0-portrait"];

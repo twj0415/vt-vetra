@@ -72,6 +72,7 @@ export type PluginProviderOperation = {
 };
 export type PluginProviderContribution = {
     id: string;
+    modelCapabilities?: Record<string, import("@/lib/model-capabilities").ModelCapabilityConfig>;
     label: string;
     capabilities: ProtocolCapability[];
     scopes: ProtocolScope[];

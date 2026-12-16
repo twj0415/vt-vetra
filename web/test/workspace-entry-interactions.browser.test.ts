@@ -146,8 +146,8 @@ for (const dark of [false, true]) test(`recycle recovery, confirmation and theme
             const style = getComputedStyle(element);
             return { background: style.backgroundColor, color: style.color };
         });
-        expect(addNodeColors.background).toBe(dark ? "rgb(237, 237, 237)" : "rgb(17, 24, 39)");
-        expect(addNodeColors.background).not.toBe(addNodeColors.color);
+        expect(addNodeColors.background).toBe(dark ? "rgb(234, 234, 234)" : "rgb(17, 24, 39)");
+        expect(addNodeColors.color).toBe(dark ? "rgb(20, 20, 20)" : "rgb(240, 240, 240)");
         const panel = page.locator(".canvas-generation-panel");
         const submit = panel.locator(".canvas-node-composer-submit");
         const panelBounds = await panel.boundingBox();
@@ -161,12 +161,12 @@ for (const dark of [false, true]) test(`recycle recovery, confirmation and theme
         await page.getByRole("dialog").waitFor({ state: "hidden" });
         await page.screenshot({ path: resolve(evidenceDirectory, dark ? "workspace-dark.png" : "workspace-light.png") });
         await page.getByRole("button", { name: "打开回收站", exact: true }).click();
-        await page.getByLabel("全选回收站项目").check();
+        await page.getByLabel("全选回收站作品").check();
         await page.getByRole("button", { name: "彻底删除", exact: true }).click();
         await page.screenshot({ path: resolve(evidenceDirectory, dark ? "confirmation-dark.png" : "confirmation-light.png") });
         await page.getByRole("button", { name: /^取\s*消$/ }).click();
         expect(await page.getByRole("heading", { name: "可恢复的画布", exact: true }).count()).toBe(1);
-        await page.getByRole("button", { name: "恢复到项目列表", exact: true }).click();
+        await page.getByRole("button", { name: "恢复到作品列表", exact: true }).click();
         await page.getByRole("alert").waitFor();
         expect(await page.getByRole("alert").innerText()).toContain("模拟后端保存失败");
         expect(await page.getByRole("heading", { name: "可恢复的画布", exact: true }).count()).toBe(0);

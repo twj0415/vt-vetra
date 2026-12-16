@@ -338,6 +338,26 @@ test("production restore remaps media and timeline, preserves drawings, and igno
     expect(drawings).toEqual(["imported-1:sketch"]);
 });
 
+test("restoring a manual character card moves its reference image with the canvas", async () => {
+    const data = archiveData();
+    const [entry] = data.projects;
+    const storageKey = "image:portrait";
+    const path = "projects/old-canvas/files/portrait.png";
+    entry.project.nodes = [{ ...textNode(), title: "毛毛", metadata: {
+        workflowKind: "character", characterDefinition: { appearance: "蓝色外套" }, characterImage: { storageKey, mimeType: "image/png" },
+    } }];
+    entry.files = [{ storageKey, path, mimeType: "image/png", bytes: 1 }];
+    // This archive contains only the card and its image.
+    Object.assign(entry, { project: { ...entry.project, timeline: undefined }, drawingDocuments: [] });
+    const zip = await createZip([{ name: "projects.json", data: JSON.stringify(data) }, { name: path, data: new Uint8Array([1]) }]);
+    const { host, projects, media } = memoryHost();
+    await restoreCanvasArchive(zip, host);
+    const card = projects[0].nodes[0];
+    expect(card.title).toBe("毛毛");
+    expect(card.metadata?.characterImage).toEqual({ storageKey: "resource:res-1", mimeType: "image/png" });
+    expect(media.get("resource:res-1")).toEqual(new Uint8Array([1]));
+});
+
 test("persist failure does not report saved and rolls back this attempt", async () => {
     const { host, folders, projects, deleted } = memoryHost({
         persistProject: async () => {

@@ -59,6 +59,18 @@ test("canvas failure count removes exact retries, keeping different drafts and s
     expect(view.rows.filter(row => row.state === "failed").map(row => row.id)).toEqual(["timeline:unsupported", "timeline:settings-other"]);
 });
 
+test("a successful batch only clears the conflict for the matching canvas and drafts", () => {
+    const updates = [{ nodeId: "a", content: "雨夜" }, { nodeId: "b", seconds: "8" }];
+    const failed = { tool: "canvas.nodes.update", isError: true, errorReason: "revision_conflict" };
+    const calls: AgentToolCall[] = [
+        { ...failed, toolCallId: "a", args: { canvasId: "A", updates, expectedRevision: 3 } },
+        { ...failed, toolCallId: "b", args: { canvasId: "B", updates, expectedRevision: 3 } },
+        { ...failed, toolCallId: "partial", args: { canvasId: "A", updates: updates.slice(1) } },
+        { toolCallId: "saved", tool: "canvas_nodes_update", isError: false, args: { canvasId: "A", updates, expectedRevision: 4 } },
+    ];
+    expect([...assistantResolvedFailureIds(calls)]).toEqual(["a"]);
+});
+
 test("a generation turn stays live until the last item finishes and is timed to that moment", () => {
     const running = buildProcessView({ parts: [read], running: false, completedAt: "2026-10-20T00:00:06Z", generation: { kind: "image", submitted: 4 } });
     expect(running.live).toBe(true); expect(running.state).toBe("running"); expect(running.label).toBe("正在生成图片");

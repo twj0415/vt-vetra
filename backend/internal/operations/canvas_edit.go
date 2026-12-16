@@ -97,9 +97,9 @@ func canvasEditBaselineKeys(doc map[string]any, args canvasEditParams, action st
 	}
 	target["nodeId"] = args.NodeID
 	if action == "canvas.node.move" {
-		return []string{"node.position:" + args.NodeID}, target
+		return []string{"node.layout:" + args.NodeID}, target
 	}
-	keys = append(keys, "node.exists:"+args.NodeID, "node.edges:"+args.NodeID)
+	keys = append(keys, "node:"+args.NodeID, "node.edges:"+args.NodeID, "node.layout:"+args.NodeID)
 	return keys, target
 }
 
@@ -125,31 +125,115 @@ func applyCanvasEdit(doc map[string]any, args canvasEditParams, action string) (
 	}
 	nodes := canvasNodes(doc)
 	next := make([]any, 0, len(nodes))
-	found := false
+	target := findDocNode(doc, args.NodeID)
+	if target == nil {
+		return nil, NotFound("node_not_in_canvas", "节点不属于这个画布")
+	}
+	if nodeLocked(target) {
+		return nil, PreconditionFailed("node_locked", "节点已锁定", nil)
+	}
 	move := action == "canvas.node.move"
+	if !move && canvasNodeInUse(doc, args.NodeID) {
+		return nil, PreconditionFailed("node_in_use", "分镜脚本、批量表或时间线正在引用这个节点，请先解除引用", nil)
+	}
+	var changed []string
+	old, _ := target["position"].(map[string]any)
 	for _, item := range nodes {
 		node, ok := item.(map[string]any)
+		if ok && node["parentId"] == args.NodeID {
+			if nodeLocked(node) {
+				return nil, PreconditionFailed("node_locked", "组内有已锁定的节点", nil)
+			}
+			if move {
+				pos, _ := node["position"].(map[string]any)
+				x, xOK := pos["x"].(float64)
+				y, yOK := pos["y"].(float64)
+				ox, oxOK := old["x"].(float64)
+				oy, oyOK := old["y"].(float64)
+				x, y = x+*args.Position.X-ox, y+*args.Position.Y-oy
+				if !xOK || !yOK || !oxOK || !oyOK || !finitePosition(x) || !finitePosition(y) {
+					return nil, InvalidArg("invalid_position", "组内节点位置无效")
+				}
+				node["position"] = map[string]any{"x": x, "y": y}
+			} else {
+				delete(node, "parentId")
+				metadata, _ := node["metadata"].(map[string]any)
+				if metadata["referenceSetId"] == args.NodeID {
+					delete(metadata, "referenceSetId")
+				}
+			}
+			id, _ := node["id"].(string)
+			changed = append(changed, id)
+		}
 		if !ok || node["id"] != args.NodeID {
 			next = append(next, item)
 			continue
 		}
-		found = true
 		if move {
 			node["position"] = map[string]any{"x": *args.Position.X, "y": *args.Position.Y}
 			next = append(next, node)
 		}
 	}
-	if !found {
-		return nil, NotFound("node_not_in_canvas", "节点不属于这个画布")
-	}
 	doc["nodes"] = next
 	if move {
-		return map[string]any{"nodeId": args.NodeID}, nil
+		return map[string]any{"nodeId": args.NodeID, "updatedNodeIds": changed}, nil
 	}
 	edges, _ := removeCanvasEdges(doc, func(edge map[string]any) bool {
 		return edge["fromNodeId"] == args.NodeID || edge["toNodeId"] == args.NodeID
 	})
-	return map[string]any{"deletedNodeIds": []string{args.NodeID}, "deletedEdgeIds": edges}, nil
+	return map[string]any{"deletedNodeIds": []string{args.NodeID}, "deletedEdgeIds": edges, "updatedNodeIds": changed}, nil
+}
+
+func canvasNodeInUse(doc map[string]any, id string) bool {
+	for _, raw := range canvasNodes(doc) {
+		node, _ := raw.(map[string]any)
+		if node["id"] == id {
+			continue
+		}
+		metadata, _ := node["metadata"].(map[string]any)
+		if referencesNode(metadata["storyboard"], id) || referencesNode(metadata["batchTable"], id) {
+			return true
+		}
+	}
+	return referencesNode(doc["timeline"], id)
+}
+
+// Only inspect structured references. Text and prompt fields may contain the same string.
+func referencesNode(value any, id string) bool {
+	switch typed := value.(type) {
+	case map[string]any:
+		for field, child := range typed {
+			switch field {
+			case "nodeId", "imageNodeId", "videoNodeId", "outputNodeId", "scriptNodeId":
+				if child == id {
+					return true
+				}
+			case "referenceNodeIds", "inputNodeIds":
+				ids, _ := child.([]any)
+				for _, ref := range ids {
+					if ref == id {
+						return true
+					}
+				}
+			default:
+				if referencesNode(child, id) {
+					return true
+				}
+			}
+		}
+	case []any:
+		for _, child := range typed {
+			if referencesNode(child, id) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func nodeLocked(node map[string]any) bool {
+	metadata, _ := node["metadata"].(map[string]any)
+	return metadata["locked"] == true
 }
 
 func commitCanvasEdit(ctx *Context, canvasID string, expectedRevision int64, doc map[string]any) (int64, error) {

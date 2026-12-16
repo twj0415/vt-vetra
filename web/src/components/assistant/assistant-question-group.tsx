@@ -17,7 +17,7 @@ export function questionGroupMessage(pairs: { question: CreationQuestion; answer
     return pairs.length === 1 ? pairs[0].answer.text : pairs.map(({ question, answer }) => `${question.question}\n${answer.text}`).join("\n\n");
 }
 
-export function CreationQuestionGroup({ questions, turnId, answers, disabled, expired, onAnswer, onAnswerGroup, onCancel, cancelDisabled, hint }: {
+export function CreationQuestionGroup({ questions, turnId, answers, disabled, expired, onAnswer, onAnswerGroup, onCancel, cancelDisabled, hint, collapseAnswers }: {
     questions: CreationQuestion[];
     turnId: string;
     answers: (CreationQuestionAnswer | undefined)[];
@@ -27,6 +27,7 @@ export function CreationQuestionGroup({ questions, turnId, answers, disabled, ex
     onAnswerGroup: (answers: CreationQuestionAnswer[], message: string, clientRequestId: string) => Promise<void>;
     onCancel?: (groupId: string) => Promise<void>;
     cancelDisabled?: boolean;
+    collapseAnswers?: boolean;
     /** 回答会带来额外后果时才传，例如画布里提醒付费生成仍需确认。 */
     hint?: string;
 }) {
@@ -50,11 +51,18 @@ export function CreationQuestionGroup({ questions, turnId, answers, disabled, ex
 
     // 一组问题都答完：回执放在一起，不再拆成多张卡。
     const answered = questions.flatMap((question, index) => answers[index] ? [{ question, answer: answers[index]! }] : []);
-    if (answered.length > 1 && answered.length === questions.length) return <div className="creation-question-history-group" aria-label="已回答的澄清问题">
-        <p>已回答 {answered.length} 个问题：</p>
-        <ol>{answered.map(({ question, answer }) => <li key={question.id}><span>{question.question}</span>{answer.text}</li>)}</ol>
-        {answered.some(({ question }) => question.decision?.constraintIds.length) ? <p className="assistant-question-hint">已按这些回答更新当前任务的要求。</p> : null}
-    </div>;
+    if (answered.length > 1 && answered.length === questions.length) {
+        const title = `已回答 ${answered.length} 个问题`;
+        const record = <>
+            <ol>{answered.map(({ question, answer }) => <li key={question.id}><span>{question.question}</span>{answer.text}</li>)}</ol>
+            {answered.some(({ question }) => question.decision?.constraintIds.length) ? <p className="assistant-question-hint">已按这些回答更新当前任务的要求。</p> : null}
+        </>;
+        if (collapseAnswers) return <details className="creation-question-history-group">
+            <summary>{title}<ChevronRight size={14} aria-hidden /></summary>
+            {record}
+        </details>;
+        return <div className="creation-question-history-group" aria-label="已回答的澄清问题"><p>{title}：</p>{record}</div>;
+    }
     if (questions.length > 1 && questions.every(question => question.status === "cancelled")) return <div className="creation-question-history-group">
         <p>已取消追问</p>
         <ol>{questions.map(question => <li key={question.id}>{question.question}</li>)}</ol>

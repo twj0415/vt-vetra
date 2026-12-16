@@ -135,7 +135,15 @@ func validateVideoReferenceMedia(profile *VideoCapabilityConfig, input TaskInput
 	if len(input.ReferenceImages) > refs.MaxImages {
 		return kernel.BadAuthRequest(fmt.Sprintf("当前视频模型最多支持 %d 张参考图", refs.MaxImages))
 	}
-	if len(input.ReferenceVideos) > refs.MaxVideos {
+	videoCount := len(input.ReferenceVideos)
+	if input.Config.InterfaceType == "metaso-video" && input.Config.Model == "MiniMax-H3" {
+		providers, _ := input.Metadata["providerOptions"].(map[string]any)
+		options, _ := providers["metaso-video"].(map[string]any)
+		if options["mode"] == "base_video" && videoCount > 0 {
+			videoCount--
+		}
+	}
+	if videoCount > refs.MaxVideos {
 		return kernel.BadAuthRequest(fmt.Sprintf("当前视频模型最多支持 %d 个参考视频", refs.MaxVideos))
 	}
 	if len(input.ReferenceAudios) > refs.MaxAudios {
@@ -154,8 +162,17 @@ func validateVideoReferenceMedia(profile *VideoCapabilityConfig, input TaskInput
 	}
 	var totalVideoMs int64
 	for index, media := range input.ReferenceVideos {
-		totalVideoMs += media.DurationMs
-		if err := validateVideoReferenceVideo(refs, index, media); err != nil {
+		limits := refs
+		if index < videoCount {
+			totalVideoMs += media.DurationMs
+		} else {
+			// The last H3 base-video tier is 362 frames at 24 fps.
+			limits.MinVideoDuration, limits.MaxVideoDuration = 4, 0
+			if media.DurationMs > 15084 {
+				return kernel.BadAuthRequest("源视频超出 H3 的 362 帧上限")
+			}
+		}
+		if err := validateVideoReferenceVideo(limits, index, media); err != nil {
 			return err
 		}
 	}

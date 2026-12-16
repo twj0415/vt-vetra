@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
-import type { CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
+import { canvasResourceMentionToken, type CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
 import { loadCanvasDrawingPreview } from "@/lib/canvas/canvas-drawing-storage";
 import { resolveImageUrl } from "@/services/image-storage";
 import { acquireCanvasVideoPreview, canvasDerivedPreviewSourceKey } from "@/services/canvas-video-preview";
@@ -22,17 +22,19 @@ function releaseRequest(request: PreviewRequest) {
 const previewPromiseCache = new Map<string, Promise<string>>();
 subscribeUserScope(() => previewPromiseCache.clear());
 
-export function useResolvedCanvasResourceReferences(references: CanvasResourceReference[], options?: { projectId?: string; videoPreviewEnabled?: boolean }) {
+export function useResolvedCanvasResourceReferences(references: CanvasResourceReference[], options?: { projectId?: string; videoPreviewEnabled?: boolean; inlineText?: string }) {
     const projectId = options?.projectId;
     const videoPreviewEnabled = options?.videoPreviewEnabled;
+    const inlineText = options?.inlineText;
     const scopeGeneration = useSyncExternalStore(subscribeUserScope, getUserScopeGeneration, getUserScopeGeneration);
     const requests = useMemo(
         () => references.flatMap((reference) => {
+            if (inlineText !== undefined && !inlineText.includes(canvasResourceMentionToken(reference))) return [];
             const identity = previewIdentity(reference, projectId);
             const decodeVideo = videoPreviewEnabled ?? reference.active;
             return identity ? [{ reference, decodeVideo, identity: JSON.stringify([reference.id, scopeGeneration, identity, reference.kind === "video" && decodeVideo]) }] : [];
         }),
-        [projectId, references, scopeGeneration, videoPreviewEnabled],
+        [projectId, references, scopeGeneration, videoPreviewEnabled, inlineText],
     );
     const [resolvedById, setResolvedById] = useState<Record<string, ResolvedPreview>>({});
     const inFlight = useRef(new Map<string, PreviewRequest>());

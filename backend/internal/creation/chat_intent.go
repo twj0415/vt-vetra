@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"infinite-canvas/backend/internal/kernel"
+	"infinite-canvas/backend/internal/contextcontract"
 	"infinite-canvas/backend/internal/model"
 )
 
@@ -24,7 +25,7 @@ type ChatGenerationIntent struct {
 
 func (s *Service) chatDraftReferences(userID string, draft ChatDraft) (map[string]*model.Resource, error) {
 	resources := make(map[string]*model.Resource, len(draft.References))
-	if len(draft.References) > 16 {
+	if len(draft.References) > contextcontract.ReferenceLimit(draft.Kind) {
 		return nil, kernel.BadAuthRequest("参考素材数量超过限制")
 	}
 	for _, id := range draft.References {

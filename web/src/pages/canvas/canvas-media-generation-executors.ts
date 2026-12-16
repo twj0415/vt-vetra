@@ -1,7 +1,7 @@
 import { nanoid } from "nanoid";
 
 import { NODE_DEFAULT_SIZE } from "@/constants/canvas-nodes";
-import { canGenerateMediaInPlace } from "@/lib/canvas/canvas-generation-layout";
+import { canGenerateMediaInPlace, findAvailableGenerationGroupPosition } from "@/lib/canvas/canvas-generation-layout";
 import { keepsCustomNodeTitle } from "@/lib/canvas/canvas-generation-title";
 import { nodeSizeFromRatio } from "@/lib/canvas/canvas-node-size";
 import { nextCanvasVersionLabel } from "@/lib/canvas/canvas-layout";
@@ -46,7 +46,7 @@ export async function executeVideoGeneration({
     retryContext,
     clientOperationId,
 }: CanvasGenerationExecution) {
-    const spec = nodeSizeFromRatio(generationConfig.size, NODE_DEFAULT_SIZE[CanvasNodeType.Video].width, NODE_DEFAULT_SIZE[CanvasNodeType.Video].height) || NODE_DEFAULT_SIZE[CanvasNodeType.Video];
+    const spec = nodeSizeFromRatio(generationConfig.size) || NODE_DEFAULT_SIZE[CanvasNodeType.Video];
     const reuseSourceNode = canGenerateMediaInPlace(sourceNode, CanvasNodeType.Video);
     const isExistingVideoNode = sourceNode?.type === CanvasNodeType.Video && Boolean(sourceNode.metadata?.content) && !reuseSourceNode;
     const videoId = reuseSourceNode ? nodeId : nanoid();
@@ -107,6 +107,7 @@ export async function executeVideoGeneration({
           : workingVideoConnections.filter((connection) => connection.toNodeId === nodeId).map((connection) => ({ ...connection, id: nanoid(), toNodeId: videoId }));
     const workingNodes = nodesRef?.current?.length ? nodesRef.current : storedVideoProject?.nodes?.length ? storedVideoProject.nodes : canvasNodes;
     if (workingNodes?.length) {
+        if (!reuseSourceNode) videoNode.position = findAvailableGenerationGroupPosition(workingNodes, videoNode.position, videoNode);
         const nextNodes = applyVideoNodes(workingNodes);
         const nextConnections = [...(workingVideoConnections || []), ...newVideoConnections];
         if (projectId) {
@@ -215,6 +216,7 @@ export async function executeAudioGeneration({
     const workingAudioConnections = storedAudioProject?.connections?.length ? storedAudioProject.connections : canvasConnections;
     const workingNodes = nodesRef?.current?.length ? nodesRef.current : storedAudioProject?.nodes?.length ? storedAudioProject.nodes : canvasNodes;
     if (workingNodes?.length) {
+        if (!reuseSourceNode) audioNode.position = findAvailableGenerationGroupPosition(workingNodes, audioNode.position, audioNode);
         const nextNodes = applyAudioNodes(workingNodes);
         const nextConnections = newAudioConnection ? [...(workingAudioConnections || []), newAudioConnection] : workingAudioConnections;
         if (projectId) {

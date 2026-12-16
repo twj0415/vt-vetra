@@ -8,7 +8,7 @@ import { IMAGE_RATIOS, IMAGE_RESOLUTIONS, imagePresetForRatio, imageResolutionUs
 import type { ImageResolutionTier } from "@/lib/image-resolution-tiers";
 import { getErrorMessage } from "@/lib/errors";
 
-export function ImageSizePresetsEditor({ profile, disabled, onChange }: { profile: ImageCapabilityConfig; disabled?: boolean; onChange: (size: ImageCapabilityConfig["size"]) => void }) {
+export function ImageSizePresetsEditor({ profile, disabled, onChange, hideDefault }: { profile: ImageCapabilityConfig; disabled?: boolean; onChange: (size: ImageCapabilityConfig["size"]) => void; hideDefault?: boolean }) {
     const presets = imageSizePresets(profile);
     const id = useId();
     const [drafts, setDrafts] = useState<Partial<Record<ImageResolutionTier, string>>>({});
@@ -20,16 +20,19 @@ export function ImageSizePresetsEditor({ profile, disabled, onChange }: { profil
     const update = (tier: ImageResolutionTier, ratios: string[]) => {
         if (disabled) return false;
         try {
-            const next = [
-                ...new Map(
-                    ratios.map((ratio) => {
-                        const normalized = imagePresetForRatio(tier, ratio);
-                        const preset = presets.find((preset) => preset.tier === tier && preset.ratio === normalized.ratio) || normalized;
-                        return [preset.ratio, preset] as const;
-                    }),
-                ).values(),
-            ];
-            onChange(imageSizeConfigWithPresets(profile, [...presets.filter((preset) => preset.tier !== tier), ...next]));
+            const normalized = ratios.map(ratio => imagePresetForRatio(tier, ratio));
+            const unique = new Map(normalized.map(item => [item.ratio, item]));
+            const next = Array.from(unique.values()).flatMap(item => {
+                const existing = presets.filter(preset => preset.tier === tier && preset.ratio === item.ratio);
+                return existing.length ? existing : [item];
+            });
+            const selected = [...presets.filter(preset => preset.tier !== tier), ...next];
+            const size = imageSizeConfigWithPresets(profile, selected);
+            // 同档同一比例有多个精确尺寸时，协议只接受原始像素列表，预设表要求档位和比例唯一。
+            if (size.parameter === "size" && new Set(selected.map(item => `${item.tier}:${item.ratio}`)).size < selected.length) {
+                delete size.presets;
+            }
+            onChange(size);
             setErrors((current) => ({ ...current, [tier]: "" }));
             return true;
         } catch (reason) {
@@ -52,14 +55,15 @@ export function ImageSizePresetsEditor({ profile, disabled, onChange }: { profil
             <p className="image-size-editor-intro">点选支持的比例，再次点击可移除。尺寸自动换算，已有精确尺寸保持不变。</p>
             {IMAGE_RESOLUTIONS.map((tier) => {
                 const items = presets.filter((preset) => preset.tier === tier);
+                const selectedCount = new Set(items.map(item => item.ratio)).size;
                 const ratios = [...new Set([...IMAGE_RATIOS, ...items.map((item) => item.ratio)])];
                 return (
                     <section key={tier} className="image-size-preset-group" aria-labelledby={`${id}-${tier}-title`}>
                         <header className="image-size-preset-heading">
                             <div className="image-size-preset-heading-label">
                                 <strong id={`${id}-${tier}-title`}>{tier.toUpperCase()}</strong>
-                                <span>{items.length ? `${items.length} 个比例` : "未启用"}</span>
-                                <Switch size="sm" checked={items.length === ratios.length} disabled={disabled} aria-label={`启用 ${tier.toUpperCase()} 规格`} onChange={(enabled) => toggleTier(tier, ratios, enabled)} />
+                                <span>{selectedCount ? `${selectedCount} 个比例` : "未启用"}</span>
+                                <Switch size="sm" checked={selectedCount === ratios.length} disabled={disabled} aria-label={`启用 ${tier.toUpperCase()} 规格`} onChange={(enabled) => toggleTier(tier, ratios, enabled)} />
                             </div>
                         </header>
                         <div className="image-size-preset-body">
@@ -121,7 +125,7 @@ export function ImageSizePresetsEditor({ profile, disabled, onChange }: { profil
                     </section>
                 );
             })}
-            <div className="image-size-defaults">
+            {!hideDefault && <div className="image-size-defaults">
                 <div className="image-size-defaults-heading">
                     <strong>默认输出</strong>
                     <span>用户选择模型时的初始尺寸</span>
@@ -137,7 +141,7 @@ export function ImageSizePresetsEditor({ profile, disabled, onChange }: { profil
                         );
                     })}
                 </div>
-            </div>
+            </div>}
         </div>
     );
 }

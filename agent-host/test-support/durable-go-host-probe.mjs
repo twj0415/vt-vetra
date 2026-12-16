@@ -21,8 +21,11 @@ const provider = createServer(async (req, res) => {
   const results = request.messages.filter((message) => message.role === 'tool');
   if (!results.length) return send(res, request.model, 'canvas_nodes_create', { expectedRevision: 1, nodes: [{ type: 'video', title: 'one' }, { type: 'video', title: 'two' }] });
   const created = JSON.parse(results[0].content).result;
-  const edges = results.length - 1;
-  if (edges < 2) return send(res, request.model, 'canvas_edge_create', { expectedRevision: 2 + edges, fromNodeId: 'n1', toNodeId: created.created[edges].id });
+  if (results.length === 1) return send(res, request.model, 'canvas_nodes_update', {
+    expectedRevision: 2, updates: created.created.map(({ id }, i) => ({ nodeId: id, content: `scene-${i}`, seconds: i ? '14' : '8' })),
+  });
+  const edges = results.length - 2;
+  if (edges < 2) return send(res, request.model, 'canvas_edge_create', { expectedRevision: 3 + edges, fromNodeId: 'n1', toNodeId: created.created[edges].id });
   send(res, request.model);
 });
 let base;
@@ -44,7 +47,32 @@ async function kill(signal) {
   const done = new Promise((resolve) => child.once('close', resolve)); child.kill(signal);
   await Promise.race([done, delay(3000)]); if (child.exitCode === null) child.kill('SIGKILL'); await done;
 }
-try {
+async function importImages() {
+  const { canvasId, turnId, attachments } = config;
+  const session = await (await api('/sessions', { canvasId })).json();
+  assert(session.sessionId.startsWith('durable:'));
+  const started = performance.now();
+  const response = await api('/chat', { canvasId, turnId, attachments, sessionId: session.sessionId,
+    scope: { kind: 'canvas', id: canvasId }, revisionBefore: 1, message: '把6张图片加到画布',
+    references: attachments.map(item => ({kind: 'asset', id: item.assetId})) });
+  const events = (await response.text()).trim().split('\n').map(line => JSON.parse(line));
+  const elapsed = performance.now() - started;
+  const end = events.at(-1);
+  assert.equal(end.type, 'turn_end', JSON.stringify(end));
+  assert.equal(end.error, null, JSON.stringify(end));
+  assert.equal(end.toolCalls.length, 1);
+  assert.equal(end.toolCalls[0].tool, 'canvas.assets.import');
+  assert.equal(end.change.createdNodeIds.length, 6);
+  assert.equal(end.change.revisionAfter, 2);
+  assert.equal(modelCalls, 0);
+  const history = await (await api('/history?canvasId=' + canvasId)).json();
+  assert.equal(history.turns.length, 1);
+  assert.equal(history.turns[0].reply, end.reply);
+  assert.equal((await backend('/assistant/runtime/turns/' + turnId)).value.data.open, false);
+  console.log(`6 PNG / one Go write / zero model requests / chat through turn_end ${elapsed.toFixed(1)} ms`);
+}
+
+async function runProbe() {
   const modelPort = await listen(provider);
   const reservation = createServer(); const port = await listen(reservation); await new Promise((resolve) => reservation.close(resolve));
   base = `http://127.0.0.1:${port}`;
@@ -58,8 +86,24 @@ try {
     await until(async () => { try { return (await fetch(base + '/health', { signal: AbortSignal.timeout(500) })).ok; } catch { return false; } });
   }
   await start();
-  const pending = api('/chat', { canvasId: config.canvasId, turnId: config.turnId, message: 'Create two video drafts and reference the existing node.', revisionBefore: 1 }).then((response) => response.text()).catch(() => null);
+  if (config.attachments) return importImages();
+  let progress;
+  const pending = api('/chat', { canvasId: config.canvasId, turnId: config.turnId, message: 'Create two video drafts and reference the existing node.', revisionBefore: 1 }).then(async response => {
+    let buffer = '';
+    for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
+      const lines = (buffer + chunk).split('\n');
+      buffer = lines.pop();
+      for (const line of lines) {
+        const event = JSON.parse(line);
+        if (event.canvasProgress) progress = event.canvasProgress;
+      }
+    }
+  }).catch(() => null);
   await until(() => modelCalls === 2);
+  await until(() => Boolean(progress));
+  assert.equal(progress.revisionAfter, 2);
+  assert.equal(progress.createdNodeIds.length, 2);
+  assert.equal(progress.operationIds, undefined);
   const active = await (await api('/history?canvasId=' + config.canvasId)).json();
   assert(active.active); assert.equal(active.active.turnId, config.turnId);
   assert.equal((await backend('/assistant/runtime/turns/' + config.turnId)).value.data.open, true);
@@ -71,6 +115,10 @@ try {
   let history;
   await until(async () => { history = await (await api('/history?canvasId=' + config.canvasId)).json(); return history.turns?.length === 1; });
   assert.equal(history.turns[0].turnId, config.turnId); assert.equal(history.turns[0].error, null);
+  const updates = history.turns[0].toolCalls.filter(call => call.tool === 'canvas.nodes.update');
+  assert.equal(updates.length, 1);
+  assert.equal(updates[0].isError, false, JSON.stringify(updates));
+  assert.equal(history.turns[0].change.updatedNodeIds.length, 2);
   assert.equal((await backend('/assistant/runtime/turns/' + config.turnId)).value.data.open, false);
   const before = modelCalls;
   await api('/history?canvasId=' + config.canvasId); assert.equal(modelCalls, before);
@@ -91,4 +139,6 @@ try {
   assert.equal(restored.sessionId, durableId); assert.equal(restored.turns.length, 1);
   assert.equal(modelCalls, before, 'activation must never run completed work again');
   fs.writeFileSync(path.join(config.directory, 'host-result.json'), JSON.stringify({ modelCalls, history, passed: true }));
-} finally { await kill('SIGTERM'); provider.closeAllConnections(); await new Promise((resolve) => provider.close(resolve)); }
+}
+try { await runProbe(); }
+finally { await kill('SIGTERM'); provider.closeAllConnections(); await new Promise((resolve) => provider.close(resolve)); }

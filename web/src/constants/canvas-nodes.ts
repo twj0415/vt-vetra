@@ -20,7 +20,7 @@ export const NODE_DEFAULT_SIZE = {
     [CanvasNodeType.Video]: { width: 720, height: 405, title: "视频" },
     [CanvasNodeType.Audio]: { width: 420, height: 240, title: "音频" },
     [CanvasNodeType.Frame]: { width: 760, height: 520, title: DEFAULT_NAMES.frame },
-    [CanvasNodeType.Markdown]: { width: 420, height: 320, title: "Markdown" },
+    [CanvasNodeType.Markdown]: { width: 420, height: 320, title: "文档" },
     [CanvasNodeType.Svg]: { width: 420, height: 320, title: "SVG" },
     [CanvasNodeType.Html]: { width: 520, height: 380, title: "HTML" },
     [CanvasNodeType.Panorama]: { width: 520, height: 300, title: "全景" },

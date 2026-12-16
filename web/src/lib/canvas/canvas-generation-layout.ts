@@ -1,5 +1,7 @@
 import { CanvasNodeType, type CanvasNodeData, type Position } from "@/types/canvas";
 import { canvasMediaNodeOrigin, canvasMediaNodeRole } from "@/lib/canvas/canvas-node-semantics";
+import { buildVisibleNodeIndex } from "./canvas-selection";
+import type { CanvasBounds } from "./canvas-viewport";
 
 type Size = {
     width: number;
@@ -65,45 +67,45 @@ export function imageGenerationChildPosition(rootPosition: Position, rootWidth: 
     };
 }
 
-export function findAvailableGenerationGroupPosition(nodes: CanvasNodeData[], preferred: Position, groupSize: Size): Position {
-    const down = resolveCollisions(nodes, preferred, groupSize, "down");
-    const right = resolveCollisions(nodes, preferred, groupSize, "right");
-    const downDistance = down.y - preferred.y;
-    const rightDistance = right.x - preferred.x;
-    return downDistance <= rightDistance ? down : right;
-}
+export const CANVAS_NODE_GAP = 72;
 
-/**
- * 菜单新建的节点默认放在视口中心；中心被占时就近挪到下方或右侧的空位。
- * 挪完后节点中心超出 visible 范围就留在中心：重叠总比新节点出现在视口外、用户找不到好。
- */
-export function findVisibleNodePosition(nodes: CanvasNodeData[], preferred: Position, size: Size, visible: { left: number; top: number; right: number; bottom: number }): Position {
-    const inView = (position: Position) => {
-        const x = position.x + size.width / 2, y = position.y + size.height / 2;
-        return x >= visible.left && x <= visible.right && y >= visible.top && y <= visible.bottom;
-    };
-    const distance = (position: Position) => Math.abs(position.x - preferred.x) + Math.abs(position.y - preferred.y);
-    return [resolveCollisions(nodes, preferred, size, "down"), resolveCollisions(nodes, preferred, size, "right")]
-        .filter(inView).sort((a, b) => distance(a) - distance(b))[0] ?? preferred;
-}
-
-// 分别沿下方和右侧求出最近空位，再选择移动距离更短的方向，避免生成组覆盖已有节点。
-function resolveCollisions(nodes: CanvasNodeData[], preferred: Position, groupSize: Size, direction: "down" | "right"): Position {
-    const candidate = { ...preferred };
-    for (let attempt = 0; attempt <= nodes.length; attempt += 1) {
-        const collisions = nodes.filter((node) => rectanglesOverlap(candidate, groupSize, node.position, node));
-        if (!collisions.length) return candidate;
-        if (direction === "down") candidate.y = Math.max(...collisions.map((node) => node.position.y + node.height + NODE_CLEARANCE));
-        else candidate.x = Math.max(...collisions.map((node) => node.position.x + node.width + NODE_CLEARANCE));
+// 跳到相交节点的边缘，再检查下一处。只查询可见对象，锁定节点仍占位。
+export function findAvailableGenerationGroupPosition(nodes: CanvasNodeData[], preferred: Position, size: Size, options: {
+    visible?: CanvasBounds;
+    side?: "left" | "right" | "any";
+    gap?: number;
+} = {}): Position {
+    if (!nodes.length) return preferred;
+    const index = buildVisibleNodeIndex(nodes);
+    const { visible, side, gap = NODE_CLEARANCE } = options;
+    const directions = side === "any" ? ["down", "right", "up", "left"] : side ? ["down", "up", side] : ["down", "right"];
+    let best = preferred;
+    let bestScore = Infinity;
+    for (const direction of directions) {
+        let { x, y } = preferred;
+        for (let pass = 0; pass <= nodes.length; pass++) {
+            const hits = index.query({ left: x - gap + 1e-7, top: y - gap + 1e-7, right: x + size.width + gap - 1e-7, bottom: y + size.height + gap - 1e-7 });
+            if (!hits.length) break;
+            for (const node of hits) {
+                if (direction === "down") y = Math.max(y, node.position.y + node.height + gap);
+                if (direction === "right") x = Math.max(x, node.position.x + node.width + gap);
+                if (direction === "up") y = Math.min(y, node.position.y - size.height - gap);
+                if (direction === "left") x = Math.min(x, node.position.x - size.width - gap);
+            }
+        }
+        const distance = Math.abs(x - preferred.x) + Math.abs(y - preferred.y);
+        if (!distance) return preferred;
+        const overflow = visible ? Math.max(0, visible.left - x) + Math.max(0, x + size.width - visible.right)
+            + Math.max(0, visible.top - y) + Math.max(0, y + size.height - visible.bottom) : 0;
+        const score = distance + 2 * overflow;
+        if (score < bestScore) {
+            bestScore = score;
+            best = { x, y };
+        }
     }
-    return candidate;
+    return best;
 }
 
-function rectanglesOverlap(firstPosition: Position, firstSize: Size, secondPosition: Position, secondSize: Size) {
-    return !(
-        firstPosition.x + firstSize.width + NODE_CLEARANCE <= secondPosition.x ||
-        firstPosition.x >= secondPosition.x + secondSize.width + NODE_CLEARANCE ||
-        firstPosition.y + firstSize.height + NODE_CLEARANCE <= secondPosition.y ||
-        firstPosition.y >= secondPosition.y + secondSize.height + NODE_CLEARANCE
-    );
+export function findVisibleNodePosition(nodes: CanvasNodeData[], preferred: Position, size: Size, visible?: CanvasBounds) {
+    return findAvailableGenerationGroupPosition(nodes, preferred, size, { visible, side: "any", gap: CANVAS_NODE_GAP });
 }

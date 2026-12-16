@@ -8,7 +8,7 @@ const (
 func BuiltinRegistry() *Registry {
 	registry, err := NewRegistry([]Descriptor{
 		{
-			Type: "text", Version: "1", Label: "文本", DefaultWidth: 340, DefaultHeight: 240,
+			Type: "text", Version: "1", Label: "文本", DefaultWidth: 420, DefaultHeight: 300,
 			Purpose:     "承载普通说明、创意草稿和单段提示词。",
 			GoodFor:     []string{"单个创意", "一次性提示词", "临时备注", "快速试验"},
 			NotIdealFor: []string{"多镜头脚本", "需要逐镜修改的内容", "需要镜头级资产关系的内容"},
@@ -22,10 +22,10 @@ func BuiltinRegistry() *Registry {
 		},
 		{
 			Type: "markdown", Version: "1", Label: "Markdown", DefaultWidth: 420, DefaultHeight: 320,
-			Purpose:     "承载面向人阅读的方案、脚本草稿和格式化文档。",
-			GoodFor:     []string{"创意方案", "脚本草稿", "交付文档", "需要排版的长文本"},
-			NotIdealFor: []string{"需要逐镜生成或审核的多镜头内容", "需要绑定媒体资产的结构化流程"},
-			Tradeoffs:   []string{"适合阅读和导出", "结构化程度低，不能替代可维护的分镜表"},
+			Purpose:     "按原有格式保存、阅读和编辑剧本、小说、策划案与分镜描述。",
+			GoodFor:     []string{"完整剧本", "自由格式的分镜描述", "策划案", "需要排版的长文本"},
+			NotIdealFor: []string{"直接生成视频或图片"},
+			Tradeoffs:   []string{"支持自由排版和导出", "素材关联按用户要求单独处理"},
 			InputKind:   "text", Connection: ConnectionPolicy{CanSource: true}, CanUpdate: true,
 			SummaryFields: []string{"content"}, DetailFields: []string{"content"},
 			PatchFields: editableNodeFields("metadata.content", "Markdown 正文", "Markdown 正文"),
@@ -36,7 +36,7 @@ func BuiltinRegistry() *Registry {
 		generatedMediaDescriptor("video", "3", "视频", 720, 405, "video", ConnectionPolicy{
 			CanSource: true, CanTarget: true, CanReference: true, AcceptedInputKinds: []string{"text", "image", "video", "audio"},
 		}),
-		generatedMediaDescriptor("audio", "3", "音频", 340, 120, "audio", ConnectionPolicy{
+		generatedMediaDescriptor("audio", "3", "音频", 420, 240, "audio", ConnectionPolicy{
 			CanSource: true, CanTarget: true, CanReference: true, MaxInputCount: 1, AcceptedInputKinds: []string{"text"},
 		}),
 		{
@@ -80,10 +80,10 @@ func BuiltinRegistry() *Registry {
 		},
 		{
 			Type: "script", Version: "1", Label: "分镜脚本", DefaultWidth: 920, DefaultHeight: 360,
-			Purpose:       "维护结构化的多镜头脚本，支持镜头级审查、修改和媒体关联。",
-			GoodFor:       []string{"多镜头规划", "镜头连续性", "逐镜审查和微调", "逐镜生成图片或视频", "需要他人接手维护的内容"},
-			NotIdealFor:   []string{"只有一个画面的快速试验", "一次性临时提示词", "仅需要阅读排版的普通文档"},
-			Tradeoffs:     []string{"前期录入成本高于文本节点", "但能保留镜头级结构、资产关系和后续维护能力"},
+			Purpose:       "维护已有画布中的分镜表。新剧本写入 Markdown 文档。",
+			GoodFor:       []string{"查看已有分镜", "编辑已有分镜表中的镜头和素材关联"},
+			NotIdealFor:   []string{"编写新剧本"},
+			Tradeoffs:     []string{"按旧表的镜头字段维护已有内容"},
 			Actions:       []string{"read_rows", "append_row", "update_row", "remove_row", "generate_storyboard"},
 			SummaryFields: []string{"storyboard"}, DetailFields: []string{"storyboard"}, ProjectionKind: "storyboard", ProjectionField: "storyboard",
 			CreateMetadata: func(string) map[string]any {

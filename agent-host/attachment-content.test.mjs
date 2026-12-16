@@ -20,6 +20,44 @@ test('already read original images reach the model once with usable crop paramet
   expect(content[1].text).toContain('可以直接分析，无需再次调用 media.inspect');
 });
 
+test('canvas reuses pixels across distinct targets, retaining same-name images with different identities', async () => {
+  const actions = [], requests = [];
+  const attachments = ['first', 'second', 'third'].map((nodeId, index) => ({ nodeId, name: 'same.jpg', kind: 'image', resourceId: index === 2 ? 'other' : 'shared' }));
+  const content = await attachmentContent({ canvasId: 'c', scope: { kind: 'canvas' }, attachments }, 'turn', async (method, route, { params }) => {
+    requests.push(params.nodeId);
+    return { result: { content: [image], source: { version: 'v' } } };
+  }, actions);
+  expect(requests).toEqual(['first', 'third']);
+  expect(content.filter(part => part.type === 'image')).toHaveLength(2);
+  expect(content.some(part => part.text?.includes('"nodeId":"second"'))).toBe(true);
+  expect(actions).toHaveLength(2);
+});
+
+test('creation keeps repeated image references with separate purposes in input order', async () => {
+  const attachments = [{ ...attachment, purpose: 'style' }, { ...attachment, purpose: 'subject' }];
+  const actions = [];
+  const content = await attachmentContent({ ...body, attachments }, 'turn', async () => ({
+    result: { content: [image], source: { version: 'v' } },
+  }), actions);
+  expect(content.filter(part => part.type === 'image')).toEqual([image, image]);
+  expect(actions).toHaveLength(2);
+});
+
+test('canvas image prefetch bounds concurrency, preserves input order and retries an unreadable resource', async () => {
+  let active = 0, peak = 0;
+  const ids = ['one', 'two', 'three', 'four', 'five', 'one', 'two'];
+  const attachments = ids.map((resourceId, i) => ({ nodeId: String(i), kind: 'image', resourceId }));
+  const content = await attachmentContent({ canvasId: 'c', scope: { kind: 'canvas' }, attachments }, 'turn', async (_method, _route, { params }) => {
+    peak = Math.max(peak, ++active);
+    await Bun.sleep(params.nodeId === '0' ? 10 : 1);
+    active--;
+    if (params.nodeId === '0') throw new Error('missing');
+    return { result: { content: [image], source: { version: 'v' } } };
+  });
+  expect(peak).toBe(4);
+  expect(metadata(content).map(item => item.inspectParams.nodeId)).toEqual(['1', '2', '3', '4', '5']);
+});
+
 test('metadata without pixels still requires an authorized read with the overview version', async () => {
   const calls = [];
   const content = await attachmentContent({ ...body, attachments: [{ kind: 'image', resourceId: 'generated' }] }, 'turn', async (method, route, request, signal, turnId) => {

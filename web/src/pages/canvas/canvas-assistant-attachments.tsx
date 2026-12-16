@@ -6,9 +6,21 @@ import { AssistantMessageAttachments } from "@/components/assistant/assistant-me
 import { assistantAttachmentFileKind } from "@/lib/assistant-attachment-files";
 import { attachmentRangeError } from "@/services/assistant-attachments";
 import type { AssistantAttachment } from "@/services/api/agent-assistant";
+import { CanvasReferenceShelf, type ReferenceItem } from "./canvas-assistant-references";
 
-export function CanvasAssistantAttachments({ attachments }: { attachments: AssistantAttachment[] }) {
-    return <AssistantMessageAttachments attachments={attachments} showPurpose />;
+export function CanvasAssistantAttachments({ attachments, selection }: { attachments: AssistantAttachment[]; selection: ReferenceItem[] }) {
+    if (!attachments.length) return <CanvasReferenceShelf items={selection} />;
+    return <AssistantMessageAttachments attachments={attachments} showPurpose renderTriggers={select => {
+        const files = attachments.map((item, index) => {
+            const preview = <AttachmentPreview attachment={item} compact />;
+            return {
+                key: `attachment:${index}`, title: item.name, kind: item.kind, preview,
+                chip: <button type="button" className="canvas-ref-chip canvas-ref-trigger" title={item.name}
+                    aria-label={`查看附件 ${item.name}`} onClick={() => select(index)}>{preview}<span className="canvas-ref-title">{item.name}</span></button>,
+            };
+        });
+        return <CanvasReferenceShelf items={[...selection, ...files]} />;
+    }} />;
 }
 
 export type CanvasAssistantInputAttachment = { id: string } & (
@@ -76,12 +88,20 @@ function CanvasAssistantInputAttachmentCard({ item, progress, disabled, onChange
         onRemove={() => onRemove(item.id)} removeDisabled={disabled} />;
 }
 
-export function CanvasAssistantInputAttachments({ items, progress, ...actions }: AttachmentActions & {
+export function CanvasAssistantInputAttachments({ items, progress, selection, ...actions }: AttachmentActions & {
     items: CanvasAssistantInputAttachment[];
+    selection: ReferenceItem[];
     progress: ReadonlyMap<string, number>;
 }) {
-    if (!items.length) return null;
-    return <div className="canvas-assistant-attachments assistant-attachments-compact canvas-assistant-composer-attachments thin-scrollbar" role="group" aria-label="参考附件" data-canvas-wheel-scroll>
-        {items.map(item => <CanvasAssistantInputAttachmentCard key={item.id} item={item} progress={progress.get(item.id)} {...actions} />)}
-    </div>;
+    const files = items.map((item): ReferenceItem => {
+        const kind = item.status === "ready" ? item.attachment.kind : assistantAttachmentFileKind(item.file) || "file";
+        const Icon = attachmentIcons[kind];
+        return {
+            key: `attachment:${item.id}`, title: item.status === "ready" ? item.attachment.name : item.file.name, kind,
+            preview: item.status === "ready" ? <AttachmentPreview attachment={item.attachment} compact /> : <Icon size={16} aria-hidden />,
+            issue: item.status === "failed" ? "上传失败" : item.status === "uploading" ? "正在上传" : attachmentRangeError(item.attachment) || undefined,
+            chip: <CanvasAssistantInputAttachmentCard item={item} progress={progress.get(item.id)} {...actions} />,
+        };
+    });
+    return <CanvasReferenceShelf editing items={[...selection, ...files]} />;
 }

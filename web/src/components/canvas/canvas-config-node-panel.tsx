@@ -6,11 +6,13 @@ import { ChevronDown, Dice5, Image as ImageIcon, LoaderCircle, MessageSquare, Mu
 import { Switch } from "@/components/ui/base/switch";
 import { isSeedance25Model } from "@/lib/model-capabilities";
 import { isH3Model, h3VideoOperation } from "@/lib/h3-video";
+import { GenerationParameterFields } from "@/components/generation-parameter-fields";
 import { CanvasH3Controls, CanvasH3UnsupportedFrames } from "./canvas-h3-controls";
 import { resolveVideoOperation } from "@/lib/model-selection";
 
 import {
     modelOptionName,
+    resolveModelRequestConfig,
     normalizeRunningHubCapability,
     useEffectiveConfig,
     type RunningHubCapability,
@@ -246,7 +248,7 @@ export function CanvasConfigNodePanel({ node, isRunning, inputSummary, onConfigC
 
             {mode === "video" && !simpleMode ? (
                 <div className="cursor-default" data-canvas-no-zoom onMouseDown={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()}>
-                    {workflowProvider === "model" && (isSeedance25Model(modelOptionName(config.model)) || isH3Model(config.model)) ? (
+                    {workflowProvider === "model" && resolveModelRequestConfig(config, config.model).interfaceType !== "metaso-video" && (isSeedance25Model(modelOptionName(config.model)) || isH3Model(config.model)) ? (
                         <Select
                             aria-label="视频生成模式"
                             className="w-full"
@@ -362,6 +364,7 @@ export function CanvasConfigNodePanel({ node, isRunning, inputSummary, onConfigC
                 </div>
             )}
 
+            {workflowProvider === "model" && <GenerationParameterFields collapsed config={config} onChange={generationParameters => onConfigChange(node.id, { generationParameters })} />}
             {dynamicWorkflowFields.length ? <WorkflowParameterControls fields={dynamicWorkflowFields} node={node} theme={theme} onConfigChange={onConfigChange} /> : null}
 
             {capabilityError ? (

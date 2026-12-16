@@ -1,10 +1,13 @@
 Vetra
 Copyright (C) 2026 Vetra contributors
 
-Vetra-authored material and inherited MIT-licensed material are distributed
-under the terms in LICENSE. Material the Vetra copyright holder previously
-published under other names or terms is relicensed by that holder under the
-same MIT License.
+The Vetra Personal Use License in LICENSE covers Vetra's original material
+in this version to the extent the rights holders may license it on those
+terms. Personal use only. Commercial use is prohibited.
+
+Prior MIT grants remain in effect, including those for material previously
+relicensed by the Vetra copyright holder under MIT. LICENSE preserves the
+MIT copyright and permission notice for that material and upstream MIT code.
 
 Project scope
 -------------

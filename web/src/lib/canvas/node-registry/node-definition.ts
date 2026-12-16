@@ -7,6 +7,14 @@ import type { PluginCanvasNodeContribution } from "@/lib/plugins/plugin-types";
 /** 作为上游输入被容量校验计数时归入的类别 */
 export type CanvasNodeInputKind = "image" | "video" | "audio" | "text" | "table_data";
 
+export type NodeOpenAction = "reader" | "text" | "script" | "drawing" | "media" | "focus" | "viewer" | "generator" | "group";
+
+export type NodeInteraction = {
+    open: NodeOpenAction;
+    label: string;
+    doubleClick?: "inline" | "focus";
+};
+
 /**
  * 节点定义——注册表的基本单元。
  *
@@ -15,6 +23,7 @@ export type CanvasNodeInputKind = "image" | "video" | "audio" | "text" | "table_
  */
 export type CanvasNodeDefinition = {
     type: CanvasNodeTypeId;
+    interaction?: NodeInteraction;
     /** UI 短标签——创建菜单等处显示，如「文本」 */
     label: string;
     /** 列表/搜索标签，缺省派生为 `${label}节点` */
@@ -62,6 +71,7 @@ export type CanvasNodeDefinition = {
 export function canvasNodeDefinitionFromPlugin(pluginId: string, contribution: PluginCanvasNodeContribution): CanvasNodeDefinition {
     return {
         type: contribution.id,
+        interaction: { open: "viewer", label: "查看详情" },
         label: contribution.label,
         icon: null,
         defaultTitle: contribution.defaultTitle,

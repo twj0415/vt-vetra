@@ -2,6 +2,7 @@ package operations
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 
 	"infinite-canvas/backend/internal/canvas"
@@ -51,14 +52,18 @@ func storyboardTargetSchema(field string, itemSchema map[string]any, required []
 }
 
 func storyboardRowsAppendSchema() json.RawMessage {
-	return storyboardTargetSchema("rows", map[string]any{
+	return storyboardTargetSchema("rows", storyboardDraftsSchema(), []string{"rows"})
+}
+
+func storyboardDraftsSchema() map[string]any {
+	return map[string]any{
 		"type": "array", "minItems": 1, "maxItems": 32,
 		"items": map[string]any{
 			"type":        "object",
 			"properties":  storyboardRowFieldSchemas,
 			"description": "行 ID 与镜号由服务端分配（镜号从现有行数 +1 递增）",
 		},
-	}, []string{"rows"})
+	}
 }
 
 func storyboardRowUpdateSchema() json.RawMessage {
@@ -208,7 +213,7 @@ func opStoryboardRowRemove(ctx *Context, params json.RawMessage) (any, error) {
 		}
 		keys := []string{"node.identity:" + args.NodeID, "storyboard.order:" + args.NodeID}
 		for _, id := range args.RowIDs {
-			keys = append(keys, "storyboard.exists:"+args.NodeID+":"+id, "storyboard.edges:"+args.NodeID+":"+id)
+			keys = append(keys, "storyboard.row:"+args.NodeID+":"+id, "storyboard.edges:"+args.NodeID+":"+id)
 		}
 		writeRevision, err = checkCanvasWriteRevision(args.ExpectedRevision, previous, args.WriteBaselines, keys, map[string]any{"nodeId": args.NodeID, "rowIds": args.RowIDs})
 		if err != nil {
@@ -217,6 +222,16 @@ func opStoryboardRowRemove(ctx *Context, params json.RawMessage) (any, error) {
 	}
 	if len(args.WriteBaselines) > 0 && ctx.WriteBaselineKeys == nil {
 		return nil, Conflict("revision_conflict", "分镜删除缺少原值基线，请重新读取画布", map[string]any{"nodeId": args.NodeID})
+	}
+	timeline, _ := previous["timeline"].(map[string]any)
+	clips, _ := timeline["clips"].([]any)
+	for _, raw := range clips {
+		clip, _ := raw.(map[string]any)
+		source, _ := clip["dialogueSource"].(map[string]any)
+		rowID, _ := source["rowId"].(string)
+		if source["scriptNodeId"] == args.NodeID && slices.Contains(args.RowIDs, rowID) {
+			return nil, PreconditionFailed("node_in_use", "时间线正在引用这行分镜的台词，请先解除引用", nil)
+		}
 	}
 	_, remaining, err := ctx.Domain.RemoveUserCanvasStoryboardRows(ctx.UserID, args.CanvasID, args.NodeID, args.RowIDs, writeRevision)
 	if err != nil {

@@ -18,6 +18,23 @@ func TestUnifiedWorkspaceStillRejectsUnreleasedNodeCreation(t *testing.T) {
 	}
 }
 
+func TestPlainGroupNeedsMembersInTheSavedDocument(t *testing.T) {
+	before := []byte(`{"nodes":[{"id":"a","type":"image"}]}`)
+	group := `{"id":"g","type":"frame","metadata":{"frame":{"collapsed":false,"expandedWidth":960,"expandedHeight":600}}}`
+	if err := Validate(before, []byte(`{"nodes":[`+group+`,{"id":"a","type":"image","parentId":"g"},{"id":"b","type":"text","parentId":"g"}]}`)); err != nil {
+		t.Fatal(err)
+	}
+	for _, raw := range []string{
+		`{"nodes":[` + group + `]}`,
+		`{"nodes":[` + group + `,{"id":"a","type":"image","parentId":"other"}]}`,
+		`{"nodes":[{"id":"g","type":"frame","metadata":{"workflowKind":"other","frame":{}}},{"id":"a","type":"image","parentId":"g"}]}`,
+	} {
+		if err := Validate(before, []byte(raw)); err == nil {
+			t.Fatalf("accepted standalone or unsupported frame: %s", raw)
+		}
+	}
+}
+
 func TestNodesRejectsAmbiguousTaskTargets(t *testing.T) {
 	for _, raw := range []string{`null`, `[]`, `{"nodes":{}}`, `{"nodes":[null]}`, `{"nodes":[{"id":" "}]}`, `{"nodes":[{"id":"same"},{"id":"same"}]}`} {
 		if _, err := Nodes([]byte(raw)); err == nil {

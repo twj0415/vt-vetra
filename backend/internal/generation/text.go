@@ -742,6 +742,10 @@ func CloneStringAnyMap(value map[string]interface{}) map[string]interface{} {
 }
 
 func RunTextTask(ctx context.Context, input Input) (map[string]interface{}, error) {
+	if input.Config.InterfaceType == "metaso-h3-ir" {
+		ctx = EnsureOfficialProtocolAdapter(ctx, input.Config.InterfaceType)
+		return RunDeclarativeProtocolTask(ctx, input)
+	}
 	if _, ok := DeclarativeProtocolAdapterForContext(ctx, input.Config.InterfaceType); ok {
 		return RunDeclarativeProtocolTask(ctx, input)
 	}

@@ -44,6 +44,12 @@ test("video options snap to the model's ratios, resolutions and durations", () =
     expect(applyVideoProposalOptions(video, { aspectRatio: "9:16", quality: "max", seconds: 8 }).options).toEqual({ size: "9:16", vquality: "1080p", videoSeconds: "10" });
     expect(applyVideoProposalOptions(video, { quality: "standard" }).options).toEqual({ vquality: "720p" });
     expect(applyVideoProposalOptions(video, { aspectRatio: "21:9" }).skipped).toEqual(["比例 21:9"]);
+    video.resolutions = ["768P", "2K"];
+    video.maxDurationByResolution = { "2K": 15 };
+    video.duration = { selection: "range", min: 4, max: 30, step: 1, default: 6 };
+    expect(applyVideoProposalOptions(video, { seconds: 30 }, "2K").options.videoSeconds).toBe("15");
+    expect(applyVideoProposalOptions(video, { quality: "max", seconds: 30 }, "768P").options).toEqual({ vquality: "2K", videoSeconds: "15" });
+    expect(applyVideoProposalOptions(video, { seconds: 30 }, "768P").options.videoSeconds).toBe("30");
 });
 
 test("labels and feedback describe the change plainly", () => {

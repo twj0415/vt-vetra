@@ -161,6 +161,19 @@ async function waitForEnsureHit() {
     expect(ensureHits).toBeGreaterThanOrEqual(1);
 }
 
+test("批量保存中切换用户会终止后续节点写入", async () => {
+    gateEnsure = true;
+    const save = page.getByRole("button", { name: "save-selection" });
+    await save.click();
+    await waitForEnsureHit();
+    await switchABA();
+    await fetch(new URL("/harness/release-ensure", server.url), { method: "POST" });
+    await page.waitForFunction(() => !Array.from(document.querySelectorAll("button")).find((item) => item.textContent === "save-selection")?.disabled);
+    expect(ensureHits).toBe(1);
+    expect(writesAfterSwitch).toBe(0);
+    expect(await page.getByTestId("node-asset").textContent()).toBe("none");
+}, 15_000);
+
 test("delayed category success after A→B→A does not write assetId or toast the replacement generation", async () => {
     gateEnsure = true;
     await page.getByRole("button", { name: "set-category" }).click();

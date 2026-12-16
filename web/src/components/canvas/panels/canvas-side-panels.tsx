@@ -110,7 +110,7 @@ export const CanvasSidePanels = memo(function CanvasSidePanels({ panel, onPanelC
             onWheel={(event) => event.stopPropagation()}
             onKeyDown={handleKeyDown}
         >
-            <div className="canvas-side-rail" role="group" aria-label="画布面板">
+            <div className="canvas-side-rail" role="group" aria-label="画布面板" {...{ [CANVAS_OCCLUDER_ATTRIBUTE]: "rail" }}>
                 {/* 顶部是品牌 logo（点击回主页），下面是图标带文字：节点 / 素材库 / 任务 / 日志 / 版本。 */}
                 <Tooltip title="回到主页" placement="right">
                     <Link to={ROUTES.home} className="canvas-side-rail-brand" aria-label="回到主页">

@@ -1,7 +1,7 @@
 import { fetchBackendOrExternal } from "@/services/api/backend-fetch";
 import { NODE_DEFAULT_SIZE } from "@/constants/canvas-nodes";
 import { seedanceOutputWarning } from "@/lib/seedance-output-warning";
-import { fitNodeSize, nodeSizeFromRatio, VIDEO_NODE_MAX_SIZE } from "@/lib/canvas/canvas-node-size";
+import { fitNodeSize, hasFixedMediaSize, nodeSizeFromRatio } from "@/lib/canvas/canvas-node-size";
 import { compositeEmotionImage } from "@/lib/canvas/canvas-emotion";
 import { storeGeneratedAudio } from "@/services/api/audio";
 import { storeGeneratedVideo } from "@/services/api/video";
@@ -183,14 +183,14 @@ async function buildGenerationTaskNodeMedia(node: CanvasNodeData, task: Generati
                 ? { url: await mediaIO.resolveImageUrl(reuseImageKey, imageSource), storageKey: reuseImageKey, width: image?.width || 1024, height: image?.height || 1024, bytes: image?.bytes || 0, mimeType: image?.mimeType || "image/png" }
                 : await mediaIO.uploadImage(resultDataUrl);
         const imageConfig = NODE_DEFAULT_SIZE[CanvasNodeType.Image];
-        const requestedImageSize = nodeSizeFromRatio(node.metadata?.size || "auto", imageConfig.width, imageConfig.height);
-        const imageSizeBounds = requestedImageSize || { width: node.width || imageConfig.width, height: node.height || imageConfig.height };
+        const requestedImageSize = nodeSizeFromRatio(node.metadata?.size || "auto");
         const hasReportedImageSize = Boolean(image?.width && image.width > 0 && image.height && image.height > 0);
         const resultWidth = reuseImageKey && !hasReportedImageSize && requestedImageSize ? requestedImageSize.width : uploaded.width;
         const resultHeight = reuseImageKey && !hasReportedImageSize && requestedImageSize ? requestedImageSize.height : uploaded.height;
         const normalizedImage = resultWidth === uploaded.width && resultHeight === uploaded.height ? uploaded : { ...uploaded, width: resultWidth, height: resultHeight };
-        const imageSize =
-            node.metadata?.generationType === "edit" && !requestedImageSize ? { width: node.width || imageConfig.width, height: node.height || imageConfig.height } : fitNodeSize(resultWidth, resultHeight, imageSizeBounds.width, imageSizeBounds.height);
+        const imageSize = hasFixedMediaSize(node) || (node.metadata?.generationType === "edit" && !requestedImageSize)
+            ? { width: node.width || imageConfig.width, height: node.height || imageConfig.height }
+            : fitNodeSize(resultWidth, resultHeight);
         return {
             ...node,
             type: CanvasNodeType.Image,
@@ -216,8 +216,8 @@ async function buildGenerationTaskNodeMedia(node: CanvasNodeData, task: Generati
                   mimeType: result.video?.mimeType || "video/mp4",
               }
             : await mediaIO.storeGeneratedVideo({ url: videoSource, mimeType: result.video?.mimeType || "video/mp4" });
-        const videoSize = fitNodeSize(video.width || node.width || VIDEO_NODE_MAX_SIZE.width, video.height || node.height || VIDEO_NODE_MAX_SIZE.height, VIDEO_NODE_MAX_SIZE.width, VIDEO_NODE_MAX_SIZE.height);
-        const geometry = node.metadata?.locked
+        const videoSize = video.width && video.height ? fitNodeSize(video.width, video.height) : node;
+        const geometry = hasFixedMediaSize(node)
             ? {}
             : {
                   width: videoSize.width,

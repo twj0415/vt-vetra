@@ -11,6 +11,7 @@ import { AssistantModelPicker } from "./assistant-model-picker";
 import { ASSISTANT_EDITOR_CLASS_NAME, AssistantComposerFooter, AssistantComposerInput, AssistantComposerSurface } from "./assistant-composer-surface";
 import { AssistantPromptHints } from "./assistant-prompt-hints";
 import { AssistantContextUsageIndicator } from "./assistant-context-usage";
+import { AssistantStatusBanner, type AssistantNotice } from "./assistant-status-banner";
 import type { AssistantContextUsage } from "@/services/api/agent-assistant";
 import "./assistant-composer.css";
 
@@ -55,9 +56,9 @@ type Props = {
     mentionExcludeKinds?: CanvasResourceReference["kind"][];
     mentionQuickActions?: boolean;
     skillsLabel?: string;
-    selectedCount: number;
-    selectionAttached: boolean;
-    onDetachSelection: () => void;
+    selectedCount?: number;
+    selectionAttached?: boolean;
+    onDetachSelection?: () => void;
     modelBusy?: boolean;
     canSupplement?: boolean;
     supplementBusy?: boolean;
@@ -74,6 +75,8 @@ type Props = {
     inputContent?: React.ReactNode;
     inputOverlayContent?: React.ReactNode;
     headerContent?: React.ReactNode;
+    notice?: AssistantNotice | null;
+    feedback?: AssistantNotice | null;
     parameterContent?: React.ReactNode;
     actionLabel?: string;
     placeholder?: string;
@@ -130,7 +133,7 @@ export function AssistantComposer({
     mentionExcludeKinds,
     mentionQuickActions = false,
     skillsLabel = "选择技能",
-    selectedCount,
+    selectedCount = 0,
     selectionAttached,
     onDetachSelection,
     modelBusy,
@@ -149,6 +152,8 @@ export function AssistantComposer({
     inputContent,
     inputOverlayContent,
     headerContent,
+    notice,
+    feedback,
     parameterContent,
     actionLabel,
     placeholder,
@@ -199,7 +204,9 @@ export function AssistantComposer({
         </Popover> : onOpenSkills ? <Tooltip classNames={COMPOSER_TOOLTIP} title={skillsLabel}><Button ref={skillsButton} type="text" size="small" className={skillsText ? "canvas-assistant-material-labeled" : undefined} aria-label={skillsLabel} disabled={disabled} icon={<LibraryBig size={16} aria-hidden />} onClick={onOpenSkills}>{skillsText}</Button></Tooltip> : null}
     </div>;
 
-    return (
+    return (<>
+        <AssistantStatusBanner notice={notice} feedback={feedback} />
+        {headerContent}
         <AssistantComposerSurface layout={layout} dragging={dragging}
             onDragEnter={event => { if (onFiles && !disabled && event.dataTransfer.types.includes("Files")) { event.preventDefault(); event.stopPropagation(); dragDepth.current += 1; setDragging(true); } }}
             onDragOver={event => { if (onFiles && !disabled && event.dataTransfer.types.includes("Files")) { event.preventDefault(); event.stopPropagation(); event.dataTransfer.dropEffect = "copy"; } }}
@@ -218,7 +225,6 @@ export function AssistantComposer({
                     </span>
             </div> : null}
 
-            {headerContent}
             {inputContent}
 
             <AssistantComposerInput height={height} overlay={inputOverlayContent}>
@@ -280,5 +286,5 @@ export function AssistantComposer({
                 ))}
                 </>} />
         </AssistantComposerSurface>
-    );
+    </>);
 }

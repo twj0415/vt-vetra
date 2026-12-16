@@ -17,7 +17,7 @@ import { buildVideoOperationPrompt } from "@/lib/prompts";
 import { backendProviderConfig, logicalModelIDForConfig } from "@/services/api/generation-task";
 
 import { createGenerationTask, formatTaskLog, listGenerationTasks, listTaskLogs, queryFailedGenerationProviderTask, queryGenerationTask, recoverGenerationTaskDelivery, retryGenerationTask, type CreateTaskInput, type GenerationTask, type TaskLog } from "@/services/api/task-center";
-import { ownedResourceIdFromMediaRef } from "@/services/api/resources";
+import { ownedResourceIdFromMediaRef, resourceFileUrl, resourceIdFromStorageKey } from "@/services/api/resources";
 import { syncGenerationTaskToCanvasStore } from "@/lib/canvas/canvas-generation-task-sync";
 import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
 import { resolveModelRequestConfig, useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
@@ -593,6 +593,7 @@ export default function TasksPage() {
                             <InfoItem label="任务类型" value={formatTaskKind(detailTask)} />
                             <InfoItem label="模型" value={formatModelName(effectiveConfig, detailTask)} />
                             <InfoItem label="尝试次数" value={`第 ${detailTask.attempts || 1} 次`} />
+                            {detailTask.providerRequestId && <InfoItem label="上游任务 ID" value={detailTask.providerRequestId} wrap />}
                             <InfoItem label="创建时间" value={formatDate(detailTask.createdAt)} />
                             <InfoItem label="开始时间" value={formatDate(detailTask.startedAt)} />
                             <InfoItem label="完成时间" value={formatDate(detailTask.completedAt)} />
@@ -647,6 +648,11 @@ export default function TasksPage() {
 }
 
 function TaskResultMedia({ value, taskType }: { value?: string; taskType: string }) {
+    const result = parseTaskInput(value);
+    const tailFrame = asRecord(result?.tailFrame);
+    const resourceId = resourceIdFromStorageKey(String(tailFrame.storageKey || ""));
+    const frameUrl = resourceId ? resourceFileUrl(resourceId) : String(tailFrame.dataUrl || tailFrame.url || "");
+    const { fileId, seed } = asRecord(result?.usage);
     const urls = resultMediaUrls(value);
     if (!urls.length) return null;
     return (
@@ -668,6 +674,14 @@ function TaskResultMedia({ value, taskType }: { value?: string; taskType: string
                     );
                 })}
             </div>
+            {frameUrl && <div className="mt-2 max-w-52">
+                <Typography.Text strong>视频尾帧</Typography.Text>
+                <MediaPreview src={frameUrl} kind="image" alt="视频尾帧" className="task-result-media" />
+            </div>}
+            {typeof result?.tailFrameError === "string" && <p>{result.tailFrameError}</p>}
+            {typeof result?.resultPrompt === "string" && <DetailBlock title="最终提示词" value={result.resultPrompt} tall />}
+            {Boolean(fileId) && <Typography.Text copyable={{ text: String(fileId) }}>秘塔文件 ID {String(fileId)}</Typography.Text>}
+            {typeof seed === "number" && <div><Typography.Text copyable={{ text: String(seed) }}>随机种子 {seed}</Typography.Text></div>}
         </div>
     );
 }
@@ -682,6 +696,7 @@ function resultMediaUrls(value?: string) {
     }
     const urls: string[] = [];
     const visit = (item: unknown, key = "") => {
+        if (key === "tailFrame" || key === "resultPrompt") return;
         if (typeof item === "string") {
             const isInlineMedia = /^(data:image\/|data:video\/)/.test(item);
             const isMediaPath = /\.(png|jpe?g|webp|gif|avif|mp4|webm|mov)(?:$|\?)/i.test(item);

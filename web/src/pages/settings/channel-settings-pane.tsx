@@ -4,7 +4,10 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } fro
 
 import { validateChannelHeaders } from "@/components/channel-headers-editor";
 import { WorkspaceState } from "@/components/layout/workspace-state";
-import { mergeFetchedChannelModelProfiles } from "@/lib/channel-model-catalog";
+import { mergeFetchedChannelModelProfiles, refreshModelCapabilities } from "@/lib/channel-model-catalog";
+import { MetasoAccount } from "./metaso-account";
+import { fetchPluginProviderCatalog } from "@/services/api/plugin-catalog";
+import type { ModelProtocolDefinition } from "@/lib/model-protocols";
 import { seedancePortraitModel } from "@/lib/seedance-portrait";
 import { fetchChannelModels, type ChannelModelFetchResult } from "@/services/api/image";
 import { channelHasGenerationCredential, filterModelsByCapability, modelOptionsFromChannels, useConfigStore, type AiConfig, type ModelChannel } from "@/stores/use-config-store";
@@ -13,7 +16,7 @@ import { ModelServiceEditor } from "./model-service-editor";
 import "./settings-channels.css";
 import { currentModelConnectionReceipt, useModelConnectionTests } from "@/stores/use-model-connection-tests";
 import { ModelLogo } from "@/components/model-logo";
-import { MODEL_SERVICE_PRESETS, channelAllowsEmptyAPIKey, servicePresetFor } from "@/lib/model-service-presets";
+import { MODEL_SERVICE_PRESETS, channelAllowsEmptyAPIKey, serviceModelProfile, servicePresetFor } from "@/lib/model-service-presets";
 import { commitModelConfig, flushModelConfig, getModelConfigPersistenceState, subscribeModelConfigPersistence, type ModelConfigPersistenceState } from "@/services/model-config-repository";
 import { createChannelCatalogRequests } from "@/services/channel-catalog-requests";
 import { getTransportFailureKind } from "@/services/api/request";
@@ -124,7 +127,7 @@ export function ChannelSettingsPane({ onOpenModels, onOpenRunningHub, requestedC
         setChannelLoading(channel.id, true);
         const request = requests.current.start(channel.id);
         try {
-            const result = await fetchChannelModels(channel, true, request.signal);
+            const [result, protocols] = await Promise.all([fetchChannelModels(channel, true, request.signal), fetchPluginProviderCatalog("user.custom-channel")]);
             if (!requests.current.current(channel.id, request)) return;
             if (!result.models.length) {
                 message.warning(`${channel.name || "当前渠道"}未返回模型，已保留现有手工模型`);
@@ -137,7 +140,7 @@ export function ChannelSettingsPane({ onOpenModels, onOpenRunningHub, requestedC
                 return;
             }
             updateChannels(
-                latestConfig.channels.map((item) => (item.id === channel.id ? applyFetchedChannelModelCatalog(item, result) : item)),
+                latestConfig.channels.map((item) => (item.id === channel.id ? applyFetchedChannelModelCatalog(item, result, protocols) : item)),
                 latestConfig,
             );
             await flushModelConfig();
@@ -217,6 +220,7 @@ export function ChannelSettingsPane({ onOpenModels, onOpenRunningHub, requestedC
                                         <ChannelStatus channel={channel} persistence={persistence} />
                                     </div>
                                     <div className="settings-channel-detail-actions">
+                                    {servicePresetFor(channel) === "metaso" && <MetasoAccount channel={channel} />}
                                     <Button
                                         size="small"
                                         icon={<RefreshCw className="size-3.5" />}
@@ -279,8 +283,8 @@ export function ChannelSettingsPane({ onOpenModels, onOpenRunningHub, requestedC
     );
 }
 
-export function applyFetchedChannelModelCatalog(channel: ModelChannel, result: ChannelModelFetchResult): ModelChannel {
-    const profiles = mergeFetchedChannelModelProfiles(channel, result.catalog);
+export function applyFetchedChannelModelCatalog(channel: ModelChannel, result: ChannelModelFetchResult, protocols?: ModelProtocolDefinition[]): ModelChannel {
+    const profiles = protocols ? result.catalog.map(item => serviceModelProfile(channel, item, protocols)) : mergeFetchedChannelModelProfiles(channel, result.catalog);
     const existing = new Map((channel.modelProfiles || []).map((profile) => [profile.model, profile]));
     // Refresh updates the catalog without silently enabling new models or removing manual ones.
     return {
@@ -288,8 +292,11 @@ export function applyFetchedChannelModelCatalog(channel: ModelChannel, result: C
         models: channel.models,
         modelProfiles: profiles.map((profile) => {
             const previous = existing.get(profile.model);
-            if (!previous) return profile;
-            return seedancePortraitModel(profile.model) ? { ...previous, videoPricing: profile.videoPricing ?? null } : previous;
+            if (!previous?.protocol || (protocols && profile.protocol && previous.protocol !== profile.protocol)) return profile;
+            const provider = protocols?.find(p => p.value === previous.protocol);
+            const item = result.catalog.find(entry => entry.id === profile.model);
+            const updated = provider ? refreshModelCapabilities(previous, provider, item) : previous;
+            return seedancePortraitModel(profile.model) ? { ...updated, videoPricing: item?.videoPricing ?? null } : updated;
         }).concat((channel.modelProfiles || []).filter((profile) => !profiles.some((item) => item.model === profile.model))
             .map((profile) => seedancePortraitModel(profile.model) ? { ...profile, videoPricing: null } : profile)),
     };

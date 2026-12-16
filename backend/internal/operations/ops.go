@@ -22,6 +22,8 @@ func RegisterDefaultOps(r *Registry) {
 	registerCreationChatOps(r)
 	registerCanvasEditOps(r)
 	registerCanvasNodeBindAsset(r)
+	registerCanvasStoryboardGroup(r)
+	registerCanvasBatchActions(r)
 	registerModelCatalogOp(r)
 	registerMediaOps(r)
 	registerDocumentOp(r)
@@ -48,7 +50,14 @@ func RegisterDefaultOps(r *Registry) {
 		Handler: opCanvasNodeUpdate})
 	creatableTypes, _ := json.Marshal(canvas.CreatableAgentNodeTypes())
 	r.Register(Op{ReplaySafe: true, AssistantCanvas: true, ID: "canvas.nodes.create", Summary: "在画布上批量创建节点（整批校验，带 revision CAS）；回执给出每个节点的实际位置和尺寸", Scope: ScopeCanvas,
-		Params:  json.RawMessage(fmt.Sprintf(`{"type":"object","properties":{"canvasId":{"type":"string"},"expectedRevision":{"type":"integer"},"writeBaselines":{"type":"object","additionalProperties":{"type":"string"}},"nodes":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"object","properties":{"title":{"type":"string"},"type":{"type":"string","enum":%s,"description":"排版剧本或分镜内容用 markdown，纯文本用 text。专用分镜脚本节点目前只支持编辑已有节点。"},"prompt":{"type":"string"},"position":{"type":"object","description":"可选；节点左上角的画布坐标，与 canvas.get 里节点的 position 同一坐标系。不填时排在现有节点右侧","properties":{"x":{"type":"number"},"y":{"type":"number"}},"required":["x","y"],"additionalProperties":false}},"required":["title","type"]}}},"required":["canvasId","nodes","expectedRevision"]}`, creatableTypes)),
+		Params: json.RawMessage(fmt.Sprintf(`{"type":"object","properties":{
+			"canvasId":{"type":"string"},"expectedRevision":{"type":"integer"},"writeBaselines":{"type":"object","additionalProperties":{"type":"string"}},
+			"anchorNodeIds":{"type":"array","items":{"type":"string"},"maxItems":64,"description":"本批关联的已有节点或组 ID，程序在附近自动排布。"},
+			"nodes":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"object","properties":{
+				"title":{"type":"string"},"type":{"type":"string","enum":%s,"description":"剧本、小说、策划案和分镜描述使用 markdown，纯文本用 text。"},
+				"prompt":{"type":"string"},"size":{"type":"string","maxLength":32,"description":"图片或视频的目标宽高比，如 9:16。未指定则省略。"},
+				"position":{"type":"object","description":"仅当用户指定左上角的绝对画布坐标时填写。默认就近自动排布。","properties":{"x":{"type":"number"},"y":{"type":"number"}},"required":["x","y"],"additionalProperties":false}
+			},"required":["title","type"]}}},"required":["canvasId","nodes","expectedRevision"]}`, creatableTypes)),
 		Handler: opCanvasNodesCreate})
 	r.Register(Op{ReplaySafe: true, AssistantCanvas: true, ID: "canvas.edge.create", Summary: "连接两个节点（重复连接幂等返回）", Scope: ScopeCanvas,
 		Params:  json.RawMessage(`{"type":"object","properties":{"canvasId":{"type":"string"},"fromNodeId":{"type":"string"},"toNodeId":{"type":"string"},"expectedRevision":{"type":"integer"},"writeBaselines":{"type":"object","additionalProperties":{"type":"string"}}},"required":["canvasId","fromNodeId","toNodeId","expectedRevision"]}`),
@@ -444,7 +453,7 @@ func opCanvasNodeUpdate(ctx *Context, params json.RawMessage) (any, error) {
 			}
 			keys := make([]string, 0, len(patch))
 			for field := range patch {
-				keys = append(keys, "node.field:"+args.NodeID+":"+field)
+				keys = append(keys, "node.patch:"+args.NodeID+":"+field)
 			}
 			writeRevision, err = checkCanvasWriteRevision(args.ExpectedRevision, doc, args.WriteBaselines, keys, map[string]any{"nodeId": args.NodeID})
 			if err != nil {
@@ -462,6 +471,7 @@ func opCanvasNodeUpdate(ctx *Context, params json.RawMessage) (any, error) {
 
 func opCanvasNodesCreate(ctx *Context, params json.RawMessage) (any, error) {
 	var args struct {
+		AnchorNodeIDs    []string          `json:"anchorNodeIds"`
 		CanvasID         string            `json:"canvasId"`
 		ExpectedRevision int64             `json:"expectedRevision"`
 		WriteBaselines   map[string]string `json:"writeBaselines"`
@@ -469,6 +479,7 @@ func opCanvasNodesCreate(ctx *Context, params json.RawMessage) (any, error) {
 			Title    string `json:"title"`
 			Type     string `json:"type"`
 			Prompt   string `json:"prompt"`
+			Size     string `json:"size"`
 			Position *struct {
 				X *float64 `json:"x"`
 				Y *float64 `json:"y"`
@@ -484,14 +495,25 @@ func opCanvasNodesCreate(ctx *Context, params json.RawMessage) (any, error) {
 	if len(args.Nodes) == 0 || len(args.Nodes) > 8 {
 		return nil, InvalidArg("invalid_batch", "nodes 必须是 1..8 项的数组")
 	}
+	if len(args.AnchorNodeIDs) > 64 {
+		return nil, InvalidArg("invalid_batch", "最多指定 64 个关联节点")
+	}
 	drafts := make([]canvas.NodeDraft, 0, len(args.Nodes))
 	allowedTypes := canvas.CreatableAgentNodeTypes()
 	autoPlace := true
 	for _, node := range args.Nodes {
 		if ctx.Caller.assistantSchema() && !slices.Contains(allowedTypes, strings.ToLower(strings.TrimSpace(node.Type))) {
-			return nil, newError(CodeInvalidArgument, "unsupported_node_type", "该类型无法直接创建。文本草稿使用 markdown，分镜行写入已有分镜节点。支持类型 "+strings.Join(allowedTypes, "、"), map[string]any{"allowedTypes": allowedTypes})
+			return nil, newError(CodeInvalidArgument, "unsupported_node_type", "剧本和文档请使用 markdown。支持类型 "+strings.Join(allowedTypes, "、"), map[string]any{"allowedTypes": allowedTypes})
 		}
-		draft := canvas.NodeDraft{Title: node.Title, Type: node.Type, Prompt: node.Prompt}
+		draft := canvas.NodeDraft{Title: node.Title, Type: node.Type, Prompt: node.Prompt, Size: strings.TrimSpace(node.Size)}
+		if draft.Size != "" {
+			if len(draft.Size) > 32 || (draft.Type != "image" && draft.Type != "video") {
+				return nil, InvalidArg("invalid_parameter", "仅图片和视频可指定宽高比")
+			}
+			if err := resolveDraftPatch(ctx, map[string]any{"type": draft.Type}, draft.Type, map[string]any{"size": draft.Size}); err != nil {
+				return nil, err
+			}
+		}
 		if node.Position != nil {
 			autoPlace = false
 			if node.Position.X == nil || node.Position.Y == nil || !finitePosition(*node.Position.X) || !finitePosition(*node.Position.Y) {
@@ -503,23 +525,43 @@ func opCanvasNodesCreate(ctx *Context, params json.RawMessage) (any, error) {
 	}
 	writeRevision := args.ExpectedRevision
 	if ctx.Caller.assistantSchema() && autoPlace && writeRevision > 0 {
-		raw, err := ctx.Domain.UserCanvasProject(ctx.UserID, args.CanvasID)
+		current, err := readCanvasWriteDocument(ctx, args.CanvasID)
 		if err != nil {
-			return nil, mapDomainError(err)
-		}
-		var current map[string]any
-		if err := json.Unmarshal(raw, &current); err != nil {
-			return nil, AsError(err)
+			return nil, err
 		}
 		currentRevision := canvasRevision(current)
-		if currentRevision != writeRevision {
+		if currentRevision < writeRevision {
+			return nil, Conflict("revision_conflict", "画布版本已变化，请重新读取", map[string]any{"currentRevision": currentRevision})
+		}
+		if currentRevision > writeRevision {
 			// Auto-placement only appends new nodes. Recompute positions against the
 			// latest document so unrelated edits do not block the append. Explicit
 			// coordinates continue to use the strict revision check above.
 			writeRevision = currentRevision
 		}
+		used := map[string]bool{}
+		for _, raw := range canvasNodes(current) {
+			node, _ := raw.(map[string]any)
+			title, _ := node["title"].(string)
+			used[strings.TrimSpace(title)] = true
+		}
+		for i := range drafts {
+			title := strings.TrimSpace(drafts[i].Title)
+			if title == "" {
+				continue
+			}
+			candidate := title
+			for n := 2; used[candidate]; n++ {
+				candidate = fmt.Sprintf("%s (%d)", title, n)
+			}
+			if candidate != title {
+				drafts[i].Title = candidate
+			}
+			used[candidate] = true
+		}
 	}
-	_, createdNodes, err := ctx.Domain.CreateUserCanvasNodes(ctx.UserID, args.CanvasID, drafts, writeRevision)
+	ctx.Placement.Anchors = args.AnchorNodeIDs
+	_, createdNodes, err := ctx.Domain.CreateUserCanvasNodes(ctx.UserID, args.CanvasID, drafts, writeRevision, ctx.Placement)
 	if err != nil {
 		return nil, mapDomainError(err)
 	}

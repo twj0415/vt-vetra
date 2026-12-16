@@ -2,6 +2,7 @@ package operations
 
 import (
 	"encoding/json"
+	"infinite-canvas/backend/internal/canvasdocument"
 	"infinite-canvas/backend/internal/editing"
 	"slices"
 )
@@ -9,6 +10,13 @@ import (
 func canvasWriteBaselines(doc map[string]any) map[string]string {
 	baselines := map[string]string{}
 	nodes := canvasNodes(doc)
+	children := map[string][]any{}
+	for _, raw := range nodes {
+		node, _ := raw.(map[string]any)
+		if parent, _ := node["parentId"].(string); parent != "" {
+			children[parent] = append(children[parent], []any{node["id"], node["position"], nodeLocked(node)})
+		}
+	}
 	for _, raw := range nodes {
 		node, _ := raw.(map[string]any)
 		id, _ := node["id"].(string)
@@ -16,18 +24,14 @@ func canvasWriteBaselines(doc map[string]any) map[string]string {
 			continue
 		}
 		baselines["node.exists:"+id] = canvasValueBaseline([]any{id, true})
-		baselines["node:"+id] = canvasValueBaseline(node)
+		baselines["node:"+id] = canvasdocument.NodeBaseline(node)
 		baselines["node.identity:"+id] = canvasValueBaseline([]any{id, node["type"]})
 		baselines["node.position:"+id] = canvasValueBaseline(node["position"])
+		baselines["node.layout:"+id] = canvasValueBaseline([]any{node["position"], node["parentId"], node["width"], node["height"], nodeLocked(node), children[id]})
 		baselines["node.binding:"+id] = canvasNodeBindingBaseline(node)
 		baselines["node.edges:"+id] = canvasAttachedEdgesBaseline(doc, id)
-		for field, value := range node {
-			baselines["node.field:"+id+":"+field] = canvasValueBaseline([]any{id, field, true, value})
-		}
-		for _, field := range []string{"title", "prompt", "content", "position", "metadata", "width", "height"} {
-			if _, exists := node[field]; !exists {
-				baselines["node.field:"+id+":"+field] = canvasValueBaseline([]any{id, field, false, nil})
-			}
+		for field, hash := range canvasNodeFieldBaselines(node) {
+			baselines["node.patch:"+id+":"+field] = hash
 		}
 		if metadata, _ := node["metadata"].(map[string]any); metadata != nil {
 			storyboard, _ := metadata["storyboard"].(map[string]any)
@@ -40,6 +44,7 @@ func canvasWriteBaselines(doc map[string]any) map[string]string {
 				}
 				baselines["storyboard.edges:"+id+":"+rowID] = canvasStoryboardEdgesBaseline(doc, id, rowID)
 				baselines["storyboard.exists:"+id+":"+rowID] = canvasValueBaseline([]any{id, rowID, true})
+				baselines["storyboard.row:"+id+":"+rowID] = canvasValueBaseline(row)
 				for field, value := range row {
 					baselines["storyboard-field:"+id+":"+rowID+":"+field] = canvasValueBaseline([]any{id, rowID, field, true, value})
 				}
@@ -221,7 +226,7 @@ func checkCanvasWriteRevision(expected int64, doc map[string]any, baselines map[
 	if expected == currentRevision {
 		return currentRevision, nil
 	}
-	if len(baselines) == 0 {
+	if len(baselines) == 0 || len(keys) == 0 {
 		return 0, Conflict("revision_conflict", "画布版本已变化，请重新读取", map[string]any{"currentRevision": currentRevision})
 	}
 	if err := verifyCanvasWriteBaselines(baselines, canvasWriteBaselines(doc), keys, details); err != nil {

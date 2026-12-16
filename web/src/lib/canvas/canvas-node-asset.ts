@@ -14,18 +14,26 @@ type CanvasNodeAssetOptions = {
     taskId?: string;
 };
 
+export function canvasAssetContent(node: CanvasNodeData) {
+    const content = node.metadata?.content ?? "";
+    // Markdown 的首行缩进和行尾空格会影响排版。
+    return node.type === CanvasNodeType.Markdown ? content : content.trim();
+}
+
 export function canvasNodeToAsset(node: CanvasNodeData, options: CanvasNodeAssetOptions): NewAsset | null {
-    const content = node.metadata?.content?.trim() || "";
+    const content = canvasAssetContent(node);
     const inferredResourceId = extractOwnedResourceId(node.metadata?.storageKey, content);
     const storageKey = node.metadata?.storageKey?.trim() || (inferredResourceId ? `resource:${inferredResourceId}` : undefined);
     const isMedia = node.type === CanvasNodeType.Image || node.type === CanvasNodeType.Video || node.type === CanvasNodeType.Audio;
+    const isText = node.type === CanvasNodeType.Text || node.type === CanvasNodeType.Markdown;
 
     // 文本素材必须直接携带正文；媒体则允许只有持久 storageKey。后者常见于页面重载后：
     // blob/object URL 已失效，但资源定位符仍可从后端重新换取可访问地址，不能因此丢掉素材记录。
-    if (node.type === CanvasNodeType.Text && !content) return null;
+    if (isText && !content.trim()) return null;
     if (isMedia && !content && !storageKey) return null;
-    if (!isMedia && node.type !== CanvasNodeType.Text) return null;
-    const title = node.metadata?.prompt?.slice(0, 24) || node.title || canvasAssetFallbackTitle(node.type);
+    if (!isMedia && !isText) return null;
+    const promptTitle = node.type === CanvasNodeType.Markdown ? undefined : node.metadata?.prompt?.slice(0, 24);
+    const title = promptTitle || node.title || canvasAssetFallbackTitle(node.type);
     const metadata = {
         source: options.source,
         canvasId: options.canvasId,
@@ -47,7 +55,7 @@ export function canvasNodeToAsset(node: CanvasNodeData, options: CanvasNodeAsset
         metadata,
     };
 
-    if (node.type === CanvasNodeType.Text) {
+    if (isText) {
         return { ...base, kind: "text", data: { content } };
     }
     if (node.type === CanvasNodeType.Image) {
@@ -150,7 +158,7 @@ export function findCanvasNodeAsset(assets: Asset[], node: CanvasNodeData, canva
         return sameAssetResource(asset, node);
     });
     if (byNode) return byNode;
-    if (!explicitId || explicitMismatched) {
+    if (node.type !== CanvasNodeType.Text && node.type !== CanvasNodeType.Markdown && (!explicitId || explicitMismatched)) {
         const nodeResourceId = canvasNodeResourceId(node);
         if (nodeResourceId) {
             return assets.find((asset) => assetResourceId(asset) === nodeResourceId);
@@ -160,6 +168,7 @@ export function findCanvasNodeAsset(assets: Asset[], node: CanvasNodeData, canva
 }
 
 function sameAssetResource(asset: Asset, node: CanvasNodeData, allowUnboundExplicitAsset = false) {
+    if (node.type === CanvasNodeType.Text || node.type === CanvasNodeType.Markdown) return asset.kind === "text" && asset.data.content === canvasAssetContent(node);
     const nodeResourceId = canvasNodeResourceId(node);
     const assetResId = assetResourceId(asset);
     if (nodeResourceId && assetResId) return nodeResourceId === assetResId;

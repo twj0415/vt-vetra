@@ -232,7 +232,7 @@ func TestOfficialVideoProfilesPreserveExplicitMediaRoles(t *testing.T) {
 		assert      func(t *testing.T, spec RequestSpec)
 	}{
 		{
-			packageName: "minimax-hailuo-video-v2.vetra-plugin", providerID: "minimax-video", model: "MiniMax-H3", resolution: "1080P",
+			packageName: "metaso.vetra-plugin", providerID: "minimax-video", model: "MiniMax-H3", resolution: "1080P",
 			assert: func(t *testing.T, spec RequestSpec) {
 				body := manifestTestBody(t, spec)
 				content, _ := body["content"].([]any)

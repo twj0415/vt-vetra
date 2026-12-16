@@ -348,6 +348,25 @@ func ValidateOutboundHost(host string) error {
 	return err
 }
 
+// A provider calls a webhook from outside this workspace. Development host
+// allowances for direct local connections do not apply to webhook targets.
+func ValidatePublicCallback(ctx context.Context, raw string) error {
+	address, err := url.Parse(raw)
+	if err != nil || address.Scheme != "https" || address.Hostname() == "" || address.User != nil || address.RawQuery != "" || address.Fragment != "" || address.ForceQuery {
+		return BadAuthRequest("请填写无凭据、无查询参数的公网 HTTPS 回调地址")
+	}
+	addresses, err := resolveOutboundHostWithPolicy(ctx, normalizeOutboundHost(address.Hostname()), false)
+	if err != nil {
+		return err
+	}
+	for _, ip := range addresses {
+		if blockedCustomRelayIP(ip) {
+			return BadAuthRequest("回调地址必须可从公网访问")
+		}
+	}
+	return nil
+}
+
 func validateCustomRelayHost(host string) error {
 	_, err := resolveCustomRelayHost(context.Background(), host)
 	return err

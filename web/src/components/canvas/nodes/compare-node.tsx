@@ -42,6 +42,7 @@ export function CompareNodeContent({ node, theme }: CompareNodeContentProps) {
         <div className="flex size-full flex-col overflow-hidden" style={{ background: theme.node.fill }}>
             <div
                 ref={hostRef}
+                data-node-control
                 className="relative min-h-0 flex-1 cursor-ew-resize touch-none select-none overflow-hidden"
                 data-canvas-no-zoom
                 onMouseDown={(event) => event.stopPropagation()}

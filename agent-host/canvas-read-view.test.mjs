@@ -10,6 +10,17 @@ const fixture = (count = 23) => ({ result: { canvasId: 'canvas', canvas: {
 } } });
 
 describe('bounded authenticated canvas read view', () => {
+  test('layout pages contain only geometry and membership, with revision checks across pages', () => {
+    const board = fixture(100);
+    Object.assign(board.result.canvas.nodes[0], { parentId: 'group', position: { x: 20, y: 40 }, width: 140, height: 80 });
+    const first = canvasReadView(board, { section: 'layout' }).result;
+    expect(first.canvas.nodes[0]).toEqual({ id: 'node-0', type: 'video', title: 'shot-0', parentId: 'group', position: { x: 20, y: 40 }, width: 140, height: 80 });
+    expect(first.readView).toMatchObject({ complete: false, nextOffset: 50, total: 100 });
+    const request = { section: 'layout', offset: first.readView.nextOffset, expectedRevision: first.canvas.revision };
+    expect(canvasReadView(board, request).result.readView.complete).toBe(true);
+    board.result.canvas.revision++;
+    expect(() => canvasReadView(board, request)).toThrow('canvas_read_revision_changed');
+  });
   test('assistant draft uses the edited text and then the restored text at its new revision', () => {
     const snapshot = (revision, content) => ({ result: { canvasId: 'canvas', canvas: { revision,
       nodes: [{ id: 'script', type: 'text', metadata: { content } }],

@@ -8,8 +8,11 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -17,6 +20,9 @@ import (
 )
 
 func RunAudioTask(ctx context.Context, input Input) (map[string]interface{}, error) {
+	if err := validateAudioSettings(input); err != nil {
+		return nil, RequestPreparationError{Cause: err}
+	}
 	if _, ok := DeclarativeProtocolAdapterForContext(ctx, input.Config.InterfaceType); ok {
 		return RunDeclarativeProtocolTask(ctx, input)
 	}
@@ -54,6 +60,29 @@ func RunAudioTask(ctx context.Context, input Input) (map[string]interface{}, err
 		return nil, err
 	}
 	return map[string]interface{}{"mode": "audio", "audio": map[string]interface{}{"dataUrl": DataURL(mimeType, data), "mimeType": mimeType, "format": format}}, nil
+}
+
+func validateAudioSettings(input Input) error {
+	profile := input.Config.CapabilityConfig
+	if profile == nil || profile.Audio == nil {
+		return nil
+	}
+	limits := profile.Audio
+	voice := ResolvedAudioSpeechVoice(input.Config.Model, input.Config.AudioVoice)
+	if len(limits.Voices) > 0 && !slices.Contains(limits.Voices, voice) && metadataString(input.Metadata, "resolvedCharacterVoiceKey") != voice {
+		return errors.New("所选渠道未启用此音色")
+	}
+	if !slices.Contains(limits.Formats, defaultString(input.Config.AudioFormat, "mp3")) {
+		return errors.New("所选渠道未启用此音频格式")
+	}
+	speed, err := strconv.ParseFloat(defaultString(input.Config.AudioSpeed, "1"), 64)
+	if err != nil || math.IsNaN(speed) || speed <= 0 || speed < limits.SpeedMin || speed > limits.SpeedMax {
+		return errors.New("语速超出所选渠道的范围")
+	}
+	if !limits.Instructions && input.Config.AudioInstructions != "" {
+		return errors.New("所选渠道未启用语音指令")
+	}
+	return nil
 }
 
 func RunAsyncAudioTask(ctx context.Context, input Input, body map[string]interface{}, format string) (map[string]interface{}, error) {

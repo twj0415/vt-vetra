@@ -5,13 +5,13 @@
     --canvas-chrome-hover: rgb(20 20 20 / 6%);
     --canvas-chrome-ink: #202020;
     --canvas-chrome-muted: #646464;
-    --canvas-chrome-shadow: 0 4px 16px rgb(0 0 0 / 6%);
+    --canvas-chrome-shadow: var(--elevation-card);
     --canvas-agent-surface: rgb(250 250 250 / 97%);
     --canvas-agent-input: #ffffff;
     --canvas-agent-raised: #f1f1f1;
     --canvas-agent-user: #ededed;
     --canvas-agent-radius: 28px;
-    --canvas-agent-composer-radius: 16px;
+    --canvas-agent-composer-radius: var(--r-3xl);
     --canvas-agent-shadow: 0 8px 32px rgb(0 0 0 / 10%);
     --canvas-agent-blur: 10px;
     --canvas-agent-header-gap: 2px;
@@ -24,27 +24,25 @@
     --canvas-node-selected-stroke: rgb(0 0 0 / 10%);
     --canvas-node-shadow: 0 2px 8px rgb(0 0 0 / 4%);
     --canvas-node-selected-shadow: 0 10px 24px rgb(15 23 42 / 12%);
-    --canvas-control-radius: 8px;
+    --canvas-control-radius: var(--dock-item-radius);
     --canvas-header-height: 32px;
     /* 底部主工具条高度：32px 按钮 + 4px 内边距。 */
     --canvas-rail-height: 40px;
     --canvas-inset-x: 12px;
     --canvas-inset-y: 12px;
-    --node-radius: 12px;
-    --dock-surface: var(--canvas-dock-surface, var(--canvas-chrome-surface));
+    --node-radius: var(--r-lg);
+    --dock-surface: var(--canvas-chrome-surface);
     --dock-border: var(--canvas-chrome-border);
     --canvas-topbar-shadow: var(--canvas-chrome-shadow);
     --canvas-topbar-radius: var(--canvas-control-radius);
     --canvas-dock-height: var(--canvas-rail-height);
-    --canvas-dock-radius: 14px;
-    --canvas-title-edit-display: inline-block;
-    --canvas-title-edit-opacity: 0.55;
+    --canvas-dock-radius: var(--dock-radius);
     /* 左侧面板栏和面板：48px 图标+文字栏，与顶栏左上分组对齐，面板底部停在左下视图控制上方。 */
     --canvas-side-inset: 8px;
     --canvas-side-top: calc(var(--canvas-topbar-h) + 4px);
     --canvas-side-gap: 8px;
     --canvas-side-rail-width: 48px;
-    --canvas-side-rail-radius: 14px;
+    --canvas-side-rail-radius: var(--dock-radius);
     --canvas-side-panel-width: 320px;
     --canvas-side-panel-radius: 20px;
     --canvas-side-panel-bottom: calc(var(--canvas-inset-y) + 52px);
@@ -57,14 +55,14 @@
 
 .dark .canvas-workbench-theme:not([data-canvas-theme="light"]),
 .canvas-workbench-theme[data-canvas-theme="dark"] {
-  --canvas-chrome-shadow: 0 2px 8px rgb(0 0 0 / 14%);
-    --canvas-agent-shadow: 0 8px 32px rgb(0 0 0 / 24%);
+    --canvas-agent-shadow: var(--elevation-overlay);
     --canvas-node-shadow: 0 2px 8px rgb(0 0 0 / 12%);
     --canvas-node-selected-shadow: 0 12px 30px rgb(0 0 0 / 46%);
     --canvas-composer-shadow: 0 8px 24px rgb(0 0 0 / 34%);
 }
 
 .canvas-workbench-theme .canvas-assistant-panel {
+    --canvas-agent-composer-inset: var(--space-3);
     --user-page-bg: var(--canvas-agent-surface);
     --user-input-bg: var(--canvas-agent-input);
     --user-message-bg: var(--canvas-agent-user);
@@ -93,6 +91,112 @@
 .canvas-assistant-sidebar.is-floating .canvas-assistant-header { cursor: grab; touch-action: none; }
 .canvas-assistant-sidebar.is-docked { border-color: var(--canvas-chrome-border); }
 .canvas-assistant-mobile { height: 100%; min-height: 0; }
+.canvas-node-toolbar > [role="toolbar"],
+.canvas-selection-commands {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+    padding: var(--space-1);
+    max-width: 100%;
+    background: var(--dock-surface);
+    border-radius: var(--dock-radius);
+    color: var(--canvas-chrome-ink);
+    box-shadow: inset 0 0 0 var(--stroke-1) var(--dock-border), var(--canvas-chrome-shadow);
+}
+.canvas-selection-commands {
+    overflow-x: auto;
+    scrollbar-width: thin;
+}
+.canvas-node-toolbar .aceternity-dock-command,
+.canvas-selection-commands > button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-1-half);
+    flex: none;
+    height: var(--dock-icon-size);
+    padding-inline: var(--space-2);
+    font-size: var(--dock-label-fs);
+    font-weight: 400;
+    line-height: var(--space-5);
+    border-radius: var(--dock-item-radius);
+    white-space: nowrap;
+}
+.canvas-node-toolbar .aceternity-dock-command.is-icon { width: var(--dock-icon-size); padding: 0; }
+.canvas-selection-commands > button svg { width: 16px; height: 16px; }
+.canvas-selection-commands > button:is(:hover, .ant-dropdown-open, .ant-popover-open) { background: var(--canvas-chrome-hover); }
+.canvas-selection-commands > button:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+.canvas-selection-commands > button:disabled { opacity: 0.5; }
+.canvas-arrangement-menu {
+    min-width: 152px;
+    max-height: calc(100dvh - 32px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    background: var(--user-overlay-bg);
+    border: var(--stroke-1) solid var(--user-border);
+    border-radius: var(--r-lg);
+    box-shadow: var(--elevation-overlay);
+}
+.ant-dropdown .canvas-arrangement-menu .ant-dropdown-menu {
+    border: none !important;
+    box-shadow: none !important;
+    background: transparent !important;
+}
+.canvas-arrangement-menu .ant-dropdown-menu .ant-dropdown-menu-item {
+    min-height: var(--space-8);
+    margin-block: 0;
+    padding-block: var(--space-1) !important;
+    font-size: var(--typ-caption);
+}
+.canvas-arrangement-menu .ant-dropdown-menu-item svg {
+    width: var(--icon-size);
+    height: var(--icon-size);
+}
+.canvas-arrangement-spacing {
+    padding: var(--space-1) var(--space-2);
+    border-top: var(--stroke-1) solid var(--user-border);
+}
+/* 多选时保留选区的批量连线入口，单节点连接点只在悬停或键盘聚焦时展开。 */
+[data-canvas-multiselect] .node-element[data-node-selected="true"]:not(:hover, :focus-within) [data-canvas-connection-rail][aria-expanded="false"] {
+    opacity: 0;
+    pointer-events: none;
+}
+/* 组内标题和连接点随远景一起缩小，连接点中心贴在边线，避免遮挡邻列。 */
+.node-element[data-canvas-parent-id] [data-canvas-connection-rail],
+.node-element[data-canvas-parent-id] .canvas-node-external-header,
+[data-canvas-multiselect] .node-element .canvas-node-external-header:not([data-editing="true"]) {
+    --canvas-live-inverse-scale: min(2, calc(1 / var(--canvas-live-scale, 1)));
+}
+.node-element[data-canvas-parent-id] [data-canvas-connection-rail="left"] { translate: 50% -50%; }
+.canvas-node-grip-icon,
+.canvas-node-grip:enabled:is(:hover, :focus-visible, :active) .canvas-node-title-type-icon { display: none; }
+.canvas-node-grip:enabled:is(:hover, :focus-visible, :active) .canvas-node-grip-icon { display: block; }
+[data-canvas-readonly="true"] .canvas-world-layer :is(.canvas-node-shell, [data-canvas-node-type="frame"]) {
+    pointer-events: auto;
+}
+.node-element .canvas-node-shell [data-canvas-browse],
+.node-element .canvas-node-shell [data-canvas-browse] * {
+    user-select: none;
+    -webkit-user-select: none;
+}
+.node-element .canvas-node-shell [data-canvas-browse] { cursor: grab; }
+.node-element .canvas-node-shell [data-canvas-browse] :is(a,button) { cursor: pointer; }
+.node-element:is([data-canvas-node-type="svg"], [data-canvas-node-type="html"]) iframe { pointer-events: none; }
+.node-element[data-canvas-parent-id] [data-canvas-connection-rail="right"] { translate: -50% -50%; }
+/* 左右节点各占紧凑列距的一半，避免两个点击区相交。 */
+.node-element[data-canvas-parent-id] [data-canvas-connection-rail] { max-width: 54px; }
+[data-canvas-multiselect] .node-element .canvas-node-external-header:not([data-editing="true"]),
+.node-element[data-canvas-parent-id] .canvas-node-external-header {
+    width: calc(var(--canvas-node-width) * max(0.5, var(--canvas-live-scale, 1)));
+    container: canvas-member-title / inline-size;
+    overflow: hidden;
+}
+@container canvas-member-title (width < 170px) {
+    .canvas-node-external-header > span { display: none; }
+}
+@media (max-width: 760px) {
+    .canvas-selection-commands > button > span { display: none; }
+}
 .canvas-workbench-theme .canvas-main-toolbar > .canvas-floating-dock {
     min-height: var(--canvas-rail-height);
     margin-left: calc(2 * var(--canvas-main-toolbar-shift, 0px));
@@ -142,7 +246,7 @@
     flex-direction: column;
     gap: 6px;
     padding: 10px;
-    margin: 0 12px 12px;
+    margin: 0 var(--canvas-agent-composer-inset) var(--space-3);
     border-radius: var(--canvas-agent-composer-radius);
     background: var(--canvas-agent-input);
 }

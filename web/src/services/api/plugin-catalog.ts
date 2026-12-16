@@ -2,6 +2,7 @@ import { http } from "@/services/api/request";
 import type { ModelProtocolDefinition, ProtocolCapability } from "@/lib/model-protocols";
 
 type PluginProviderCatalogItem = {
+    modelCapabilities?: ModelProtocolDefinition["modelCapabilities"];
     id: string;
     version: string;
     name: string;
@@ -28,7 +29,7 @@ type PluginProviderCatalogItem = {
 export async function fetchPluginProviderCatalog(scope: string, capability?: ProtocolCapability) {
     try {
         const result = await http.get<{ providers: PluginProviderCatalogItem[] }>("/plugins/catalog", { params: { scope, capability } });
-        return result.providers.filter((item) => item.enabled && !item.unavailableReason).map(toProviderDefinition);
+        return result.providers.filter((item) => item.enabled && !item.unavailableReason && (scope !== "user.custom-channel" || item.id !== "metaso-h3-ir")).map(toProviderDefinition);
     } catch (error) {
         // The local desktop profile can run without the optional plugin center.
         // Keep the built-in OpenAI-compatible protocols available so a custom
@@ -61,6 +62,7 @@ function toProviderDefinition(item: PluginProviderCatalogItem): ModelProtocolDef
         enabled: item.enabled && !item.unavailableReason,
         baseUrl: item.baseUrl,
         authType: item.authType,
+        modelCapabilities: item.modelCapabilities,
         workflows: item.workflows || [],
     };
 }

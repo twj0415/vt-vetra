@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import { buildNodeGenerationContext } from "../src/components/canvas/canvas-node-generation";
+import { connectionInputSummary } from "../src/lib/canvas/canvas-connection-policy";
 import { CanvasNodeType, type CanvasConnection, type CanvasNodeData } from "../src/types/canvas";
 
 function node(id: string, type: CanvasNodeType, content: string): CanvasNodeData {
@@ -192,4 +193,23 @@ describe("canvas node generation video text references", () => {
         expect(buildNodeGenerationContext(target.id, nodes, connections, "跳舞", [], true).prompt).toBe("跳舞");
         expect(buildNodeGenerationContext(target.id, nodes, connections, "跳舞", [], false).prompt).toBe("跳舞\n\n角色设定：禾禾");
     });
+});
+test("a manual character card supplies its settings and optional image without a project asset", () => {
+    const target = targetNode();
+    const card: CanvasNodeData = {
+        id: "manual-card", type: CanvasNodeType.Text, title: "毛毛", position: { x: 0, y: 0 }, width: 320, height: 260,
+        metadata: { workflowKind: "character", characterDefinition: { appearance: "蓝色外套", personality: "活泼" } },
+    };
+    const edges = [connection(card.id)];
+    const textOnly = buildNodeGenerationContext(target.id, [card, target], edges, "让 @文本1 走进房间", [], true);
+    expect(textOnly.prompt).toContain("【角色卡：毛毛】\n蓝色外套\n活泼");
+    expect(textOnly.characterReferences).toEqual([]);
+    expect(connectionInputSummary(target.id, [card, target], edges)).toMatchObject({ textCount: 1, imageCount: 0, characterCount: 0 });
+
+    const withImage = { ...card, metadata: { ...card.metadata, characterImage: { storageKey: "resource:portrait", mimeType: "image/png" } } };
+    const explicit = buildNodeGenerationContext(target.id, [withImage, target], edges, "让 @[node:manual-card] 走进房间", [], true, { preserveMediaBindings: true });
+    expect(explicit.prompt).toContain("【角色卡：毛毛】\n蓝色外套\n活泼");
+    expect(explicit.referenceImages).toMatchObject([{ storageKey: "resource:portrait" }]);
+    expect(explicit.characterReferences).toEqual([]);
+    expect(connectionInputSummary(target.id, [withImage, target], edges)).toMatchObject({ textCount: 0, imageCount: 1, characterCount: 0 });
 });

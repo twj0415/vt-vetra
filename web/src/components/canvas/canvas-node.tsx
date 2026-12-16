@@ -15,8 +15,10 @@ import { storyboardMinNodeHeight } from "@/lib/canvas/canvas-storyboard-layout";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 import { CanvasNodeType, type CanvasNodeData, type Position } from "@/types/canvas";
 import type { CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
-import { getNodeDefinition, getNodeMinSize, shouldKeepAspectRatio } from "@/lib/canvas/node-registry";
+import { getNodeDefinition, getNodeInteraction, getNodeMinSize, shouldKeepAspectRatio } from "@/lib/canvas/node-registry";
+import { CANVAS_POPUP_SELECTOR } from "@/lib/canvas/canvas-wheel-intent";
 import { CanvasNodeContent, CanvasNodeImageInfo } from "./canvas-node-content";
+import { isCanvasCharacterCard, isManualCanvasCharacterCard } from "@/lib/canvas/canvas-node-semantics";
 import { CanvasVideoCropEditor, type CanvasVideoCropRect } from "./canvas-video-crop-dialog";
 import { CanvasImageCropEditor, type CanvasImageCropRect } from "./canvas-node-crop-dialog";
 import { CanvasImageAnnotationEditor } from "./canvas-node-annotation-dialog";
@@ -27,6 +29,20 @@ import { takeCanvasNodeTextEdit } from "@/lib/canvas/canvas-text-edit-intent";
 
 type ResizeCorner = "top-left" | "top-right" | "bottom-left" | "bottom-right";
 type CanvasTheme = (typeof canvasThemes)[keyof typeof canvasThemes];
+
+// 内嵌播放器自行拦截控制栏事件，画面仍属于节点正文。
+const nodeControlSelector = `button,a,input,textarea,select,summary,audio,video[controls],.canvas-video-player[data-fullscreen],iframe,[contenteditable=true],[role=button],[role=slider],[data-node-control],${CANVAS_POPUP_SELECTOR}`;
+
+function nodeBodyTarget(event: React.MouseEvent) {
+    const target = event.target;
+    if (!(target instanceof Element) || !event.currentTarget.contains(target) || target.closest(nodeControlSelector)) return false;
+    const scroller = target.closest<HTMLElement>("[data-canvas-wheel-scroll]");
+    if (scroller && scroller.offsetWidth > scroller.clientWidth) {
+        const rect = scroller.getBoundingClientRect();
+        if (event.clientX >= rect.left + rect.width * scroller.clientWidth / scroller.offsetWidth) return false;
+    }
+    return true;
+}
 
 type CanvasNodeProps = {
     data: CanvasNodeData;
@@ -161,7 +177,8 @@ export const CanvasNode = React.memo(function CanvasNode({
     const [isEditingContent, setIsEditingContent] = useState(false);
     const [isEditingTitle, setIsEditingTitle] = useState(false);
     const [titleDraft, setTitleDraft] = useState(data.title);
-    const { download: downloadNode, duplicate: duplicateNode, deleteNode } = useCanvasNodeActions();
+    const { download: downloadNode, duplicate: duplicateNode, deleteNode, openNode } = useCanvasNodeActions();
+    const viewOnly = readOnly || Boolean(data.metadata?.locked);
     const hasImageContent = data.type === CanvasNodeType.Image && Boolean(data.metadata?.content);
     const hasVideoContent = data.type === CanvasNodeType.Video && Boolean(data.metadata?.content);
     const hasAudioContent = data.type === CanvasNodeType.Audio && Boolean(data.metadata?.content || data.metadata?.storageKey);
@@ -235,7 +252,7 @@ export const CanvasNode = React.memo(function CanvasNode({
 
             const dx = (event.clientX - resizeRef.current.startX) / scale;
             const dy = (event.clientY - resizeRef.current.startY) / scale;
-            const minSize = getNodeMinSize(data.type);
+            const minSize = getNodeMinSize(data.type, resizeRef.current.startWidth, resizeRef.current.startHeight);
             const minWidth = minSize.width;
             // 分镜脚本的高度由表格内容动态撑开，覆盖注册表里的静态下限。
             const minHeight = scriptMinHeight || minSize.height;
@@ -354,6 +371,10 @@ export const CanvasNode = React.memo(function CanvasNode({
     // 正在交互的节点始终完整渲染；其余节点按渲染模型给出的档位省掉标题、徽标和控制柄。
     const effectiveRenderLOD: CanvasNodeRenderLOD = renderLOD === "full" || hovered || isSelected || isConnectionTarget || isEditingContent || isEditingTitle || mediaActive || imageCropActive || annotationActive || maskEditActive || videoCropActive ? "full" : renderLOD;
     const showChrome = effectiveRenderLOD === "full";
+    const editingMedia = imageCropActive || annotationActive || maskEditActive || videoCropActive;
+    const compact = !isEditingContent && !isCanvasCharacterCard(data) && (
+        data.type === CanvasNodeType.Markdown || data.type === CanvasNodeType.Text || data.type === CanvasNodeType.Script
+    ) && (scale * (data.metadata?.fontSize || 14) < 8 || data.width * scale < 135);
 
     return (
         <div
@@ -408,14 +429,14 @@ export const CanvasNode = React.memo(function CanvasNode({
                 setHovered(false);
                 onHoverEnd(data.id);
             }}
-            onContextMenu={(event) => onContextMenu(event, data.id)}
+            onContextMenu={(event) => { if (!readOnly) onContextMenu(event, data.id); }}
         >
             {showChrome ? (
                 <NodeExternalHeader
                     node={data}
                     scale={scale}
                     dimensionLabel={mediaDimensionLabel}
-                    active={isSelected || isFocusRelated}
+                    active={hovered || isSelected || isFocusRelated}
                     editable={!readOnly && !data.metadata?.locked && Boolean(onTitleChange)}
                     editing={isEditingTitle}
                     draft={titleDraft}
@@ -451,11 +472,24 @@ export const CanvasNode = React.memo(function CanvasNode({
                     "--connection-tilt-y": `${connectionTilt?.rotateY || 0}deg`,
                     transformOrigin: connectionTilt?.origin,
                 } as React.CSSProperties}
-                onMouseDown={(event) => onMouseDown(event, data.id)}
+                onPointerDown={(event) => {
+                    if (readOnly || editingMedia || event.button !== 0 || event.pointerType === "touch" || !nodeBodyTarget(event)) return;
+                    event.currentTarget.setPointerCapture(event.pointerId);
+                }}
+                onMouseDown={(event) => {
+                    if (readOnly || editingMedia || !nodeBodyTarget(event)) return;
+                    onMouseDown(event, data.id);
+                }}
                 onDoubleClick={(event) => {
-                    if (isBatchRoot) {
-                        event.stopPropagation();
+                    if (editingMedia || !nodeBodyTarget(event) || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return;
+                    event.stopPropagation();
+                    if (isBatchRoot && !viewOnly) {
                         onToggleBatch?.(data.id);
+                        return;
+                    }
+                    const interaction = getNodeInteraction(data, readOnly);
+                    if (openNode && interaction.doubleClick !== "inline") {
+                        openNode(data, interaction.doubleClick || interaction.open);
                         return;
                     }
                     if (data.type === CanvasNodeType.Image && hasImageContent) {
@@ -463,22 +497,27 @@ export const CanvasNode = React.memo(function CanvasNode({
                         onViewImage?.(data);
                         return;
                     }
-                    if (data.type === CanvasNodeType.Drawing) {
+                    if (!viewOnly && data.type === CanvasNodeType.Drawing) {
                         event.stopPropagation();
                         onOpenDrawing?.(data);
                         return;
                     }
-                    if (!readOnly && data.type === CanvasNodeType.Text && data.metadata?.workflowKind === "character" && data.metadata.characterAssetId) {
+                    if (!viewOnly && isCanvasCharacterCard(data)) {
                         event.stopPropagation();
                         onOpenTextEditor?.(data);
                         return;
                     }
-                    if (readOnly || data.type !== CanvasNodeType.Text) return;
+                    if (viewOnly || data.type !== CanvasNodeType.Text) return;
+                    if (compact || data.metadata?.richText) {
+                        onOpenTextEditor?.(data);
+                        return;
+                    }
                     event.stopPropagation();
                     setIsEditingContent(true);
                 }}
             >
                 <div
+                    inert={viewOnly && data.type !== CanvasNodeType.Markdown && data.type !== CanvasNodeType.Text}
                     className={`relative flex h-full w-full items-center justify-center rounded-[inherit] ${annotationActive || maskEditActive || (imageCropActive && hasImageContent) || (videoCropActive && hasVideoContent) || isBatchRoot || data.type === CanvasNodeType.Script || data.type === CanvasNodeType.BatchTable || isComposerNode ? "overflow-visible" : "overflow-hidden"}`}
                     style={
                         {
@@ -495,7 +534,8 @@ export const CanvasNode = React.memo(function CanvasNode({
                     <CanvasNodeContent
                         node={data}
                         theme={theme}
-                        renderLOD={effectiveRenderLOD}
+                        renderLOD={compact ? "preview" : effectiveRenderLOD}
+                        selected={isSelected}
                         isEditingContent={isEditingContent}
                         textareaRef={textareaRef}
                         isBatchRoot={isBatchRoot}
@@ -519,6 +559,7 @@ export const CanvasNode = React.memo(function CanvasNode({
                         mediaActive={mediaActive}
                         scale={scale}
                         onMediaPlayRequest={onMediaPlayRequest}
+                        onEditCharacter={!readOnly && !data.metadata?.locked && isManualCanvasCharacterCard(data) && onOpenTextEditor ? () => onOpenTextEditor(data) : undefined}
                     />
                     {imageCropActive && hasImageContent ? (
                         <CanvasImageCropEditor
@@ -558,7 +599,7 @@ export const CanvasNode = React.memo(function CanvasNode({
                     ) : null}
                 </div>
 
-                {showChrome && data.type === CanvasNodeType.Drawing && !readOnly ? (
+                {showChrome && data.type === CanvasNodeType.Drawing && !viewOnly ? (
                     <div
                         className={`canvas-node-inline-edit absolute bottom-[10%] left-1/2 z-[var(--node-z-overlay)] -translate-x-1/2 motion-safe:transition motion-safe:duration-200 ${isSelected ? "pointer-events-auto translate-y-0 opacity-100" : "pointer-events-none translate-y-3 opacity-0"}`}
                         aria-hidden={!isSelected}
@@ -775,7 +816,7 @@ function ResizeHandle({ corner, onPointerDown }: { corner: ResizeCorner; onPoint
         "bottom-right": "-bottom-[14px] -right-[14px] cursor-nwse-resize",
     }[corner];
 
-    return <div className={`absolute z-[var(--node-z-handle)] size-7 touch-none ${positionClass}`} onPointerDown={(event) => onPointerDown(event, corner)} onMouseDown={(event) => event.stopPropagation()} />;
+    return <div data-node-control className={`absolute z-[var(--node-z-handle)] size-7 touch-none ${positionClass}`} onPointerDown={(event) => onPointerDown(event, corner)} onMouseDown={(event) => event.stopPropagation()} />;
 }
 
 

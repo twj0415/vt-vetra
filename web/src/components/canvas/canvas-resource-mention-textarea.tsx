@@ -142,9 +142,11 @@ export const CanvasResourceMentionTextarea = forwardRef<HTMLTextAreaElement, Pro
             }
         };
     }, []);
-    const canvasReferences = useResolvedCanvasResourceReferences(references);
+    // The canvas assistant lists the whole board. Resolve only inline mentions here;
+    // the menu and the selection strip own their visible previews.
+    const canvasReferences = useResolvedCanvasResourceReferences(references, { inlineText: mentionMenuLayout === "composer" ? value : undefined });
     const rawAssetReferences = useMemo(() => includeAssetLibrary ? buildAssetMentionReferences(assets).map((item) => ({ ...item, active: highlightLabels && value.includes(canvasResourceMentionToken(item)) })) : [], [assets, includeAssetLibrary, highlightLabels, value]);
-    const assetReferences = useResolvedCanvasResourceReferences(rawAssetReferences);
+    const assetReferences = useResolvedCanvasResourceReferences(rawAssetReferences, { inlineText: mentionMenuLayout === "composer" ? value : undefined });
     const activeCanvasReferences = useMemo(() => canvasReferences.filter((item) => item.active), [canvasReferences]);
     const selectableReferences = useMemo(() => canvasReferences.filter((item) => item.mentionSelectable !== false), [canvasReferences]);
     const availableSlashReferences = useMemo(() => slashReferences ?? selectableReferences.filter((item) => item.kind === "skill" && item.active), [slashReferences, selectableReferences]);
@@ -821,7 +823,7 @@ function createInlineMentionChip(reference: CanvasResourceReference, token: stri
     chip.dataset.mentionToken = token;
     chip.dataset.mentionReferenceId = reference.id;
     chip.className = `canvas-resource-inline-mention ${reference.kind === "skill" ? "is-skill" : reference.kind === "text" ? "is-node" : ""}`;
-    chip.title = `${canvasResourceDisplayName(reference)} · 双击放大预览`;
+    chip.title = canvasResourceDisplayName(reference) + (reference.memberCount == null ? " · 双击放大预览" : "");
     if (reference.kind === "skill") chip.style.setProperty("--canvas-skill-mention-color", skillMentionColor(reference.skill?.skillId || reference.id.replace(/^skill:/, "")));
 
     const prefix = document.createElement("span");
@@ -904,7 +906,7 @@ function syncInlineMentionPreviews(editor: HTMLElement, references: CanvasResour
         const label = chip.querySelector(".canvas-resource-inline-label");
         const displayName = canvasResourceDisplayName(reference);
         if (label && label.textContent !== displayName) label.textContent = displayName;
-        chip.title = `${displayName} · 双击放大预览`;
+        chip.title = displayName + (reference.memberCount == null ? " · 双击放大预览" : "");
     });
 }
 
@@ -1200,25 +1202,28 @@ function MentionReferenceList({ references, activeReferenceId, onSelect }: { ref
     ));
 }
 
-function ReferencePreview({ reference }: { reference: CanvasResourceReference }) {
+export function ReferencePreview({ reference }: { reference: CanvasResourceReference }) {
     const [visible, setVisible] = useState(false);
     const previewRef = useRef<HTMLSpanElement>(null);
-    const references = useMemo(() => [reference], [reference]);
+    const references = useMemo(() => visible ? [reference] : [], [visible, reference]);
     const [resolved] = useResolvedCanvasResourceReferences(references, { videoPreviewEnabled: visible });
     useEffect(() => {
         const element = previewRef.current;
-        if (!element || reference.kind !== "video") return;
+        if (!element) return;
+        if (typeof IntersectionObserver === "undefined") { setVisible(true); return; }
         const observer = new IntersectionObserver(([entry]) => setVisible(entry.isIntersecting));
         observer.observe(element);
         return () => observer.disconnect();
     }, [reference.kind]);
-    return <span ref={previewRef} className="inline-flex shrink-0"><ResolvedReferencePreview reference={resolved} /></span>;
+    return <span ref={previewRef} className="inline-flex shrink-0"><ResolvedReferencePreview reference={resolved ?? reference} /></span>;
 }
 
 function ResolvedReferencePreview({ reference }: { reference: CanvasResourceReference }) {
-    if (reference.kind === "image" && reference.previewUrl) return <img src={reference.previewUrl} alt="" className="canvas-resource-mention-preview is-image" />;
-    if (reference.kind === "video" && reference.previewUrl) return <img src={reference.previewUrl} alt="" className="canvas-resource-mention-preview is-video" loading="lazy" decoding="async" />;
-    if (reference.kind === "character" && reference.previewUrl) return <img src={reference.previewUrl} alt="" className="canvas-resource-mention-preview is-character" />;
+    const [failedUrl, setFailedUrl] = useState<string>();
+    const url = reference.previewUrl;
+    if (url && url !== failedUrl && ["image", "video", "character"].includes(reference.kind)) {
+        return <img src={url} alt="" loading="lazy" decoding="async" className={`canvas-resource-mention-preview is-${reference.kind}`} onError={() => setFailedUrl(url)} />;
+    }
     if (reference.kind === "skill") {
         return (
             <span className="canvas-resource-mention-preview is-skill">

@@ -1,3 +1,4 @@
+import { useAssistantFeedback } from "@/components/assistant/assistant-status-banner";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { nanoid } from "nanoid";
 import { ASSISTANT_TURN_INCOMPLETE_TEXT, agentAssistantFailureText, steerAgentChat } from "@/services/api/agent-assistant";
@@ -8,7 +9,7 @@ import { useEffectiveConfig } from "@/stores/use-config-store";
 import { flushModelConfig } from "@/services/model-config-repository";
 import { workspaceCapabilities } from "@/services/workspace-mode";
 import { isAssistantConnectionFailure, prepareAssistantSend, waitForAssistant } from "../canvas/assistant-readiness";
-import { assistantLifecycleText } from "../canvas/canvas-assistant-copy";
+import { assistantCompactionNote, assistantLifecycleText } from "../canvas/canvas-assistant-copy";
 import { updateCreationActivity, type CreationActivity } from "./creation-activity";
 import { getErrorMessage } from "@/lib/errors";
 import type { AssistantContextUsage } from "@/services/api/agent-assistant";
@@ -20,9 +21,14 @@ const UNCONFIRMED_READ_LIMIT = 5;
 
 // Pi owns the transcript. This hook holds only the current observer projection.
 export function useAssistantSession(scope: AssistantBusinessScope | null) {
+    const key = scope ? `${scope.kind}:${scope.id}` : "";
+    const { feedback, notify, clearFeedback } = useAssistantFeedback(key);
+    const showCompaction = useCallback((report: AssistantTurn["compactionReport"]) => {
+        const note = assistantCompactionNote(report);
+        if (note) notify(note, "info");
+    }, [notify]);
     const config = useEffectiveConfig();
     const selectedModel = useMemo(() => resolveAssistantModel(config), [config]);
-    const key = scope ? `${scope.kind}:${scope.id}` : "";
     const [turns, setTurns] = useState<AssistantTurn[]>([]);
     const [pendingTurn, setPendingTurn] = useState<AssistantTurn | null>(null);
     const [loadedSkills, setLoadedSkills] = useState<AssistantLoadedSkill[]>([]);
@@ -110,7 +116,9 @@ export function useAssistantSession(scope: AssistantBusinessScope | null) {
             });
             if (history.active && !awaitingTurn.current) awaitingTurn.current = history.active.turnId;
             const awaiting = awaitingTurn.current;
-            if (!awaiting || history.turns.some(turn => turn.turnId === awaiting)) {
+            const settled = awaiting ? history.turns.find(turn => turn.turnId === awaiting) : undefined;
+            if (!awaiting || settled) {
+                if (settled) showCompaction(settled.compactionReport);
                 awaitingTurn.current = null;
                 pendingAdmission.current = null;
                 missingTurnReads.current = 0;
@@ -160,7 +168,7 @@ export function useAssistantSession(scope: AssistantBusinessScope | null) {
             }
             throw cause;
         }
-    }, []);
+    }, [showCompaction]);
 
     const refresh = useCallback((): Promise<AssistantHistory | undefined> => {
         if (historyRequest.current) return historyRequest.current;
@@ -292,6 +300,7 @@ export function useAssistantSession(scope: AssistantBusinessScope | null) {
                     physicalId = end.turnId || physicalId;
                     // 认不出的原因用中性兜底，与历史读取和画布一致；不能一律说成助手暂时不可用。
                     update({ ...end, contentParts: end.contentParts, reply: end.error ? end.reply || draft.reply : end.reply, error: end.error ? agentAssistantFailureText(end.errorReason ?? undefined, ASSISTANT_TURN_INCOMPLETE_TEXT) : null, turnId: end.turnId || currentId, logicalTurnId: end.logicalTurnId || draft.logicalTurnId || currentId });
+                    showCompaction(end.compactionReport);
                     completedTurn = { ...draft };
                     onCompleted?.(completedTurn);
                 },
@@ -372,5 +381,5 @@ export function useAssistantSession(scope: AssistantBusinessScope | null) {
         finally { if (generation === epoch.current) { stopPending.current = false; setStopping(false); } }
     };
     return { turns, pendingTurn, loadedSkills, busy, activeTurnId: busy ? awaitingTurn.current || activities.turnId : "", loading, error, connection, sessionId, contextUsage, send, supplement, supplementBusy, supplementError, cancelQuestions, stop, stopping, refresh, hasMore, loadingMore, loadMore, activities, draftVersion,
-        lifecycleNotice: busy ? lifecycleNotice : null };
+        feedback, notify, clearFeedback, lifecycleNotice: busy ? lifecycleNotice : null };
 }

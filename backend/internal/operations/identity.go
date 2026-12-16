@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"reflect"
+
+	"infinite-canvas/backend/internal/canvas"
 )
 
 // CallerKind 是一次操作的调用方身份。同一套操作对三种入口都有效：
@@ -93,11 +95,12 @@ func (c Caller) assistantSchema() bool {
 
 // Request 是一次操作调用的入参。
 type Request struct {
-	Context context.Context
-	OpID    string
-	Op      string
-	UserID  string
-	Caller  Caller
+	Placement canvas.NodePlacement
+	Context   context.Context
+	OpID      string
+	Op        string
+	UserID    string
+	Caller    Caller
 	// ReadOnly 是 Caller.ReadOnly 的便捷字段；现有调用方只填它时仍然有效。
 	ReadOnly bool
 	Params   json.RawMessage

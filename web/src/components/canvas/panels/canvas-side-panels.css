@@ -30,9 +30,9 @@
 .canvas-side-rail-brand-mark[data-logo-frame-enabled="false"] { background: #f4f4f4 !important; border-radius: 7px !important; }
 .canvas-side-rail-brand-image { width: 18px; height: 18px; object-fit: contain; filter: invert(1); }
 .canvas-side-rail-brand-fallback { color: #101010; font-size: 12px; font-weight: 700; line-height: 1; }
-/* 图标 17px + 10px 文字上下排列，最小高 42px；栏宽 48px。 */
+/* 图标与文字上下排列，最小高 42px；栏宽 48px。 */
 .canvas-side-rail-button {
-    --canvas-side-rail-button-radius: 10px;
+    --canvas-side-rail-button-radius: var(--canvas-control-radius);
     position: relative;
     display: grid;
     grid-template-rows: 20px auto;
@@ -55,7 +55,7 @@
 .canvas-side-rail-button:focus-visible { outline: 2px solid var(--canvas-node-active-stroke); outline-offset: -2px; }
 .canvas-side-rail-icon { position: relative; display: grid; width: 28px; height: 20px; place-items: center; }
 .canvas-side-rail-icon > svg { width: 17px; height: 17px; stroke-width: 1.75; }
-.canvas-side-rail-label { font-size: var(--fs-tiny); font-weight: 500; line-height: 1; white-space: nowrap; }
+.canvas-side-rail-label { font-size: var(--fs-label); font-weight: 400; line-height: 1.27; white-space: nowrap; }
 .canvas-side-rail-progress {
     position: absolute;
     inset: 0;

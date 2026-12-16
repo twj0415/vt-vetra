@@ -1,11 +1,11 @@
 import type { ReactNode } from "react";
-import { Brush, Camera, Copy, Eraser, FileText, Globe2, Grid2x2, Layers3, Lock, LockOpen, Maximize2, PencilLine, Crop, RefreshCw, RotateCcw, RotateCw, ScanText, SlidersHorizontal, Smile, SquareDashed, Sun, Upload, Scaling } from "lucide-react";
+import { Brush, Camera, Copy, Eraser, FileText, Globe2, Grid2x2, Layers3, Lock, LockOpen, PencilLine, Crop, RefreshCw, RotateCcw, RotateCw, ScanText, SlidersHorizontal, Smile, SquareDashed, Sun, Upload, Scaling } from "lucide-react";
 
 import type { CanvasNodeData } from "@/types/canvas";
 import type { NodeToolbarGroup } from "@/lib/canvas/tool-registry";
 import { canRotateCanvasImage, currentImageRotation, type ImageRotationDirection } from "@/lib/canvas/canvas-image-rotation";
 
-type ImageNodeActionToolId = "copyPrompt" | "reversePrompt" | "replace" | "resize" | "annotation" | "maskEdit" | "regionEdit" | "textEdit" | "removeBackground" | "decomposeLayers" | "emotion" | "portraitTexture" | "crop" | "split" | "upscale" | "superResolve" | "angle" | "lighting" | "panorama" | "view" | "rotateClockwise" | "rotateCounterclockwise" | "restoreImageOrientation";
+type ImageNodeActionToolId = "copyPrompt" | "reversePrompt" | "replace" | "resize" | "annotation" | "maskEdit" | "regionEdit" | "textEdit" | "removeBackground" | "decomposeLayers" | "emotion" | "portraitTexture" | "crop" | "split" | "upscale" | "superResolve" | "angle" | "lighting" | "panorama" | "rotateClockwise" | "rotateCounterclockwise" | "restoreImageOrientation";
 
 export type ImageToolState = {
     /** 有图片正在旋转；同一时间只处理一次旋转，避免重复上传。 */
@@ -29,7 +29,6 @@ type ImageToolHandlers = {
     onAngle: (node: CanvasNodeData) => void;
     onLighting: (node: CanvasNodeData) => void;
     onPanorama: (node: CanvasNodeData) => void;
-    onViewImage: (node: CanvasNodeData) => void;
     onCopyPrompt: (node: CanvasNodeData) => void;
     onReversePrompt: (node: CanvasNodeData) => void;
     onRotateImage?: (node: CanvasNodeData, direction: ImageRotationDirection) => void;
@@ -261,14 +260,6 @@ const imageToolDefinitions: ImageToolDefinition[] = [
         group: "lighting",
         order: 30,
         run: (node, handlers) => handlers.onLighting(node),
-    },
-    {
-        id: "view",
-        label: "预览",
-        icon: () => <Maximize2 className="size-3.5" />,
-        group: "utility",
-        order: 10,
-        run: (node, handlers) => handlers.onViewImage(node),
     },
     {
         id: "panorama",

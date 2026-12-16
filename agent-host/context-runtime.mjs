@@ -83,8 +83,8 @@ export function createContextRuntime(entry, readHost, updateHost, report = () =>
     const minimum = view.head?.kind === 'pi.reset' ? view.head.id : 0;
     return { host, texts, records: records.filter(item => item.entryId >= minimum) };
   }
-  async function ensure() {
-    const { host, records } = await sources();
+  async function ensure(snapshot) {
+    const { host, records } = snapshot ?? await sources();
     await commit(doc => {
       assertContinuity(doc);
       if (doc.scope && (doc.scope !== entry.runtimeKey || doc.sessionId !== entry.sessionId)) throw contextFailure('scope_denied');
@@ -105,7 +105,8 @@ export function createContextRuntime(entry, readHost, updateHost, report = () =>
   // strict 用于生成准备等付费路径：来源对不上就阻断，不能拿无法核对的约束去生成。
   // 普通对话改为剔除无法核对的约束后继续：一条历史记录出问题，不能让整个会话从此每轮都失败。
   async function validate({ strict = true } = {}) {
-    const doc = await ensure(), { texts } = await sources();
+    const snapshot = await sources();
+    const doc = await ensure(snapshot), { texts } = snapshot;
     const invalidSources = new Set(), invalidConstraints = new Set();
     for (const source of doc.sources) {
       if (!texts.has(source.id)) { if (strict) throw contextFailure('context_required_source_missing'); invalidSources.add(source.id); continue; }
@@ -161,7 +162,10 @@ export function createContextRuntime(entry, readHost, updateHost, report = () =>
   const tools = [{ name: 'context_update', label: 'context.update', readOnly: true, replay: 'safe', parameters: CONTEXT_UPDATE_PARAMETERS,
     description: '可选。用户原话已由程序自动保存，普通轮次不需要调用。仅在以下情况使用：用户切换到另一个作品（action=new，新 workItemId）；用户撤销或替换之前的要求（constraints 的 retract/supersede）；用户明确结束或放弃当前作品（complete/cancel）。约束只能逐字引用用户原文，推断只能 propose。expectedRevision 取自会话工作投影。不表示媒体生成授权。',
     execute: async (_id, args) => {
-      await ensure(); const { texts } = await sources(); let receipt;
+      const snapshot = await sources();
+      await ensure(snapshot);
+      const { texts } = snapshot;
+      let receipt;
       await commit(doc => {
         // Validate a copy first: failed proposals must not partially mark coverage.
         const candidate = JSON.parse(JSON.stringify(doc));
@@ -177,7 +181,8 @@ export function createContextRuntime(entry, readHost, updateHost, report = () =>
     parameters: { type: 'object', additionalProperties: false, properties: { sourceId: { type: 'string' },
       offset: { type: 'integer', minimum: 0 }, limit: { type: 'integer', minimum: 1, maximum: SOURCE_PAGE_CHARS } }, required: ['sourceId', 'offset', 'limit'] },
     execute: async (_id, args) => {
-      const doc = await ensure(), source = doc.sources.find(item => item.id === args.sourceId), { texts } = await sources();
+      const snapshot = await sources();
+      const doc = await ensure(snapshot), source = doc.sources.find(item => item.id === args.sourceId), { texts } = snapshot;
       const text = texts.get(args.sourceId);
       if (!source || typeof text !== 'string' || contextDigest(text) !== source.hash) throw contextFailure('context_required_source_missing');
       assertDerivedText(text);
@@ -229,7 +234,8 @@ export function createContextRuntime(entry, readHost, updateHost, report = () =>
     try { fallback = Boolean((await api.snapshot(LiveDoc, api.conversationId, context ?? CTX))?.compactionFailure); }
     catch (error) { report(error, 'compaction_status'); }
     try {
-      const doc = await ensure(), { host, texts } = await sources();
+      const snapshot = await sources();
+      const doc = await ensure(snapshot), { host, texts } = snapshot;
       const receipt = { ...compactionReceipt(doc, compaction, [...host.turns, ...(host.active ? [host.active] : [])]),
         taskId: String(api.taskId), mode: fallback ? 'fallback' : 'model', at: new Date().toISOString() };
       let summary;
@@ -320,7 +326,8 @@ export function createContextRuntime(entry, readHost, updateHost, report = () =>
     return released;
   }
   async function generationSources() {
-    const doc = await ensure(), { texts } = await sources();
+    const snapshot = await sources();
+    const doc = await ensure(snapshot), { texts } = snapshot;
     if (contextWork(doc)?.status === 'waiting_user') throw contextFailure('creation_waiting_user');
     if (doc.constraints.some(item => item.workItemId === doc.focusId && item.status === 'conflict')) throw contextFailure('context_constraint_conflict');
     if (!doc.constraints.some(item => item.workItemId === doc.focusId && ['active', 'retracted', 'superseded'].includes(item.status)
@@ -346,7 +353,9 @@ export function createContextRuntime(entry, readHost, updateHost, report = () =>
     const frozen = JSON.parse(snapshot.canonicalJSON);
     const covered = item => frozen.constraints.some(prior => prior.workItemId === frozen.focusId && prior.status === 'active' && prior.source?.turnId === item.turnId && prior.text === item.text);
     if (selected.every(covered)) return snapshot;
-    await ensure(); const { texts } = await sources();
+    const current = await sources();
+    await ensure(current);
+    const { texts } = current;
     await commit(doc => {
       // Validate a copy first: an oversized projection must not keep a partial adoption.
       const candidate = JSON.parse(JSON.stringify(doc));

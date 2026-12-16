@@ -57,14 +57,16 @@ export function canvasGridMetrics(viewport: ViewportTransform, base = CANVAS_GRI
         const offset = snapToDevicePixel(((value % spacing) + spacing) % spacing);
         return offset >= spacing ? offset - spacing : offset;
     };
-    return { spacing, offsetX: wrap(viewport.x + CANVAS_GRID_BLEED), offsetY: wrap(viewport.y + CANVAS_GRID_BLEED) };
+    const opacity = base === CANVAS_DOT_GRID_BASE ? Math.min(0.62, Math.max(0.06, viewport.k * 0.75 - 0.08)) : 0.4;
+    return { spacing, offsetX: wrap(viewport.x + CANVAS_GRID_BLEED), offsetY: wrap(viewport.y + CANVAS_GRID_BLEED), opacity };
 }
 
-/** 平移只改 transform（合成层），缩放跨档时才改 background-size。 */
+/** 平移只改 transform，缩放时只更新网格层自身的间距和透明度。 */
 function applyCanvasGridViewport(gridLayer: HTMLElement, viewport: ViewportTransform) {
-    const { spacing, offsetX, offsetY } = canvasGridMetrics(viewport, Number(gridLayer.dataset.canvasGridBase) || CANVAS_GRID_BASE);
+    const { spacing, offsetX, offsetY, opacity } = canvasGridMetrics(viewport, Number(gridLayer.dataset.canvasGridBase) || CANVAS_GRID_BASE);
     const size = `${spacing}px ${spacing}px`;
     if (gridLayer.style.backgroundSize !== size) gridLayer.style.backgroundSize = size;
+    if (gridLayer.style.opacity !== String(opacity)) gridLayer.style.opacity = String(opacity);
     gridLayer.style.transform = `translate3d(${offsetX}px, ${offsetY}px, 0)`;
 }
 

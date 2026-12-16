@@ -12,7 +12,7 @@ const referencePurposes: Record<GenerationReferenceRole, AssistantAttachment["pu
 };
 
 function validateCreationIntent(operation: CreationGenerationIntent["operation"], references: CreationGenerationIntent["references"], attachments: AssistantAttachment[]) {
-    if (references.length > 16 || references.length !== attachments.length
+    if (references.length > 70 || references.length !== attachments.length
         || references.some((item, index) => item.resourceId !== attachments[index]?.resourceId)) throw new Error("生成意图与参考素材顺序不一致，请重新发送");
     const targets = references.filter(item => item.role === "edit-target").length;
     if (!["create", "edit", "reference"].includes(operation)
@@ -103,7 +103,7 @@ export async function buildCreationGenerationTemplate(conversationId: string, ki
     const capability = modelCapabilityConfigFor(config, config.model);
     if (!capability[kind]) throw new Error("所选模型不支持当前创作类型，请重新选择");
     assertCreationImageModel(kind, capability);
-    const request = await prepareBackendGenerationTask({ mode: kind, prompt: prompt.trim(), config, metadata: { source: "creation-chat", conversationId } });
+    const request = await prepareBackendGenerationTask({ mode: kind, prompt: prompt.trim(), config, metadata: { source: "creation-chat", conversationId } }, true);
     const input = structuredClone(request.input || {}) as Record<string, unknown>;
     const requestConfig = input.config as Record<string, unknown> | undefined;
     if (requestConfig) for (const key of ["apiKey", "secretKey", "headers", "baseUrl"]) delete requestConfig[key];

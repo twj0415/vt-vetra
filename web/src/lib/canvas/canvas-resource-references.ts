@@ -2,6 +2,8 @@ import { imageReferenceLabel } from "@/lib/image-reference-prompt";
 import { canvasNodeVideoPreviewUrl, canvasVideoAssetPreviewUrl } from "@/lib/canvas/canvas-media-preview";
 import { writeCanvasNodePrompt } from "@/lib/canvas/canvas-node-prompt";
 import { getNodeResourceKind } from "@/lib/canvas/node-registry";
+import { compileCharacterReferencePrompt } from "@/lib/canvas/canvas-character-reference";
+import { isManualCanvasCharacterCard } from "@/lib/canvas/canvas-node-semantics";
 import { seedanceReferenceLabel } from "@/lib/seedance-video";
 import type { Skill } from "@/services/api/skills";
 import type { Asset, AssetCategory } from "@/stores/use-asset-store";
@@ -30,6 +32,8 @@ export type CanvasResourceReference = {
     text?: string;
     active: boolean;
     sourceType?: CanvasNodeTypeId;
+    memberCount?: number;
+    memberIds?: string[];
     skill?: Skill;
     skillGroup?: string;
     skillFavorite?: boolean;
@@ -48,7 +52,8 @@ export function canvasSkillMentionToken(skillId: string) {
 
 /** Display the source name while keeping numbered labels stable for model prompts. */
 export function canvasResourceDisplayName(reference: CanvasResourceReference) {
-    return reference.title.trim() || reference.label;
+    const name = reference.title.trim() || reference.label;
+    return reference.memberCount == null ? name : `${name} · ${reference.memberCount} 个成员`;
 }
 
 export function canvasNodeMentionToken(nodeId: string) {
@@ -301,6 +306,13 @@ export function buildCanvasResourceReferences(nodes: CanvasNodeData[], connectio
 
 /** Agent 的 @ 菜单覆盖整个画布，而不是只覆盖可作为生成输入的资源节点。 */
 export function buildCanvasAgentMentionReferences(nodes: CanvasNodeData[]): CanvasResourceReference[] {
+    const members = new Map<string, string[]>();
+    for (const node of nodes) {
+        if (!node.parentId) continue;
+        const ids = members.get(node.parentId) ?? [];
+        ids.push(node.id);
+        members.set(node.parentId, ids);
+    }
     return nodes.map((node, index) => {
         const kind = resourceKind(node) || "text";
         const fallbackTitle = `节点 ${index + 1}`;
@@ -317,14 +329,15 @@ export function buildCanvasAgentMentionReferences(nodes: CanvasNodeData[]): Canv
                   : node.type === CanvasNodeType.Video
                     ? canvasNodeVideoPreviewUrl(node)
                     : node.metadata?.previewContent || node.metadata?.content,
-            storageKey: node.metadata?.storageKey,
+            storageKey: node.metadata?.characterImage?.storageKey || node.metadata?.storageKey,
             previewStorageKey: node.type === CanvasNodeType.Video ? node.metadata?.videoPreview?.storageKey : undefined,
             videoPreviewSource: node.type === CanvasNodeType.Video ? { metadata: node.metadata } : undefined,
             drawingId: node.type === CanvasNodeType.Drawing ? node.metadata?.drawingId : undefined,
             drawingRevision: node.type === CanvasNodeType.Drawing ? node.metadata?.drawingRevision : undefined,
-            text: node.metadata?.content || node.metadata?.composerContent || node.metadata?.prompt || node.title,
+            text: isManualCanvasCharacterCard(node) ? compileCharacterReferencePrompt(node.title, node.metadata?.characterDefinition || {}) : node.metadata?.content || node.metadata?.composerContent || node.metadata?.prompt || node.title,
             active: true,
             sourceType: node.type,
+            ...(node.type === CanvasNodeType.Frame ? { memberCount: members.get(node.id)?.length ?? 0, memberIds: members.get(node.id) } : {}),
             mentionToken: canvasNodeMentionToken(node.id),
         };
     });
@@ -484,12 +497,12 @@ function labelResourceNodes(nodes: CanvasNodeData[], active: boolean) {
                       : node.type === CanvasNodeType.Video
                         ? canvasNodeVideoPreviewUrl(node)
                         : node.metadata?.previewContent || node.metadata?.content,
-                storageKey: node.metadata?.storageKey,
+                storageKey: node.metadata?.characterImage?.storageKey || node.metadata?.storageKey,
                 previewStorageKey: node.type === CanvasNodeType.Video ? node.metadata?.videoPreview?.storageKey : undefined,
                 videoPreviewSource: node.type === CanvasNodeType.Video ? { metadata: node.metadata } : undefined,
                 drawingId: node.type === CanvasNodeType.Drawing ? node.metadata?.drawingId : undefined,
                 drawingRevision: node.type === CanvasNodeType.Drawing ? node.metadata?.drawingRevision : undefined,
-                text: node.metadata?.workflowKind === "character" ? node.metadata.characterPrompt : node.type === CanvasNodeType.Text ? node.metadata?.content || node.metadata?.prompt : node.type === CanvasNodeType.Skill ? skillResourceText(node) : undefined,
+                text: isManualCanvasCharacterCard(node) ? compileCharacterReferencePrompt(node.title, node.metadata?.characterDefinition || {}) : node.metadata?.workflowKind === "character" ? node.metadata.characterPrompt : node.type === CanvasNodeType.Text || node.type === CanvasNodeType.Markdown ? node.metadata?.content || node.metadata?.prompt : node.type === CanvasNodeType.Skill ? skillResourceText(node) : undefined,
                 active,
                 sourceType: node.type,
             },
@@ -513,6 +526,7 @@ function isResourceNode(node: CanvasNodeData) {
 function resourceKind(node: CanvasNodeData): CanvasResourceKind | null {
     // 角色卡是跨类型覆盖：任何节点带上角色元数据都按角色处理，故先于按类型判定。
     if (node.metadata?.workflowKind === "character" && node.metadata.characterAssetId) return "character";
+    if (isManualCanvasCharacterCard(node)) return node.metadata?.characterImage ? "image" : "text";
     return getNodeResourceKind(node);
 }
 

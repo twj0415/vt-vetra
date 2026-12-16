@@ -9,7 +9,6 @@
 .creation-file-drop li strong { flex-shrink: 0; font-weight: 500; }
 .creation-file-drop li span { overflow-wrap: anywhere; }
 .creation-file-drop .creation-file-drop-note { color: var(--muted-foreground); }
-.creation-chat-file-feedback { overflow-wrap: anywhere; }
 .creation-chat-user-group > .assistant-skills { justify-content: flex-end; }
 .creation-footer-chip { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); height: 36px; padding: 0 var(--space-3); border: 1px solid transparent; border-radius: var(--radius-lg); background: transparent; color: var(--muted-foreground); font: inherit; font-size: var(--fs-caption); white-space: nowrap; cursor: pointer; transition: background var(--motion-dur-fast) ease, color var(--motion-dur-fast) ease; }
 .creation-footer-chip:hover:not(:disabled), .creation-footer-chip[aria-expanded="true"] { color: var(--foreground); background: var(--muted); }
@@ -40,11 +39,11 @@
 .creation-mode-tabs button[aria-selected="true"] { cursor: default; }
 /* 选中样式跟着 thumb（悬停预览时也一样）：墨色文字 + 模式色图标；等 thumb 走到一半再点亮，离开立即变灰。 */
 .creation-mode-tabs button[data-active] { color: var(--user-ink); }
-.creation-mode-tabs button[data-active] > svg { color: var(--creation-mode-accent); }
+.creation-mode-tabs button[data-active] > svg { color: color-mix(in srgb, var(--creation-mode-accent) 80%, var(--user-ink)); }
 .creation-mode-tabs button[data-active], .creation-mode-tabs button[data-active] > svg { transition-delay: calc(var(--motion-delay-md) * var(--motion-scale)); }
 .creation-mode-tabs button[data-mode="text"] { --creation-mode-accent: var(--creation-mode-text); }
-.creation-mode-tabs button[data-mode="image"] { --creation-mode-accent: var(--creation-mode-image); }
-.creation-mode-tabs button[data-mode="video"] { --creation-mode-accent: var(--creation-mode-video); }
+.creation-mode-tabs button[data-mode="image"] { --creation-mode-accent: color-mix(in srgb, var(--creation-mode-image) 60%, var(--cn-type-image)); }
+.creation-mode-tabs button[data-mode="video"] { --creation-mode-accent: color-mix(in srgb, var(--creation-mode-video) 60%, var(--cn-type-video)); }
 /* 禁用与底栏一致：文字和图标降到产品统一的 .42（workspace-product.css 的 .ant-btn:disabled）；
    thumb 是面板的一部分，不跟着变淡。禁用时组件不做悬停预览。 */
 .creation-mode-tabs button:disabled { cursor: not-allowed; opacity: .42; }
@@ -65,9 +64,9 @@
     .creation-chat:not(.is-home) .creation-mode-tabs { --tab-height: 40px; --tab-peek: 8px; --tab-hide-delay: 200ms; display: flex; width: max-content; max-width: 100%; z-index: 0; margin-bottom: calc(-1 * var(--tab-height)); transform: translateY(calc(-1 * var(--tab-peek))); transition: transform var(--tab-slide) var(--tab-hide-delay), z-index 0s linear var(--tab-hide-delay); }
     .creation-chat:not(.is-home) .creation-chat-input:is(:hover, .is-mode-intro, :has(.creation-mode-tabs:focus-within)) .creation-mode-tabs { z-index: 2; transform: translateY(calc(-1 * var(--tab-height))); transition: transform var(--tab-slide), z-index 0s linear var(--motion-dur-base-calc); }
     .creation-chat:not(.is-home) .canvas-assistant-composer-chat { z-index: 1; }
-    /* 升起的标签伸出输入区 32px：消息列表底部多留这段空间，补充失败提示也让出位置，标签不压住内容。 */
+    /* 输入区出现提示时，标签在提示下方占位，避免悬停时盖住操作按钮。 */
     .creation-chat:not(.is-home) .creation-chat-thread { padding-bottom: calc(var(--space-6) + 32px); }
-    .creation-chat:not(.is-home) .creation-chat-input > .creation-chat-error { margin-bottom: 36px; }
+    .creation-chat:not(.is-home) .creation-chat-input .assistant-status-banner + .creation-composer-header .creation-mode-tabs { margin-bottom: 0; transform: none; z-index: 2; transition: none; }
 }
 @media (hover: hover) and (max-width: 760px) {
     /* 窄窗口里居中的"回到最新"会和左侧升起的标签相撞，抬到标签上方。 */
@@ -88,32 +87,24 @@
 .creation-media-toolbar { display: flex; flex: 1 1 auto; align-items: center; flex-wrap: wrap; gap: var(--space-2); min-width: 0; }
 .creation-parameter-trigger { flex: 0 1 max-content; width: max-content; max-width: min(320px, calc(100vw - 48px)); min-width: 0; padding-inline: var(--space-2); }
 .creation-parameter-summary { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.creation-parameter-short { display: none; }
 .creation-parameter-count { flex: 0 0 auto; padding: 0; color: inherit; font-size: inherit; line-height: inherit; white-space: nowrap; }
 .creation-parameter-popover, .creation-prompt-popover,
 .creation-parameter-select-popup, .creation-file-menu { transition-property: opacity !important; }
 @media (prefers-reduced-motion: reduce) { .creation-file-menu { transform: none !important; } }
-/* 参数面板：一屏平铺，每行"左标题 + 右侧多选一按钮组（ChoiceGroup）"，选中即生效。
-   按钮组是一条浅底轨道，选中项抬起为面板色块，一眼看出"只能选一个"。 */
-.creation-parameter-panel { --param-label: 60px; display: flex; flex-direction: column; gap: var(--space-2); width: min(380px, calc(100vw - 56px)); max-height: min(480px, calc(100dvh - 64px)); overflow: hidden; color: var(--user-ink); }
-.creation-parameter-body { display: grid; gap: var(--space-3); min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 2px; }
-.creation-parameter-row { display: grid; grid-template-columns: var(--param-label) minmax(0, 1fr); align-items: start; gap: var(--space-2); }
-.creation-parameter-row > .creation-field-title { display: flex; align-items: center; min-height: 34px; }
-.creation-parameter-value { display: flex; align-items: center; min-height: 34px; font-size: 12px; font-variant-numeric: tabular-nums; }
-.creation-field-title { color: var(--user-ink-muted); font-size: 12px; font-weight: 500; }
-.creation-parameter-panel .choice-group { --choice-track: var(--user-surface-muted); --choice-selected: color-mix(in srgb, var(--user-ink) 16%, var(--user-input-bg)); --choice-fg: var(--user-ink-muted); --choice-fg-strong: var(--user-ink); }
-.creation-parameter-panel .choice-group > button[aria-checked="true"] { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--user-ink) 24%, transparent), var(--elevation-card); }
-/* 像素读数 / 说明：缩进到选项列下的一行小字。 */
-.creation-parameter-note { margin: calc(-1 * var(--space-2)) 0 0 calc(var(--param-label) + var(--space-2)); color: var(--user-ink-muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.creation-parameter-panel { display: flex; flex-direction: column; gap: var(--space-2); width: min(322px, calc(100vw - 48px)); max-height: min(620px, calc(100dvh - 90px)); overflow: hidden; }
+.creation-parameter-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--space-1); scrollbar-width: thin; }
+.creation-parameter-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
+.creation-field-title { color: var(--user-ink); font-size: var(--gen-label); font-weight: 600; padding-inline: var(--space-1); }
+.creation-parameter-note { margin: calc(-1 * var(--space-2)) var(--space-1) 0; color: var(--user-ink-muted); font-size: var(--fs-caption); font-variant-numeric: tabular-nums; }
+.creation-parameter-trigger[aria-expanded="true"] > svg:last-child { transform: rotate(180deg); }
 /* 数量：快捷按钮组 + 轨道外的小数字框；输入值不在快捷项里时数字框呈选中态。 */
 .creation-count-choices { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
 .creation-count-choices > .choice-group { flex: 1; }
-.creation-count-choices > .ant-input-number { flex: 0 0 56px; width: 56px; height: 34px; border: 0; border-radius: var(--r-md); background: var(--user-surface-muted); box-shadow: none; font-size: 12px; }
+.creation-count-choices > .ant-input-number { flex: 0 0 calc((100% - 3 * var(--space-2)) / 4); min-width: 0; height: 34px; border: 1px solid var(--gen-line); border-radius: var(--r-md); background: transparent; box-shadow: none; font-size: var(--gen-label); }
 .creation-count-choices > .ant-input-number .ant-input-number-input { height: 34px; padding-inline: var(--space-1); text-align: center; font-variant-numeric: tabular-nums; }
 .creation-count-choices > .ant-input-number-focused { outline: 2px solid var(--control-focus-ring); outline-offset: 2px; }
-.creation-count-choices > .ant-input-number.is-active { color: var(--user-ink); background: var(--user-input-bg); box-shadow: inset 0 0 0 1px var(--user-border-strong); font-weight: 600; }
-.creation-duration { display: flex; align-items: center; gap: var(--space-3); min-width: 0; min-height: 34px; }
-.creation-duration .ant-slider { flex: 1; min-width: 0; margin: 0 4px; }
-.creation-duration output { flex-shrink: 0; min-width: 36px; font-size: 12px; font-variant-numeric: tabular-nums; text-align: right; }
+.creation-count-choices > .ant-input-number.is-active { color: var(--user-ink); border-color: var(--gen-stroke); background: var(--gen-fill); font-weight: 600; }
 .creation-parameter-switches { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-5); padding-top: var(--space-3); border-top: 1px solid var(--user-border); }
 .creation-parameter-switches label { display: inline-flex; align-items: center; gap: var(--space-2); min-height: 32px; color: var(--user-ink-muted); font-size: 12px; }
 .creation-generation-caption { font-size: var(--fs-caption); color: var(--muted-foreground); }
@@ -122,8 +113,7 @@
  .creation-footer-chip { min-height: 44px; }
  .creation-mode-tabs button { height: 44px; }
  .creation-mode-tabs-thumb { height: 44px; }
- .creation-parameter-panel .choice-group.is-ratio { grid-template-columns: repeat(4, minmax(0, 1fr)) !important; }
- .creation-parameter-panel .choice-group > button, .creation-count-choices > .ant-input-number, .creation-count-choices > .ant-input-number .ant-input-number-input { min-height: 44px; height: 44px; }
+ .creation-parameter-panel .choice-group:not(.is-ratio) > button, .creation-count-choices > .ant-input-number, .creation-count-choices > .ant-input-number .ant-input-number-input { min-height: 44px; height: 44px; }
  .creation-chat .creation-generate-button.ant-btn { min-height: 44px; }
 }
 @media (prefers-reduced-motion: reduce) { .creation-footer-chip { transition: none; } }
@@ -307,6 +297,7 @@
 .assistant-material-menu-chat .ant-dropdown-menu { padding: var(--space-1-half); }
 .assistant-material-menu-chat .ant-dropdown-menu-item-icon { color: var(--user-ink-muted); }
 .creation-popup-surface .ant-popover-container { padding: var(--space-2); }
+.creation-popup-surface.creation-parameter-popover .ant-popover-container { padding: var(--space-3) var(--space-2); background: var(--user-overlay-bg); border-radius: var(--r-3xl); border: 1px solid var(--user-border); }
 /* @ 素材与 / 技能菜单（自绘 portal）：同一块无边框浅投影面板。 */
 .canvas-resource-mention-menu.creation-popup-surface { border: 0; border-radius: var(--r-lg); background: var(--user-surface-raised); box-shadow: var(--elevation-overlay); }
 .canvas-resource-mention-menu.creation-popup-surface .canvas-resource-mention-search { border-radius: var(--r-md); background: var(--user-surface-muted); }
@@ -341,6 +332,15 @@
     .creation-chat .canvas-assistant-send:not(.creation-generate-button).ant-btn { width: 44px; min-width: 44px; height: 44px; }
     .creation-chat .creation-generate-button.ant-btn { height: 44px; }
     .creation-mode-tabs button { padding-inline: var(--space-3); }
+}
+@media (max-width: 460px) {
+    .creation-chat .creation-parameter-trigger { justify-content: center; gap: var(--space-1); padding-inline: var(--space-1); }
+    .creation-chat .creation-parameter-trigger .creation-parameter-summary,
+    .creation-chat .creation-parameter-trigger .creation-parameter-audio,
+    .creation-chat .creation-parameter-count > span,
+    .creation-chat .creation-parameter-trigger > svg:last-child { display: none; }
+    .creation-chat .creation-parameter-short { display: inline; }
+    .creation-chat .creation-parameter-trigger > svg:first-child { flex: none; }
 }
 .creation-chat-jump { position: absolute; bottom: calc(100% + 6px); left: 50%; transform: translateX(-50%); border-radius: var(--radius-lg); }
 .creation-chat-hint { color: var(--muted-foreground); font-size: var(--fs-caption); }
@@ -393,15 +393,6 @@
     .creation-skill-library .creation-skill-library-action > span:not(.ant-btn-icon) { display: none; }
 }
 .creation-chat-notice { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 0; color: var(--muted-foreground); font-size: var(--fs-caption); }
-.creation-composer-header.has-feedback { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-2) var(--space-4); }
-/* 提示与标签共同占位，避免桌面端浮出的标签覆盖报错。 */
-.creation-chat .creation-chat-input:has(.creation-chat-feedback) .creation-composer-header.has-feedback .creation-mode-tabs { flex-shrink: 0; margin: 0; transform: none; z-index: 1; }
-.creation-chat.is-home .creation-composer-header.has-feedback { margin-bottom: var(--space-5); }
-.creation-chat-feedback { display: flex; flex: 1 1 240px; min-width: 0; align-items: center; gap: var(--space-2); min-height: 40px; padding-block: var(--space-2); overflow-wrap: anywhere; }
-.creation-chat-feedback > span { flex: 1; min-width: 0; max-height: 6em; overflow-y: auto; }
-.creation-chat-feedback > .ant-btn { flex-shrink: 0; }
-.creation-chat-feedback.is-error { margin-bottom: var(--space-2); padding-inline: var(--space-3); border: 1px solid color-mix(in srgb, var(--destructive) 35%, transparent); border-radius: var(--radius-md); background: color-mix(in srgb, var(--destructive) 8%, var(--user-page-bg)); }
-.creation-chat-feedback.is-error > svg { flex-shrink: 0; color: var(--destructive); }
 .creation-attachment-progress { position: absolute; inset: auto var(--space-1-half) var(--space-1-half); height: var(--space-1); overflow: hidden; border-radius: var(--progress-bar-radius); background: var(--muted); }
 .creation-attachment-progress > span { display: block; height: 100%; border-radius: inherit; background: var(--progress-bar-fill); }
 .creation-attachment-retry.ant-btn { position: absolute; inset: auto var(--space-1) var(--space-1) auto; height: var(--space-6); padding: 0 var(--space-1); border: 1px solid var(--destructive); border-radius: var(--radius-sm); background: var(--card); color: var(--destructive); font-size: var(--fs-tiny); }

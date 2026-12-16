@@ -1,16 +1,18 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { App, Button, Dropdown, Input, Modal, Tag, Tooltip } from "antd";
 import type { MenuProps } from "antd";
-import { ChevronDown, ChevronRight, Clapperboard, MoreHorizontal, Play, Plus, SlidersHorizontal } from "lucide-react";
+import { ChevronDown, ChevronRight, Clapperboard, Expand, MoreHorizontal, Plus, SlidersHorizontal } from "lucide-react";
 
-import { canvasDockStyle } from "@/lib/canvas/canvas-aceternity-style";
+import { canvasDockCommandStyle } from "@/lib/canvas/canvas-aceternity-style";
 import { ASSET_CATEGORY_OPTIONS } from "@/lib/asset-category";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { resolveNodeToolbarPlacement, resolveToolbarTools, type NodeToolbarGroup, type ToolContext, type ToolbarHandlers } from "@/lib/canvas/tool-registry";
 import { subscribeCanvasGraphicsViewportPreview } from "@/lib/canvas/canvas-live-viewport";
 import { avoidCanvasNodePanels, canvasToolbarLayoutLevel } from "@/lib/canvas/canvas-overlay-layout";
+import { observeCanvasOcclusion } from "@/lib/canvas/canvas-occlusion";
 import { canvasNodeAssetCategory } from "@/lib/canvas/canvas-node-asset";
 import { canOpenCanvasNodePromptPanel } from "@/lib/canvas/canvas-node-semantics";
+import { getNodeInteraction, type NodeOpenAction } from "@/lib/canvas/node-registry";
 import type { ImageSplitParams } from "@/lib/canvas/canvas-image-data";
 import type { ImagePresetToolId } from "@/lib/canvas/image-preset-tools";
 import { formatBytes, getDataUrlByteSize } from "@/lib/image-utils";
@@ -26,6 +28,8 @@ import { CanvasImageCreativePresetPicker } from "./canvas-image-creative-preset-
 
 type CanvasNodeToolbarProps = {
     node: CanvasNodeData | null;
+    readOnly?: boolean;
+    onOpenNode: (node: CanvasNodeData, action: NodeOpenAction) => void;
     promptPanelNodeId?: string;
     onImagePreset?: (node: CanvasNodeData, presetId: ImagePresetToolId) => void;
     viewport: ViewportTransform;
@@ -33,7 +37,6 @@ type CanvasNodeToolbarProps = {
     onKeep: (nodeId: string) => void;
     onLeave: () => void;
     onInfo: (node: CanvasNodeData) => void;
-    onEditText: (node: CanvasNodeData) => void;
     onDecreaseFont: (node: CanvasNodeData) => void;
     onIncreaseFont: (node: CanvasNodeData) => void;
     onToggleDialog: (node: CanvasNodeData) => void;
@@ -41,7 +44,8 @@ type CanvasNodeToolbarProps = {
     onGenerateImage: (node: CanvasNodeData) => void;
     onUpload: (node: CanvasNodeData) => void;
     onDownload: (node: CanvasNodeData) => void;
-    onSaveAsset: (node: CanvasNodeData) => void;
+    isProjectLinked?: boolean;
+    onSaveAsset?: (node: CanvasNodeData) => void;
     onMaskEdit: (node: CanvasNodeData) => void;
     onRegionEdit?: (node: CanvasNodeData) => void;
     onTextEdit?: (node: CanvasNodeData) => void;
@@ -58,7 +62,6 @@ type CanvasNodeToolbarProps = {
     onPanorama: (node: CanvasNodeData) => void;
     onRotateImage?: (node: CanvasNodeData, direction: ImageRotationDirection) => void;
     rotatingImage?: boolean;
-    onViewImage: (node: CanvasNodeData) => void;
     onExtractVideoFrames: (node: CanvasNodeData, preset?: "current" | "first" | "last") => void;
     onExtractAudioFromVideo: (node: CanvasNodeData) => void;
     onTrimVideoSegments: (node: CanvasNodeData) => void;
@@ -98,6 +101,8 @@ type ToolbarTool = {
 
 export function CanvasNodeToolbar({
     node,
+    readOnly = false,
+    onOpenNode,
     promptPanelNodeId,
     onImagePreset,
     viewport,
@@ -105,7 +110,6 @@ export function CanvasNodeToolbar({
     onKeep,
     onLeave,
     onInfo,
-    onEditText,
     onDecreaseFont,
     onIncreaseFont,
     onToggleDialog,
@@ -113,6 +117,7 @@ export function CanvasNodeToolbar({
     onGenerateImage,
     onUpload,
     onDownload,
+    isProjectLinked = false,
     onSaveAsset,
     onMaskEdit,
     onRegionEdit,
@@ -130,7 +135,6 @@ export function CanvasNodeToolbar({
     onPanorama,
     onRotateImage,
     rotatingImage = false,
-    onViewImage,
     onExtractVideoFrames,
     onExtractAudioFromVideo,
     onTrimVideoSegments,
@@ -164,7 +168,7 @@ export function CanvasNodeToolbar({
     }, [node?.id]);
 
     const nodeId = node?.id;
-    const layoutKey = [nodeId, node?.type, simpleMode, Boolean(node?.metadata?.content)].join("/");
+    const layoutKey = [nodeId, node?.type, simpleMode, readOnly, Boolean(node?.metadata?.content)].join("/");
     useLayoutEffect(() => {
         measuredWidths.current = [];
         setLayoutLevel(0);
@@ -178,7 +182,8 @@ export function CanvasNodeToolbar({
             return;
         }
         const root = container.closest("main") || container.parentElement || container;
-        const panelSelector = "[data-canvas-node-panel], [data-canvas-occluder]";
+        const panelSelector = "[data-canvas-node-panel]";
+        let insets = { left: 0, right: 0 };
         const chromeSelector = ".canvas-topbar, .canvas-floating-dock";
         let panels: HTMLElement[] = [];
         let chrome: HTMLElement[] = [];
@@ -196,9 +201,10 @@ export function CanvasNodeToolbar({
             const visibleChrome = chrome.map(localRect).filter((box) => box.right > 0 && box.left < rect.width && box.top < rect.height && box.bottom > 0);
             const topBarBottom = Math.max(0, ...visibleChrome.filter((box) => box.top < 100 && box.bottom < rect.height / 2).map((box) => box.bottom));
             const dockTop = Math.min(rect.height, ...visibleChrome.filter((box) => box.top > rect.height / 2).map((box) => box.top));
-            const bounds = { left: 12, top: topBarBottom + 8, right: Math.max(12, rect.width - 12), bottom: dockTop - 8 };
+            const bounds = { left: Math.max(12, insets.left), top: topBarBottom + 8, right: rect.width - Math.max(12, insets.right), bottom: dockTop - 8 };
+            if (toolbar) toolbar.style.maxWidth = `${Math.max(1, bounds.right - bounds.left)}px`;
             const width = toolbar?.offsetWidth || 0;
-            const height = toolbar?.offsetHeight || 44;
+            const height = toolbar?.offsetHeight || 40;
             const halfWidth = width / 2;
             const panelRects = panels.map(localRect).filter((box) => box.right > box.left && box.bottom > box.top);
             const above = nodeRect.top - rect.top - 30;
@@ -244,6 +250,7 @@ export function CanvasNodeToolbar({
             if (records.some(({ addedNodes, removedNodes }) => [...addedNodes, ...removedNodes].some((child) => child instanceof Element && (child.matches(watched) || child.querySelector(watched))))) observe();
         });
         observer.observe(root, { subtree: true, childList: true });
+        const stopWatching = observeCanvasOcclusion(container, next => { insets = next; scheduleUpdate(); });
         observe();
         const unsubscribeViewport = subscribeCanvasGraphicsViewportPreview(container, scheduleUpdate);
         window.addEventListener("resize", scheduleUpdate);
@@ -252,6 +259,7 @@ export function CanvasNodeToolbar({
             resizeObserver.disconnect();
             positionObserver.disconnect();
             observer.disconnect();
+            stopWatching();
             unsubscribeViewport();
             window.removeEventListener("resize", scheduleUpdate);
         };
@@ -263,6 +271,7 @@ export function CanvasNodeToolbar({
     const isVideo = node.type === CanvasNodeType.Video;
     const isAudio = node.type === CanvasNodeType.Audio;
     const hasImage = isImage && Boolean(node.metadata?.content);
+    const interaction = getNodeInteraction(node, readOnly);
     const copyImagePrompt = (target: CanvasNodeData) => {
         const prompt = target.metadata?.prompt?.trim();
         if (!prompt) {
@@ -288,7 +297,6 @@ export function CanvasNodeToolbar({
         onAngle,
         onLighting,
         onPanorama,
-        onViewImage,
         onCopyPrompt: copyImagePrompt,
         onReversePrompt,
         onRotateImage,
@@ -299,7 +307,6 @@ export function CanvasNodeToolbar({
         onNodeInfo: onInfo,
         onNodeDelete: onDelete,
         onNodeRetry: onRetry,
-        onNodeEditText: onEditText,
         onNodeDecreaseFont: onDecreaseFont,
         onNodeIncreaseFont: onIncreaseFont,
         onNodeToggleDialog: onToggleDialog,
@@ -316,7 +323,6 @@ export function CanvasNodeToolbar({
         onNodeUpscale: onUpscale,
         onNodeSuperResolve: onSuperResolve,
         onNodeAngle: onAngle,
-        onNodeViewImage: onViewImage,
         onNodeExtractVideoFrames: onExtractVideoFrames,
         onNodeExtractAudioFromVideo: onExtractAudioFromVideo,
         onNodeTrimVideoSegments: onTrimVideoSegments,
@@ -336,7 +342,7 @@ export function CanvasNodeToolbar({
         selectedVideoCount: 0,
         canvasTool: "move",
         workspaceMode: workspaceMode || "professional",
-        isProjectLinked: false,
+        isProjectLinked,
         canUndo: false,
         canRedo: false,
         node,
@@ -380,7 +386,8 @@ export function CanvasNodeToolbar({
             onClick: () => onOpenStoryboardReferences(node),
         });
     }
-    const allTools: ToolbarTool[] = (hasImage && !simpleMode ? [...registryToolbarTools, ...imageTools] : registryToolbarTools).sort(compareToolbarTools);
+    const showImageTools = hasImage && !simpleMode;
+    const allTools: ToolbarTool[] = (showImageTools ? [...registryToolbarTools, ...imageTools] : registryToolbarTools).sort(compareToolbarTools);
     const compact = layoutLevel > 0;
     const narrow = layoutLevel > 1;
     const primary = allTools.filter((tool) => tool.group === "primary");
@@ -402,32 +409,25 @@ export function CanvasNodeToolbar({
         : [];
     const videoExtraction = [...videoKeyframeTools, ...allTools.filter((tool) => tool.id === "extractAudio")];
     const videoDirect = ["trimRegenerate", "edit"].flatMap((id) => allTools.filter((tool) => tool.id === id));
-    const videoPreview: ToolbarTool = {
-        id: "video-preview",
-        label: "播放",
-        icon: <Play className="size-3.5" />,
-        group: "utility",
-        order: 10,
-        disabled: !Boolean(node.metadata?.content),
-        onClick: () => onViewImage(node),
-    };
     const showVideoTools = isVideo && Boolean(node.metadata?.content);
     const direct = compact ? primary.slice(0, 1) : [...primary, ...workspace];
     const groupedTools = allTools.filter((tool) => !direct.includes(tool) && tool.group === "process");
     const more = allTools.filter((tool) => !direct.includes(tool) && !groupedTools.includes(tool));
     const videoMore = allTools.filter((tool) => !videoDirect.includes(tool) && !videoExtraction.includes(tool) && tool !== videoKeyframeTool);
+    const moreMenu = showImageTools ? { id: "image-more", label: "更多图片操作", tools: imageMore }
+        : showVideoTools ? { id: "video-more", label: "更多视频操作", tools: videoMore }
+        : { id: "node-more", label: "更多节点操作", tools: more };
     const handleMenuOpenChange = (menuId: string, open: boolean) => {
         setOpenMenuId((current) => (open ? menuId : current === menuId ? null : current));
         if (open) onKeep(node.id);
         else if (!toolbarRef.current?.contains(document.activeElement)) onLeave();
     };
-    const dockStyle = canvasDockStyle(theme, theme.node.text);
 
     return (
         <div
             ref={toolbarRef}
             className="canvas-node-toolbar absolute z-[var(--z-node-toolbar)] -translate-x-1/2 -translate-y-full"
-            style={{ left: 0, top: 0, transform: `translate3d(${anchor.left}px, ${anchor.top}px, 0)`, width: "max-content", maxWidth: "calc(100% - 24px)", color: theme.node.text }}
+            style={{ left: 0, top: 0, transform: `translate3d(${anchor.left}px, ${anchor.top}px, 0)`, width: "max-content", maxWidth: "calc(100% - 24px)" }}
             onMouseEnter={() => onKeep(node.id)}
             onMouseLeave={() => {
                 if (!openMenuId) onLeave();
@@ -441,8 +441,8 @@ export function CanvasNodeToolbar({
                 if (!event.currentTarget.contains(event.relatedTarget) && !openMenuId) onLeave();
             }}
         >
-            <div role="toolbar" aria-label="节点快捷工具" className={`flex min-h-11 max-w-full items-center gap-0.5 rounded-[var(--dock-radius-tight)] border px-[var(--space-2)] py-1 backdrop-blur-2xl ${narrow ? "flex-wrap" : ""}`} style={dockStyle}>
-                {hasImage && !simpleMode ? <>
+            <div role="toolbar" aria-label="节点快捷工具" className={narrow ? "flex-wrap" : undefined} style={canvasDockCommandStyle(theme)}>
+                {readOnly ? null : showImageTools ? <>
                     {imageDirect.map((tool) => <NodeDockToolButton key={tool.id} tool={tool} iconOnly={compact} />)}
                     {imageEditing.length ? <NodeDockMenuButton menuId="image-tools" label="工具" icon={<SlidersHorizontal className="size-3.5" />} tools={imageEditing} openMenuId={openMenuId} onOpenChange={handleMenuOpenChange} iconOnly={compact} split={{ node, onSplit }} grouped /> : null}
                     {onImagePreset && node.id !== promptPanelNodeId && !canOpenCanvasNodePromptPanel(node) ? (
@@ -452,17 +452,22 @@ export function CanvasNodeToolbar({
                             onSelect={(presetId) => onImagePreset(node, presetId)}
                         />
                     ) : null}
-                    <NodeDockMenuButton menuId="image-more" label="更多图片操作" icon={<MoreHorizontal className="size-4" />} tools={imageMore} openMenuId={openMenuId} onOpenChange={handleMenuOpenChange} iconOnly />
                 </> : showVideoTools ? <>
-                    <NodeDockToolButton tool={videoPreview} iconOnly={compact} />
                     {videoDirect.map((tool) => <NodeDockToolButton key={tool.id} tool={tool} iconOnly={compact} />)}
                     {videoExtraction.length ? <NodeDockMenuButton menuId="video-extract" label="提取素材" icon={<Clapperboard className="size-3.5" />} tools={videoExtraction} openMenuId={openMenuId} onOpenChange={handleMenuOpenChange} iconOnly={narrow} grouped /> : null}
-                    <NodeDockMenuButton menuId="video-more" label="更多视频操作" icon={<MoreHorizontal className="size-4" />} tools={videoMore} openMenuId={openMenuId} onOpenChange={handleMenuOpenChange} iconOnly />
                 </> : <>
                     {direct.map((tool) => <NodeDockToolButton key={tool.id} tool={tool} iconOnly={narrow} />)}
                     {groupedTools.length ? <NodeDockMenuButton menuId="node-tools" label={isAudio ? "音频处理" : "工具"} icon={<SlidersHorizontal className="size-3.5" />} tools={groupedTools} openMenuId={openMenuId} onOpenChange={handleMenuOpenChange} iconOnly={compact} grouped /> : null}
-                    {more.length ? <NodeDockMenuButton menuId="node-more" label="更多节点操作" icon={<MoreHorizontal className="size-4" />} tools={more} openMenuId={openMenuId} onOpenChange={handleMenuOpenChange} iconOnly /> : null}
                 </>}
+                <div className="ml-auto inline-flex shrink-0 items-center gap-[var(--space-1)]">
+                    <Tooltip title={interaction.label}>
+                        <button type="button" data-canvas-node-open className="aceternity-dock-command is-icon" aria-label={interaction.label}
+                            onClick={() => onOpenNode(node, interaction.open)}>
+                            <Expand className="size-4" />
+                        </button>
+                    </Tooltip>
+                    {!readOnly && moreMenu.tools.length > 0 && <NodeDockMenuButton menuId={moreMenu.id} label={moreMenu.label} icon={<MoreHorizontal className="size-4" />} tools={moreMenu.tools} openMenuId={openMenuId} onOpenChange={handleMenuOpenChange} iconOnly />}
+                </div>
             </div>
         </div>
     );
@@ -472,14 +477,14 @@ function NodeDockToolButton({ tool, iconOnly = false, showTooltip = true }: { to
     const button = (
         <button
             type="button"
-            className={`aceternity-dock-command is-labeled pointer-events-auto inline-flex h-8 shrink-0 items-center justify-center gap-2 rounded-[var(--dock-item-radius)] outline-none ${iconOnly ? "w-8 px-0" : "px-[var(--space-2)]"} ${tool.active ? "is-active" : ""} ${tool.danger ? "is-danger" : ""}`}
+            className={`aceternity-dock-command ${iconOnly ? "is-icon" : "is-labeled"} ${tool.active ? "is-active" : ""} ${tool.danger ? "is-danger" : ""}`}
             aria-label={tool.label}
             aria-pressed={tool.active}
             disabled={tool.disabled}
             onClick={tool.onClick}
         >
-            <span className="grid size-3.5 shrink-0 place-items-center">{tool.icon}</span>
-            {!iconOnly ? <span className="inline-flex h-4 items-center whitespace-nowrap text-[var(--fs-label)] font-medium leading-none">{tool.label}</span> : null}
+            <span className="grid size-4 shrink-0 place-items-center">{tool.icon}</span>
+            {!iconOnly && <span>{tool.label}</span>}
         </button>
     );
     return showTooltip ? <Tooltip title={tool.description ? `${tool.label}：${tool.description}` : tool.label}>{button}</Tooltip> : button;
@@ -633,7 +638,7 @@ function NodeDockMenuButton({
             <button
                 ref={triggerRef}
                 type="button"
-                className={`aceternity-dock-command is-labeled pointer-events-auto inline-flex h-8 shrink-0 items-center justify-center gap-1 rounded-[var(--dock-item-radius)] outline-none ${iconOnly ? "w-8 px-0" : "px-[var(--space-2)]"} ${open ? "is-active" : ""}`}
+                className={`aceternity-dock-command ${iconOnly ? "is-icon" : "is-labeled"} ${open ? "is-active" : ""}`}
                 aria-label={label}
                 aria-expanded={open}
                 aria-haspopup="menu"
@@ -650,10 +655,10 @@ function NodeDockMenuButton({
                     }
                 }}
             >
-                {icon ? <span className="grid size-3.5 shrink-0 place-items-center">{icon}</span> : null}
+                {icon ? <span className="grid size-4 shrink-0 place-items-center">{icon}</span> : null}
                 {!iconOnly ? (
                     <>
-                        <span className="inline-flex h-4 items-center whitespace-nowrap text-[var(--fs-label)] font-medium leading-none">{label}</span>
+                        <span>{label}</span>
                         <ChevronDown className="size-3 shrink-0 opacity-55" />
                     </>
                 ) : null}

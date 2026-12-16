@@ -4,7 +4,14 @@
 
 ## Open Vetra for the first time
 
-Follow the local development steps to run Vetra from source on Windows x64. The website demo lets you try basic chat and canvas editing and resets on refresh. [Develop locally](#develop-locally) · [Demo instructions (Chinese)](website/README.md#运行)
+The desktop app requires **Windows x64** and **Microsoft Edge WebView2 Runtime**. Choose a file under **Assets** on the release page. [Download for Windows](https://github.com/twj0415/vt-vetra/releases/latest)
+
+- **Installer** (filename ending in `tauri-setup.exe`). Run the installer and open Vetra from the Start menu. This edition supports in-app updates.
+- **Portable** (filename ending in `portable.zip`). Extract the entire archive and run `Vetra.exe` from the top-level folder. Download a new archive to update.
+
+Use the matching `.sha256` file to verify your download. Each release carries its own license. Vetra's own material in the current repository version is for personal use only. Commercial use is prohibited. [License](LICENSE) · [Installation and updates (Chinese)](docs/desktop-install.md)
+
+You can also build from source or try basic chat and canvas editing in the website demo. The demo resets on refresh. [Develop locally](#develop-locally) · [Demo instructions (Chinese)](website/README.md#运行)
 
 ## Save your first canvas
 
@@ -12,7 +19,7 @@ You can complete these steps without an account or API key. The Chinese labels m
 
 1. In the sidebar, select Projects (`作品`) and click Start creating (`开始创作`) to open a new canvas.
 2. Drag an image from File Explorer onto the canvas. [Example reference image](website/public/demo-assets/wheat-field-with-cypresses.jpg)
-3. Once the image loads, press `Ctrl+S` and check for Saved locally (`已保存在本地`) at the top. If the save is incomplete, follow the prompt before closing.
+3. Once the image loads, press `Ctrl+S`. Click the save status icon in the top bar to confirm that the canvas was saved locally. If the save is incomplete, follow the prompt before closing.
 4. Quit and reopen Vetra. Open the canvas again from Projects and check that the image is still there.
 
 ## Generate your first image
@@ -32,7 +39,7 @@ Find your workspace in Settings → Storage (`设置 → 存储设置`). Save yo
 
 Install Bun and the other Windows desktop development tools before running from source. Run the commands below in CMD. [Set up the development environment (Chinese)](docs/desktop-local-development.md#准备开发环境)
 
-**1. Install Bun first**
+### Install Bun
 
 If Bun is missing, run this command in CMD.
 
@@ -42,11 +49,9 @@ winget install --id Oven-sh.Bun --exact --source winget --scope user
 
 If WinGet is unavailable, follow Bun's official installation guide. [Bun installation guide](https://bun.com/docs/installation)
 
-**2. Close and reopen your terminal**
-
 After installing or updating the tools, close the current CMD window and open a new one. Run `bun --version` to confirm Bun is installed.
 
-**3. Start from the repository root**
+### Launch the desktop development build
 
 In CMD, change to the repository root and run the following command.
 

@@ -20,6 +20,7 @@ type CanvasProjectContextMenuProps = {
     onChooseStyle: () => void;
     onUpload: (nodeId: string | undefined, position: Position) => void;
     onOpenAssets: (position: Position) => void;
+    onAddCharacter: (position: Position) => void;
     onOpenProjectCharacters: (position: Position) => void;
     onOpenGenerationHistory: (position: Position) => void;
     onUndo: () => void;
@@ -28,9 +29,10 @@ type CanvasProjectContextMenuProps = {
     onCopyNode: (nodeId: string) => void;
     onCreateGenerationCopy: (nodeId: string) => void;
     onDuplicate: (nodeId: string) => void;
+    onUngroup: (nodeId: string) => void;
     onDeleteNode: (nodeId: string) => void;
     onDeleteConnection: (connectionId: string) => void;
-    onSaveAsset: (node: CanvasNodeData) => void;
+    onSaveAsset?: (node: CanvasNodeData) => void;
     onViewMedia: (node: CanvasNodeData) => void;
     onEditText: (node: CanvasNodeData) => void;
     onOpenDrawing: (node: CanvasNodeData) => void;
@@ -72,6 +74,7 @@ export function CanvasProjectContextMenu({ menu, node, screenToCanvas, ...props 
             onChooseStyle={props.onChooseStyle}
             onUpload={() => props.onUpload(menu.type === "node" ? menu.nodeId : undefined, menuPosition())}
             onOpenAssets={() => props.onOpenAssets(menuPosition())}
+            onAddCharacter={() => props.onAddCharacter(menuPosition())}
             onOpenProjectCharacters={() => props.onOpenProjectCharacters(menuPosition())}
             onOpenGenerationHistory={() => props.onOpenGenerationHistory(menuPosition())}
             onUndo={props.onUndo}
@@ -86,13 +89,12 @@ export function CanvasProjectContextMenu({ menu, node, screenToCanvas, ...props 
             onDuplicate={() => {
                 if (menu.type === "node") props.onDuplicate(menu.nodeId);
             }}
+            onUngroup={props.onUngroup}
             onDelete={() => {
                 if (menu.type === "node") props.onDeleteNode(menu.nodeId);
                 else if (menu.type === "connection") props.onDeleteConnection(menu.connectionId);
             }}
-            onSaveAsset={() => {
-                if (node) props.onSaveAsset(node);
-            }}
+            onSaveAsset={node && props.onSaveAsset ? () => props.onSaveAsset?.(node) : undefined}
             onViewMedia={() => {
                 if (node) props.onViewMedia(node);
             }}

@@ -61,9 +61,9 @@ export function deriveStoryboardPipelineProgress(scriptNode: CanvasNodeData, nod
 
 function nodePipelineState(node: CanvasNodeData | undefined, expectedType: CanvasNodeType): StoryboardPipelineItemState {
     if (!node || node.type !== expectedType) return "missing";
-    if (node.metadata?.status === "success" && node.metadata.content) return "success";
     if (node.metadata?.status === "loading") return "loading";
     if (node.metadata?.status === "error") return "error";
+    if (node.metadata?.content || node.metadata?.storageKey) return "success";
     return "idle";
 }
 

@@ -25,12 +25,12 @@ func TestCanvasHistoryRestore(t *testing.T) {
 	save(`{"id":"canvas","revision":0,"title":"original","nodes":[{"id":"video","type":"video"}],"connections":[]}`)
 	save(`{"id":"canvas","revision":1,"title":"original","nodes":[{"id":"video","type":"video"}],"connections":[],"viewport":{"x":20}}`)
 	list, err := svc.CanvasHistory(actor.ID, "canvas")
-	if err != nil || len(list.Snapshots) != 0 {
+	if err != nil || len(list.Snapshots) != 0 || list.CurrentRevision != 1 {
 		t.Fatalf("no-op created snapshot: %#v %v", list, err)
 	}
-	save(`{"id":"canvas","revision":2,"title":"edited","nodes":[],"connections":[]}`)
+	save(`{"id":"canvas","revision":1,"title":"edited","nodes":[],"connections":[]}`)
 	list, err = svc.CanvasHistory(actor.ID, "canvas")
-	if err != nil || len(list.Snapshots) != 1 || list.CurrentRevision != 3 || list.Snapshots[0].NodeCount != 1 {
+	if err != nil || len(list.Snapshots) != 1 || list.CurrentRevision != 2 || list.Snapshots[0].NodeCount != 1 {
 		t.Fatalf("history: %#v %v", list, err)
 	}
 	entry := list.Snapshots[0]
@@ -55,7 +55,7 @@ func TestCanvasHistoryRestore(t *testing.T) {
 		if _, err := svc.CanvasHistorySnapshot(scenario.actor.ID, scenario.canvasID, entry.ID); !errors.As(err, &notFound) || notFound.Status != http.StatusNotFound {
 			t.Fatalf("inaccessible preview must return 404: %v", err)
 		}
-		currentRevision := int64(3)
+		currentRevision := list.CurrentRevision
 		if _, err := svc.RestoreCanvasHistory(scenario.actor.ID, scenario.canvasID, entry.ID, &currentRevision); !errors.As(err, &notFound) || notFound.Status != http.StatusNotFound {
 			t.Fatalf("inaccessible restore must return 404: %v", err)
 		}
@@ -66,15 +66,15 @@ func TestCanvasHistoryRestore(t *testing.T) {
 	if _, err := svc.RestoreCanvasHistory(actor.ID, "canvas", entry.ID, nil); err == nil {
 		t.Fatal("missing revision accepted")
 	}
-	stale := int64(2)
+	stale := list.CurrentRevision - 1
 	_, err = svc.RestoreCanvasHistory(actor.ID, "canvas", entry.ID, &stale)
 	var appError *kernel.AppError
 	if !errors.As(err, &appError) || appError.Status != http.StatusConflict {
 		t.Fatalf("stale restore = %v", err)
 	}
-	current := int64(3)
+	current := list.CurrentRevision
 	result, err := svc.RestoreCanvasHistory(actor.ID, "canvas", entry.ID, &current)
-	if err != nil || result.Revision != 4 {
+	if err != nil || result.Revision != current+1 {
 		t.Fatalf("restore = %#v %v", result, err)
 	}
 	raw, _ := svc.UserCanvasProject(actor.ID, "canvas")
@@ -82,10 +82,10 @@ func TestCanvasHistoryRestore(t *testing.T) {
 		t.Fatalf("wrong restored content: %s", raw)
 	}
 	list, _ = svc.CanvasHistory(actor.ID, "canvas")
-	if len(list.Snapshots) != 2 || list.Snapshots[0].Revision != 3 || list.Snapshots[0].Reason != "before_restore" {
+	if len(list.Snapshots) != 2 || list.Snapshots[0].Revision != current || list.Snapshots[0].Reason != "before_restore" {
 		t.Fatalf("pre-restore backup missing: %#v", list)
 	}
-	current = 4
+	current = result.Revision
 	if _, err := svc.RestoreCanvasHistory(actor.ID, "canvas", list.Snapshots[0].ID, &current); err != nil {
 		t.Fatal(err)
 	}

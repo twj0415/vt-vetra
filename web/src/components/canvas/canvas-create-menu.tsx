@@ -23,22 +23,23 @@ export function CanvasCreateMenu({ commands, layout = "grid", title = "添加节
     const [query, setQuery] = useState("");
     const normalizedQuery = query.trim().toLocaleLowerCase();
     const visibleCommands = useMemo(() => {
-        const filtered = normalizedQuery
-            ? commands.filter((command) => `${command.label} ${command.badge || ""}`.toLocaleLowerCase().includes(normalizedQuery))
-            : commands;
-        // LibTV's default list keeps the primary creation/import flow compact.
-        // Advanced node types remain available through the same search box, so
-        // hiding them here changes presentation without removing capability.
-        if (layout === "list" && !normalizedQuery) {
-            const advancedLabels = new Set(["绘图", "文件夹", "批量创作表"]);
-            return filtered.filter((command) => !advancedLabels.has(command.label));
-        }
-        return filtered;
-    }, [commands, layout, normalizedQuery]);
+        if (!normalizedQuery) return commands;
+        return commands.filter((command) => {
+            const label = `${command.label} ${command.badge || ""}`;
+            const aliases = command.id === "markdown" ? "原稿 剧本 脚本 小说 策划案 md" : "";
+            return `${label} ${command.id} ${aliases}`.toLocaleLowerCase().includes(normalizedQuery);
+        });
+    }, [commands, normalizedQuery]);
     const projectCommands = visibleCommands.filter((command) => command.section === "project");
     const nodeCommands = visibleCommands.filter((command) => command.section === "node");
     const workflowCommands = visibleCommands.filter((command) => command.section === "workflow");
     const resourceCommands = visibleCommands.filter((command) => command.section === "resource");
+    const groups = [
+        { title: "基础创作", ids: ["text", "markdown", "image", "video", "audio", "drawing"] },
+        { title: "角色与批量创作", ids: ["character-card", "batch-table"] },
+        { title: "工具与组织", ids: ["folder", "panorama", "compare", "chart", "colorgrade", "svg", "html"] },
+    ];
+    const extensions = nodeCommands.filter(command => !groups.some(group => group.ids.includes(command.id)));
 
     return (
         <div>
@@ -89,20 +90,33 @@ export function CanvasCreateMenu({ commands, layout = "grid", title = "添加节
                 </div>
             ) : null}
 
-            {showSectionTitles ? <MenuSection title="创作节点" color={theme.node.muted} /> : null}
-            {layout === "list" ? <CanvasCreateCommandList commands={nodeCommands} /> : <CanvasCreateCommandGrid commands={nodeCommands} variant="node" />}
+            <div className={showSectionTitles ? "thin-scrollbar max-h-[min(368px,calc(100vh-210px))] overflow-y-auto overscroll-contain" : undefined} data-canvas-wheel-scroll>
+            {layout === "list" && showSectionTitles && !normalizedQuery ? <>
+                {groups.map(group => {
+                    const items = group.ids.flatMap(id => nodeCommands.filter(command => command.id === id));
+                    if (!items.length) return null;
+                    return <div key={group.title}>
+                        <MenuSection title={group.title} color={theme.node.muted} />
+                        <CanvasCreateCommandList commands={items} />
+                    </div>;
+                })}
+                {extensions.length > 0 && <><MenuSection title="扩展" color={theme.node.muted} /><CanvasCreateCommandList commands={extensions} /></>}
+            </> : layout === "list" ? <CanvasCreateCommandList commands={nodeCommands} /> : <CanvasCreateCommandGrid commands={nodeCommands} variant="node" />}
 
-            {layout !== "list" && workflowCommands.length ? (
+            {workflowCommands.length ? (
                 <>
                     <MenuSection title="工作流" color={theme.node.muted} spaced />
-                    <CanvasCreateCommandGrid commands={workflowCommands} variant="workflow" />
+                    {layout === "list" ? <CanvasCreateCommandList commands={workflowCommands} /> : <CanvasCreateCommandGrid commands={workflowCommands} variant="workflow" />}
                 </>
             ) : null}
 
-            {showResources ? <>
+            {showResources && resourceCommands.length > 0 ? <>
                 <MenuSection title="导入资源" color={theme.node.muted} spaced />
                 {layout === "list" ? <CanvasCreateCommandList commands={resourceCommands} /> : <CanvasCreateCommandGrid commands={resourceCommands} variant="compact" />}
             </> : null}
+            {layout === "list" && <CanvasCreateCommandList commands={projectCommands} />}
+            {!visibleCommands.length && <p className="p-3 text-center text-xs" style={{ color: theme.node.muted }}>未找到匹配的节点</p>}
+            </div>
         </div>
     );
 }

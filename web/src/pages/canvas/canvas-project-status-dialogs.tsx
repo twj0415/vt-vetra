@@ -103,8 +103,9 @@ export function CanvasProjectStatusDialogs({ theme, task, taskLogs, taskLoading,
             </Modal>
 
             <AppModal
-                title="视频预览"
-                open={Boolean(previewNode?.metadata?.content && previewNode.type === CanvasNodeType.Video)}
+                title={previewNode?.type === CanvasNodeType.Audio ? previewNode.title || "播放音频" : "视频预览"}
+                open={previewNode?.type === CanvasNodeType.Video || previewNode?.type === CanvasNodeType.Audio}
+                destroyOnHidden
                 centered
                 onCancel={onClosePreview}
                 footer={null}
@@ -112,6 +113,7 @@ export function CanvasProjectStatusDialogs({ theme, task, taskLogs, taskLoading,
                 flush
                 styles={{ body: { display: "flex", justifyContent: "center", alignItems: "center", maxHeight: "84vh", overflow: "hidden", background: "var(--workspace-canvas-deep)" } }}
             >
+                {previewSource && previewNode?.type === CanvasNodeType.Audio && <audio controls src={previewSource} className="m-6 w-full" />}
                 {previewSource && previewNode?.type === CanvasNodeType.Video ? (
                     <VideoPlayer src={previewSource} mimeType={previewNode.metadata?.mimeType} title={previewNode.title || "视频预览"} hasAudio={typeof previewNode.metadata?.hasAudio === "boolean" ? previewNode.metadata.hasAudio : undefined} className="max-h-[84vh] max-w-full bg-black" />
                 ) : null}
@@ -149,14 +151,14 @@ function useResolvedPreviewSource(node: CanvasNodeData | null) {
     const [source, setSource] = useState("");
     useEffect(() => {
         let cancelled = false;
-        if (!node || (node.type !== CanvasNodeType.Image && node.type !== CanvasNodeType.Video)) {
+        if (!node || (node.type !== CanvasNodeType.Image && node.type !== CanvasNodeType.Video && node.type !== CanvasNodeType.Audio)) {
             setSource("");
             return;
         }
         const content = node.metadata?.content || "";
         const fallback = node.type === CanvasNodeType.Image
-            ? node.metadata?.previewContent || content
-            : node.metadata?.importSource?.provider === "libtv" ? buildLibTVVideoSourceUrl(content) : content;
+            ? content || node.metadata?.previewContent || ""
+            : node.type === CanvasNodeType.Video && node.metadata?.importSource?.provider === "libtv" ? buildLibTVVideoSourceUrl(content) : content;
         if (!node.metadata?.storageKey) {
             setSource(fallback);
             return;

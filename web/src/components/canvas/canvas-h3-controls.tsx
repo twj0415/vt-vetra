@@ -9,15 +9,13 @@ export function CanvasH3UnsupportedFrames({ model, metadata, onChange }: { model
     return <div className="mt-2 flex flex-col gap-2 rounded-lg border border-[var(--color-border)] px-3 py-2 text-[var(--fs-label)]"><span>当前模型不支持此前选择的尾帧或中间帧。</span><Button size="small" onClick={() => onChange({ ...(endUnsupported ? { videoEndFrameNodeId: undefined } : {}), videoMiddleFrameNodeId: undefined, videoMiddleFrameTime: undefined })}>清除不支持的帧设置</Button></div>;
 }
 
-export function CanvasH3Controls({ model, value = {}, onChange, duration, onDurationChange }: { model: string; value?: H3VideoOptions; onChange: (value: H3VideoOptions) => void; duration?: string; onDurationChange?: (value: string) => void }) {
+export function CanvasH3Controls({ model, value = {}, onChange, duration, onDurationChange, inline }: { model: string; value?: H3VideoOptions; onChange: (value: H3VideoOptions) => void; duration?: string; onDurationChange?: (value: string) => void; inline?: boolean }) {
     const base = model.split("::").at(-1) === "minimax-h3";
     const style = isH3Style(model),
         vhs = model.split("::").at(-1) === "minimax-h3-max-style-vhs";
     const modes = [{ value: "balanced", label: "均衡" }, { value: "quality", label: "高质量" }, ...(base ? [{ value: "fast", label: "快速" }] : []), { value: "disabled", label: "关闭" }];
-    return (
-        <details className="rounded-lg px-3 py-2" data-canvas-no-zoom>
-            <summary className="cursor-pointer text-[var(--fs-label)]">MiniMax H3 高级设置</summary>
-            <div className="mt-3 flex flex-col gap-3 text-[var(--fs-label)]">
+    const controls = (
+            <div className="flex flex-col gap-3 text-xs">
                 {!base && !style && onDurationChange ? (
                     <label className="flex min-w-0 items-center justify-between gap-3">
                         <span>时长（秒）</span>
@@ -72,6 +70,10 @@ export function CanvasH3Controls({ model, value = {}, onChange, duration, onDura
                     </label>
                 ) : null}
             </div>
-        </details>
     );
+    if (inline) return controls;
+    return <details className="generation-more" data-canvas-no-zoom>
+        <summary>MiniMax H3 高级设置</summary>
+        <div className="generation-more-body">{controls}</div>
+    </details>;
 }

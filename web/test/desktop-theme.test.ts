@@ -10,23 +10,23 @@ afterEach(() => {
 });
 
 test("native window follows light, dark, and returning light themes", () => {
-    const calls: string[] = [];
+    const calls: unknown[] = [];
     Object.defineProperty(globalThis, "window", {
         configurable: true,
-        value: { runtime: {
-            WindowSetDarkTheme: () => calls.push("dark"),
-            WindowSetLightTheme: () => calls.push("light"),
-        } },
+        value: {
+            location: new URL("http://tauri.localhost/index.html"),
+            __TAURI__: { core: { invoke: async (command: string, args: unknown) => { calls.push({ command, args }); } } },
+        },
     });
 
     syncDesktopWindowTheme("light");
     syncDesktopWindowTheme("dark");
     syncDesktopWindowTheme("light");
-    expect(calls).toEqual(["light", "dark", "light"]);
+    expect(calls).toEqual(["light", "dark", "light"].map(theme => ({ command: "set_workspace_theme", args: { theme, startup: false } })));
 });
 
 test("browser and non-window environments need no native runtime", () => {
-    Object.defineProperty(globalThis, "window", { configurable: true, value: {} });
+    Object.defineProperty(globalThis, "window", { configurable: true, value: { location: new URL("https://vetra.test/") } });
     expect(() => syncDesktopWindowTheme("light")).not.toThrow();
     Reflect.deleteProperty(globalThis, "window");
     expect(() => syncDesktopWindowTheme("dark")).not.toThrow();

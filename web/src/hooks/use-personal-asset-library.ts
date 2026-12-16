@@ -5,11 +5,11 @@ import { loadWorkspaceAssetLibraryPage } from "@/services/workspace-asset-read";
 import { useAssetStore, type Asset } from "@/stores/use-asset-store";
 
 /** Canvas entry points share the personal library's canonical read boundary. */
-export function usePersonalAssetLibrary() {
+export function usePersonalAssetLibraryQuery() {
     const scope = captureUserScope();
     const hydrated = useAssetStore((state) => state.hydrated);
     const revision = useAssetStore((state) => state.assets.map((asset) => `${asset.id}:${asset.updatedAt}:${asset.status}`).join("|"));
-    const query = useQuery({
+    return useQuery({
         queryKey: assetLibraryQueryKey(scope, "canvas-personal-library", revision),
         enabled: hydrated,
         queryFn: async ({ signal }) => {
@@ -24,5 +24,8 @@ export function usePersonalAssetLibrary() {
         staleTime: 5000,
         refetchInterval: 5000,
     });
-    return query.data || [];
+}
+
+export function usePersonalAssetLibrary() {
+    return usePersonalAssetLibraryQuery().data || [];
 }

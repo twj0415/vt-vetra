@@ -485,10 +485,13 @@ function remapArchiveNode(node: CanvasNodeData, storageKeyMap: Map<string, Resto
     const media = isMediaNode(node.type);
     const mapped = media && node.metadata?.storageKey ? storageKeyMap.get(node.metadata.storageKey) : undefined;
     const previewMapped = media && node.metadata?.videoPreview?.storageKey ? storageKeyMap.get(node.metadata.videoPreview.storageKey) : undefined;
+    const characterImage = node.metadata?.characterImage;
+    const restoredCharacterImage = characterImage && storageKeyMap.get(characterImage.storageKey);
     return {
         ...node,
         metadata: {
             ...node.metadata,
+            characterImage: restoredCharacterImage && characterImage ? { ...characterImage, storageKey: restoredCharacterImage.storageKey } : undefined,
             assetId: undefined,
             taskId: undefined,
             storageKey: media ? mapped?.storageKey ?? dropDeadStorageKey(node.metadata?.storageKey) : node.metadata?.storageKey,

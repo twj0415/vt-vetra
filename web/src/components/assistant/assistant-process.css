@@ -108,6 +108,37 @@
   border-radius: var(--r-sm);
 }
 .assistant-process-body-inner { padding: var(--space-2) var(--space-2) var(--space-3); }
+/* 画布只由对话列表接管滚轮，长时间线随消息展开。 */
+.assistant-process[data-canvas] .assistant-process-body {
+  max-height: none;
+  overflow: visible;
+  overscroll-behavior: auto;
+  scrollbar-gutter: auto;
+}
+.assistant-process[data-canvas] .assistant-process-tool-row .assistant-process-state-label { display: none; }
+.assistant-process[data-canvas] .assistant-process-head[data-static] { flex-direction: column; align-items: flex-start; }
+.assistant-process-progress {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+  margin: var(--space-1) 0 0 calc(14px + var(--space-1-half));
+  font-size: var(--fs-caption);
+  color: var(--user-ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+.assistant-process-progress progress {
+  appearance: none;
+  width: min(32%, 88px);
+  height: 4px;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--progress-bar-radius);
+  background: var(--user-border);
+}
+.assistant-process-progress progress::-webkit-progress-bar { background: var(--user-border); }
+.assistant-process-progress progress::-webkit-progress-value { background: var(--progress-bar-fill); }
+.assistant-process-progress progress::-moz-progress-bar { background: var(--progress-bar-fill); }
 .assistant-process-steps,
 .assistant-process-sub {
   position: relative;

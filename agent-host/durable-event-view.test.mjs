@@ -60,6 +60,14 @@ test('thinking streams while running and terminal projection keeps only its loca
   expect(JSON.stringify(view.parts({ terminal: true }))).not.toContain('private-thinking');
 });
 
+test('canvas streams public actions and skips private thinking deltas', () => {
+  const view = createDurableContentView({ after: 2, liveThinking: false });
+  expect(view.update({ type: 'message_update', changes: [{ type: 'thinking_delta', contentIndex: 0, delta: 'private' }] })).toBeNull();
+  const parts = view.update({ type: 'message_end', entry: entries[1] });
+  expect(parts.map(part => part.type)).toEqual(['text', 'tool']);
+  expect(view.parts({ terminal: true })[1].length).toBe('private-thinking'.length);
+});
+
 test('tool rows carry a whitelisted subject and never raw arguments', () => {
   const read = { type: 'toolCall', id: 'r', name: 'document_read', arguments: { assetId: 'a', resourceId: 'secret-resource', name: '第一集剧本' } };
   const load = { type: 'toolCall', id: 's', name: 'skill_load', arguments: { id: 'sk-1', reason: 'private-reason' } };

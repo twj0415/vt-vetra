@@ -385,18 +385,22 @@ try {
     }
     $vite = Start-Process @viteLaunch
     [void]$vite.Handle
-    $deadline = [DateTime]::UtcNow.AddSeconds(30)
+    # A cold Vite start can spend time optimizing dependencies and serving its first module.
+    $deadline = [DateTime]::UtcNow.AddSeconds(120)
     do {
         if ($vite.HasExited) { throw (Get-ViteExitMessage $vite.ExitCode) }
         try {
-            $ready = (Invoke-WebRequest -Uri "$origin/@vite/client" -TimeoutSec 1 -UseBasicParsing).StatusCode -eq 200
+            $status = (Invoke-WebRequest -Uri "$origin/@vite/client" -TimeoutSec 10 -UseBasicParsing).StatusCode
+            $ready = $status -eq 200
+            $lastProbeResult = "HTTP $status"
         } catch {
             $ready = $false
-            Start-Sleep -Milliseconds 250
+            $lastProbeResult = $_.Exception.Message
         }
+        if (-not $ready) { Start-Sleep -Milliseconds 250 }
     } until ($ready -or [DateTime]::UtcNow -ge $deadline)
     if ($vite.HasExited) { throw (Get-ViteExitMessage $vite.ExitCode) }
-    if (-not $ready) { throw "等待 Vite 就绪超时。日志见 $viteOutput 和 $viteErrors" }
+    if (-not $ready) { throw "等待 Vite 就绪超时。最后一次探测：$lastProbeResult。日志见 $viteOutput 和 $viteErrors" }
 
     $desktop = Start-Desktop
     Wait-DesktopReady $desktop

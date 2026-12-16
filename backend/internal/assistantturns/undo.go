@@ -1,8 +1,10 @@
 package assistantturns
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"infinite-canvas/backend/internal/canvasdocument"
 	"infinite-canvas/backend/internal/model"
 	"sort"
 
@@ -137,17 +139,25 @@ func (s *Service) Undo(userID, canvasID, turnID string) (int64, error) {
 				return err
 			}
 			currentRevision := DocumentRevision(currentDoc)
-			if currentRevision != change.RevisionAfter || change.RevisionBefore != snapshot.RevisionBefore {
+			if currentRevision < change.RevisionAfter || change.RevisionBefore != snapshot.RevisionBefore {
 				return &Error{Reason: ReasonCanvasChanged, Message: "画布在这一轮之后又被改过，已停止撤销"}
 			}
 			var restored map[string]any
 			if err := json.Unmarshal(snapshot.Document, &restored); err != nil {
 				return err
 			}
-			if !MatchesChange(restored, currentDoc, &change) {
+			if currentRevision > change.RevisionAfter || currentRevision-snapshot.RevisionBefore > int64(len(change.OperationIDs)) {
+				ops, opErr := s.store.OpsByIDs(tx, rec.UserID, change.OperationIDs)
+				if opErr != nil {
+					return opErr
+				}
+				if !undoUnmodifiedAdditions(currentDoc, restored, change, ops, rec.TurnID) {
+					return &Error{Reason: ReasonCanvasChanged, Message: "无法安全撤销这一轮，画布内容已保留"}
+				}
+				restored = currentDoc
+			} else if !MatchesChange(restored, currentDoc, &change) {
 				return &Error{Reason: ReasonCanvasChanged, Message: "无法安全撤销这一轮，画布内容已保留"}
-			}
-			if currentRevision != snapshot.RevisionBefore+1 || change.DocumentUpdated {
+			} else if currentRevision != snapshot.RevisionBefore+1 || change.DocumentUpdated {
 				ops, opErr := s.store.OpsByIDs(tx, rec.UserID, change.OperationIDs)
 				if opErr != nil {
 					return opErr
@@ -189,4 +199,115 @@ func (s *Service) Undo(userID, canvasID, turnID string) (int64, error) {
 		return 0, err
 	}
 	return restoredRevision, nil
+}
+
+// An intervening edit rules out restoring the whole snapshot. Remove only nodes
+// proven by this turn's creation receipts, if unchanged and still unreferenced.
+func undoUnmodifiedAdditions(current, before map[string]any, change Change, ops []model.AgentOpRecord, turnID string) bool {
+	if len(ops) == 0 || len(ops) != len(change.OperationIDs) || len(change.CreatedNodeIDs) == 0 {
+		return false
+	}
+	created := map[string]string{}
+	createdEdges := map[string]string{}
+	for _, op := range ops {
+		if op.TurnID != turnID || op.Status != "succeeded" {
+			return false
+		}
+		switch op.Op {
+		case "canvas.nodes.create", "canvas.storyboard_group.create", "canvas.assets.import", "canvas.character.save", "canvas.script.create":
+		default:
+			return false
+		}
+		var result struct {
+			CanvasID string `json:"canvasId"`
+			Revision int64  `json:"revision"`
+			Created  []struct {
+				ID string `json:"id"`
+			} `json:"created"`
+			EdgeIDs   []string          `json:"createdEdgeIds"`
+			Baselines map[string]string `json:"writeBaselines"`
+		}
+		if json.Unmarshal([]byte(op.ResultJSON), &result) != nil || result.CanvasID != change.CanvasID || result.Revision <= change.RevisionBefore || result.Revision > change.RevisionAfter {
+			return false
+		}
+		if len(result.Created) == 0 {
+			return false
+		}
+		for _, node := range result.Created {
+			hash := result.Baselines["node:"+node.ID]
+			if node.ID == "" || hash == "" || created[node.ID] != "" {
+				return false
+			}
+			created[node.ID] = hash
+		}
+		for _, id := range result.EdgeIDs {
+			hash := result.Baselines["edge:"+id]
+			if op.Op != "canvas.script.create" || id == "" || hash == "" || createdEdges[id] != "" {
+				return false
+			}
+			createdEdges[id] = hash
+		}
+	}
+	if len(created) != len(change.CreatedNodeIDs) || len(createdEdges) != len(change.CreatedEdgeIDs) {
+		return false
+	}
+	if len(createdEdges) > 0 {
+		for _, edge := range docItems(before["connections"]) {
+			if id, _ := edge["id"].(string); createdEdges[id] != "" {
+				return false
+			}
+		}
+		keptEdges := []any{}
+		for _, raw := range anyItems(current["connections"]) {
+			edge, _ := raw.(map[string]any)
+			id, _ := edge["id"].(string)
+			hash, ok := createdEdges[id]
+			if !ok {
+				keptEdges = append(keptEdges, raw)
+				continue
+			}
+			from, _ := edge["fromNodeId"].(string)
+			to, _ := edge["toNodeId"].(string)
+			if hash == "" || canvasdocument.NodeBaseline(edge) != hash || (created[from] == "" && created[to] == "") {
+				return false
+			}
+			createdEdges[id] = ""
+		}
+		for _, id := range change.CreatedEdgeIDs {
+			if hash, ok := createdEdges[id]; !ok || hash != "" {
+				return false
+			}
+		}
+		current["connections"] = keptEdges
+	}
+	for _, node := range docItems(before["nodes"]) {
+		if id, _ := node["id"].(string); created[id] != "" {
+			return false
+		}
+	}
+	kept := []any{}
+	removed := map[string]bool{}
+	for _, raw := range anyItems(current["nodes"]) {
+		node, _ := raw.(map[string]any)
+		id, _ := node["id"].(string)
+		if hash, ok := created[id]; ok {
+			if removed[id] || canvasdocument.NodeBaseline(node) != hash {
+				return false
+			}
+			removed[id] = true
+		} else {
+			kept = append(kept, raw)
+		}
+	}
+	current["nodes"] = kept
+	rest, err := json.Marshal(current)
+	if err != nil {
+		return false
+	}
+	for _, id := range change.CreatedNodeIDs {
+		if !removed[id] || bytes.Contains(rest, []byte(id)) {
+			return false
+		}
+	}
+	return true
 }

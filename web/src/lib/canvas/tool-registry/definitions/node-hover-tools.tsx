@@ -1,10 +1,10 @@
-import { AudioLines, Captions, Clapperboard, Download, FolderPlus, History, Images, Image as ImageIcon, Info, LoaderCircle, Lock, Maximize2, MessageSquare, Minus, Music2, Plus, RefreshCw, Scissors, Settings2, Trash2, Unlock, Upload, UserRound, Video } from "lucide-react";
+import { AudioLines, Captions, Clapperboard, Download, FolderPlus, History, Images, Image as ImageIcon, Info, LoaderCircle, Lock, MessageSquare, Minus, Music2, Plus, RefreshCw, Scissors, Settings2, Trash2, Unlock, Upload, Video } from "lucide-react";
 
 import { explainGenerationError } from "@/lib/generation-error";
 import { canvasNodeFailureExplanation } from "@/lib/canvas/canvas-node-failure";
 import { registerToolbarTools, type ToolContext, type ToolDefinition } from "@/lib/canvas/tool-registry";
 import { CanvasNodeType } from "@/types/canvas";
-import { canOpenCanvasNodePromptPanel } from "@/lib/canvas/canvas-node-semantics";
+import { canOpenCanvasNodePromptPanel, isCanvasCharacterCard } from "@/lib/canvas/canvas-node-semantics";
 import { hasMediaVersionHistory } from "@/lib/canvas/canvas-media-versions";
 import { canvasNodeFailureActions } from "@/lib/canvas/canvas-node-failure-actions";
 
@@ -20,7 +20,7 @@ function hasMediaPayload(ctx: ToolContext) {
 function hasImage(ctx: ToolContext) { return isImage(ctx) && hasMediaPayload(ctx); }
 function hasVideo(ctx: ToolContext) { return isVideo(ctx) && hasMediaPayload(ctx); }
 function hasAudio(ctx: ToolContext) { return isAudio(ctx) && Boolean(ctx.nodeMetadata?.content || ctx.nodeMetadata?.storageKey); }
-function isCharacterReference(ctx: ToolContext) { return isText(ctx) && ctx.nodeMetadata?.workflowKind === "character" && Boolean(ctx.nodeMetadata?.characterAssetId); }
+function isCharacterReference(ctx: ToolContext) { return isCanvasCharacterCard(ctx.node); }
 function isEditableText(ctx: ToolContext) { return isText(ctx) && !isCharacterReference(ctx); }
 function canOpenDialog(ctx: ToolContext) { return isEditableText(ctx) || ((isImage(ctx) || isVideo(ctx) || isAudio(ctx)) && canOpenCanvasNodePromptPanel(ctx.node)); }
 function simpleMode(ctx: ToolContext) { return ctx.workspaceMode === "simple"; }
@@ -41,13 +41,13 @@ export const nodeHoverToolbarTools: ToolDefinition[] = [
         id: "info",
         toolbar: "node-hover",
         category: "node-state",
-        label: (ctx) => isCharacterReference(ctx) ? "查看角色详情" : "查看节点信息",
-        displayLabel: (ctx) => isCharacterReference(ctx) ? "角色详情" : "节点信息",
-        icon: (ctx) => isCharacterReference(ctx) ? <UserRound className="size-3.5" /> : <Info className="size-3.5" />,
+        label: "查看节点信息",
+        icon: <Info className="size-3.5" />,
+        applicable: (ctx) => !isCharacterReference(ctx),
         defaultVisible: true,
         defaultOrder: 10,
         nodeToolbar: {
-            group: (ctx) => isCharacterReference(ctx) ? "primary" : "more",
+            group: "more",
             order: 10,
             section: "节点管理",
         },
@@ -142,14 +142,13 @@ export const nodeHoverToolbarTools: ToolDefinition[] = [
         id: "saveAsset",
         toolbar: "node-hover",
         category: "node-state",
-        label: "加入我的素材",
-        displayLabel: "保存到素材库",
+        label: ctx => ctx.isProjectLinked ? "加入作品资产" : "加入我的素材",
         icon: <FolderPlus className="size-3.5" />,
         defaultVisible: true,
         defaultOrder: 50,
         nodeToolbar: { group: "more", order: 40, section: "素材" },
-        applicable: (ctx) => hasImage(ctx) || hasVideo(ctx) || isEditableText(ctx),
-        run: (ctx) => ctx.handlers.onNodeSaveAsset(ctx.node!),
+        applicable: (ctx) => Boolean(ctx.handlers.onNodeSaveAsset) && (hasImage(ctx) || hasVideo(ctx) || hasAudio(ctx) || isEditableText(ctx)),
+        run: (ctx) => ctx.handlers.onNodeSaveAsset?.(ctx.node!),
     },
     {
         id: "download",
@@ -176,19 +175,6 @@ export const nodeHoverToolbarTools: ToolDefinition[] = [
         nodeToolbar: { group: "primary", order: 25 },
         applicable: canOpenDialog,
         run: (ctx) => ctx.handlers.onNodeToggleDialog(ctx.node!),
-    },
-    {
-        id: "editText",
-        toolbar: "node-hover",
-        category: "node-state",
-        label: "编辑文本",
-        displayLabel: "编辑文本",
-        icon: <Maximize2 className="size-3.5" />,
-        defaultVisible: true,
-        defaultOrder: 80,
-        nodeToolbar: { group: "primary", order: 10 },
-        applicable: isEditableText,
-        run: (ctx) => ctx.handlers.onNodeEditText(ctx.node!),
     },
     {
         id: "generateImage",

@@ -85,7 +85,13 @@ func changeFromReceipts(record Record, receipts []model.AgentOpRecord) (*Change,
 		if receipt.Op == "canvas.edge.create" && payload["created"] != true {
 			continue
 		}
+		if receipt.Op == "canvas.assets.import" && len(docItems(payload["created"])) == 0 {
+			continue
+		}
 		revision, ok := jsonWholeNumber(payload["revision"])
+		if previous, present := jsonWholeNumber(payload["previousRevision"]); present && revision == previous {
+			continue
+		}
 		if !ok || revision <= record.RevisionBefore {
 			continue
 		}
@@ -103,11 +109,15 @@ func changeFromReceipts(record Record, receipts []model.AgentOpRecord) (*Change,
 		change.RevisionAfter = item.revision
 		change.OperationIDs = append(change.OperationIDs, item.opID)
 		switch item.op {
+		case "canvas.nodes.update", "canvas.nodes.arrange", "canvas.nodes.configure", "canvas.edges.create", "canvas.character.save", "canvas.script.create", "canvas.batch.rows.append":
+			change.CreatedNodeIDs = uniqueSorted(append(change.CreatedNodeIDs, stringItems(item.payload["createdNodeIds"])...))
+			change.UpdatedNodeIDs = uniqueSorted(append(change.UpdatedNodeIDs, stringItems(item.payload["updatedNodeIds"])...))
+			change.CreatedEdgeIDs = uniqueSorted(append(change.CreatedEdgeIDs, stringItems(item.payload["createdEdgeIds"])...))
 		case "canvas.timeline.update":
 			if item.payload["timelineUpdated"] == true {
 				change.TimelineUpdated = true
 			}
-		case "canvas.nodes.create":
+		case "canvas.nodes.create", "canvas.storyboard_group.create", "canvas.assets.import":
 			for _, raw := range docItems(item.payload["created"]) {
 				if id, _ := raw["id"].(string); id != "" && !slices.Contains(change.CreatedNodeIDs, id) {
 					change.CreatedNodeIDs = append(change.CreatedNodeIDs, id)
@@ -116,6 +126,7 @@ func changeFromReceipts(record Record, receipts []model.AgentOpRecord) (*Change,
 		case "canvas.document.commit":
 			change.DocumentUpdated = true
 		case "canvas.node.delete", "canvas.edge.delete":
+			change.UpdatedNodeIDs = uniqueSorted(append(change.UpdatedNodeIDs, stringItems(item.payload["updatedNodeIds"])...))
 			change.DeletedNodeIDs = uniqueSorted(append(change.DeletedNodeIDs, stringItems(item.payload["deletedNodeIds"])...))
 			change.DeletedEdgeIDs = uniqueSorted(append(change.DeletedEdgeIDs, stringItems(item.payload["deletedEdgeIds"])...))
 		case "canvas.node.update", "canvas.node.bind_asset", "canvas.node.configure", "canvas.node.move", "canvas.task.bind",
@@ -125,6 +136,9 @@ func changeFromReceipts(record Record, receipts []model.AgentOpRecord) (*Change,
 			}
 			if id, _ := item.payload["nodeId"].(string); id != "" && !slices.Contains(change.UpdatedNodeIDs, id) {
 				change.UpdatedNodeIDs = append(change.UpdatedNodeIDs, id)
+			}
+			if updated := stringItems(item.payload["updatedNodeIds"]); len(updated) > 0 {
+				change.UpdatedNodeIDs = uniqueSorted(append(change.UpdatedNodeIDs, updated...))
 			}
 		case "canvas.edge.create":
 			if created, _ := item.payload["created"].(bool); created {

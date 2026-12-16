@@ -1,4 +1,6 @@
 import { Grid } from "antd";
+import type { CanvasBounds } from "@/lib/canvas/canvas-viewport";
+import { useAssistantFeedback } from "@/components/assistant/assistant-status-banner";
 import { useCallback, useEffect, useRef, useState, useMemo, useSyncExternalStore } from "react";
 
 import { ApiError } from "@/services/api/request";
@@ -30,16 +32,16 @@ import {
     type AssistantUndoFailure,
 } from "@/services/api/agent-assistant";
 import { normalizePermissionMode, type AssistantPermissionMode } from "@/constants/assistant";
-import { assistantChangedNodeIds, assistantLifecycleText } from "./canvas-assistant-copy";
+import { assistantChangeSummary, assistantChangedNodeIds, assistantCompactionNote, assistantLifecycleText } from "./canvas-assistant-copy";
 import { isAssistantConnectionFailure, prepareAssistantSend } from "./assistant-readiness";
 import { findRecoveredAssistantTurn, type PendingAssistantRecovery } from "./canvas-assistant-recovery";
 import { getErrorMessage } from "@/lib/errors";
-import { markAssistantQuestionsCancelled, preserveAssistantQuestionCancellations } from "@/lib/assistant-question-answers";
+import { markAssistantQuestionsAnswered, markAssistantQuestionsCancelled, preserveAssistantQuestionCancellations } from "@/lib/assistant-question-answers";
 import { STORAGE_KEYS } from "@/constants/storage-keys";
+import { ASSISTANT_DEFAULT_WIDTH, ASSISTANT_MIN_WIDTH } from "@/lib/canvas/canvas-assistant-window";
 
-export const ASSISTANT_MIN_WIDTH = 320;
+export { ASSISTANT_DEFAULT_WIDTH, ASSISTANT_MIN_WIDTH };
 export const ASSISTANT_MAX_WIDTH = 560;
-export const ASSISTANT_DEFAULT_WIDTH = 380;
 /** 停靠宽度以下改成覆盖式抽屉：与版本记录侧栏共用同一个折返宽度。 */
 export const ASSISTANT_DOCK_MIN_SHELL_WIDTH = 1050;
 
@@ -62,6 +64,7 @@ export type AssistantTurnStatus = {
 };
 
 type CanvasRun = {
+    progress: Pick<AssistantTurn, "plan" | "loadedSkills" | "skillRouting" | "referenceLabels" | "questionAnswer" | "questionAnswers"> & { summary?: string };
     contextUsage: AssistantContextUsage | null;
     sessionId: string | null;
     sessions: AssistantSessionSummary[];
@@ -89,7 +92,7 @@ type CanvasRun = {
     streaming: boolean;
     lifecycleNotice: string | null;
     supplementBusy: boolean;
-    supplements: { text: string; status: "sending" | "accepted" | "unconfirmed"; attachments?: AssistantAttachment[]; skills?: AssistantSkillSelection[] }[];
+    supplements: { text: string; status: "sending" | "accepted" | "unconfirmed"; attachments?: AssistantAttachment[]; skills?: AssistantSkillSelection[]; referenceLabels?: AssistantTurn["referenceLabels"] }[];
     controller: AbortController | null;
     error: string | null;
     lastSent: { text: string; selectedNodeIds: string[]; references: AgentChatReference[]; attachments?: AssistantAttachment[]; skills?: AssistantSkillSelection[]; permissionMode: AssistantPermissionMode } | null;
@@ -97,6 +100,7 @@ type CanvasRun = {
 };
 
 const createRun = (): CanvasRun => ({
+    progress: {},
     contextUsage: null,
     sessionId: null,
     sessions: [],
@@ -131,9 +135,10 @@ const createRun = (): CanvasRun => ({
 
 type Options = {
     canvasId: string;
+    captureView?: () => { bounds: CanvasBounds; stillCurrent: () => boolean };
     persistCanvasEdits?: () => Promise<void>;
     /** 回合落地后画布要立刻拉取最新内容，并把改动过的节点高亮出来。 */
-    onCanvasChanged?: (canvasId: string, changedNodeIds: string[]) => void;
+    onCanvasChanged?: (canvasId: string, changedNodeIds: string[], createdNodeIds?: string[], stillCurrent?: () => boolean) => void;
 };
 
 function readStoredProposals(): Set<string> {
@@ -152,7 +157,7 @@ function readStoredProposals(): Set<string> {
  * 每个画布各持一条运行记录：发送时冻结画布归属，异步结果只写回当时那条记录，
  * 切画布不会把回复落到别的画布上。已结束的回合来自服务端历史，刷新页面不丢。
  */
-export function useCanvasAssistant({ canvasId, persistCanvasEdits, onCanvasChanged }: Options) {
+export function useCanvasAssistant({ canvasId, captureView, persistCanvasEdits, onCanvasChanged }: Options) {
     const [open, setOpenState] = useState(() => scopedLocalStorage.getItem(STORAGE_KEYS.assistantOpen) !== "0");
     const [width, setWidthState] = useState(() => clampAssistantWidth(Number(scopedLocalStorage.getItem(STORAGE_KEYS.assistantWidth)) || ASSISTANT_DEFAULT_WIDTH));
     const { status, setStatus, busy: statusBusy, refresh: refreshHost, notice, selectedModel, modelBlocked } = useAssistantHostStatus(open);
@@ -164,11 +169,24 @@ export function useCanvasAssistant({ canvasId, persistCanvasEdits, onCanvasChang
     const [permissionPreference, setPermissionPreference] = useState(() => ({ accountIdentity, mode: normalizePermissionMode(scopedLocalStorage.getItem(STORAGE_KEYS.assistantPermission)) }));
     const preferredPermissionMode = permissionPreference.accountIdentity === accountIdentity ? permissionPreference.mode : normalizePermissionMode(scopedLocalStorage.getItem(STORAGE_KEYS.assistantPermission));
     const runPrefix = `${accountIdentity}:`;
+    const { feedback, notify, clearFeedback } = useAssistantFeedback(runPrefix + canvasId);
     const runsRef = useRef<Map<string, CanvasRun>>(new Map());
     const activeCanvasRef = useRef(canvasId);
     activeCanvasRef.current = canvasId;
     const onCanvasChangedRef = useRef(onCanvasChanged);
     onCanvasChangedRef.current = onCanvasChanged;
+    const notifyCanvasChanges = useCallback((id: string, turn: AssistantTurn, stillCurrent?: () => boolean) => {
+        const changes = turn.change?.canvasChanges;
+        const notify = (target: string, change: AssistantTurn["change"]) => {
+            onCanvasChangedRef.current?.(target, assistantChangedNodeIds(change), assistantChangedNodeIds(change, true), target === id ? stillCurrent : undefined);
+        };
+        if (!changes?.length) return notify(id, turn.change);
+        for (const change of changes) notify(change.canvasId, change);
+    }, []);
+    const showCompaction = useCallback((id: string, report: AssistantTurn["compactionReport"]) => {
+        const note = assistantCompactionNote(report);
+        if (note && activeCanvasRef.current === id) notify(note, "info");
+    }, [notify]);
 
     const runFor = useCallback((id: string): CanvasRun => {
         const key = runPrefix + id;
@@ -203,7 +221,7 @@ export function useCanvasAssistant({ canvasId, persistCanvasEdits, onCanvasChang
     const getStreamVersion = useCallback(() => streamVersion.current, []);
     const readStream = useCallback(() => {
         const run = runFor(activeCanvasRef.current);
-        return { streamed: run.streamed, contentParts: run.contentParts, lifecycleNotice: run.lifecycleNotice };
+        return { streamed: run.streamed, contentParts: run.contentParts, progress: run.progress, lifecycleNotice: run.lifecycleNotice, contextUsage: run.contextUsage };
     }, [runFor]);
     const pendingSequence = useRef(0);
 
@@ -260,6 +278,8 @@ export function useCanvasAssistant({ canvasId, persistCanvasEdits, onCanvasChang
             const recent = [...previous.values()].filter(turn => !known.has(turn.turnId));
             const recovered = findRecoveredAssistantTurn(run.recovery, history);
             if (recovered) {
+                if (!recovered.undone) notifyCanvasChanges(targetCanvas, recovered);
+                showCompaction(targetCanvas, recovered.compactionReport);
                 if (run.pendingKey) run.renderKeys[recovered.turnId] = run.pendingKey;
                 run.pendingUserText = null;
                 run.pendingSelectedNodeIds = [];
@@ -285,12 +305,14 @@ export function useCanvasAssistant({ canvasId, persistCanvasEdits, onCanvasChang
                 run.pendingAttachments = active.attachments || [];
                 run.pendingSkills = active.skills || [];
                 run.pendingPermissionMode = normalizePermissionMode(active.permissionMode);
-                run.pendingStartedAt = active.createdAt;
+                run.pendingStartedAt = active.attemptStartedAt || active.createdAt;
+                run.progress = { plan: active.plan, loadedSkills: active.loadedSkills, skillRouting: active.skillRouting, referenceLabels: active.referenceLabels,
+                    questionAnswer: active.questionAnswer, questionAnswers: active.questionAnswers };
                 // 页面刷新后接上的进行中轮次：直接用它的 turnId 作 key，结束后自然对上。
                 if (!run.pendingKey || !run.controller) run.pendingKey = active.turnId;
                 run.streamed = active.reply || run.streamed;
                 run.contentParts = active.contentParts ?? run.contentParts;
-                run.supplements = active.supplementInputs?.length ? active.supplementInputs.map(input => ({ text: input.message, attachments: input.attachments, skills: input.skills, status: "accepted" })) : (active.supplements || []).map(text => ({ text, status: "accepted" }));
+                run.supplements = active.supplementInputs?.length ? active.supplementInputs.map(input => ({ text: input.message, attachments: input.attachments, skills: input.skills, referenceLabels: input.referenceLabels, status: "accepted" })) : (active.supplements || []).map(text => ({ text, status: "accepted" }));
                 run.recovery = { sessionId: nextSession, turnId: active.turnId, knownTurnIds: history.turns.map(turn => turn.turnId), text: active.userText, selectedNodeIds: active.selectedNodeIds || [] };
                 run.lifecycleNotice = "这次创作仍在继续，正在读取最新结果。";
                 run.error = null;
@@ -299,6 +321,7 @@ export function useCanvasAssistant({ canvasId, persistCanvasEdits, onCanvasChang
             run.sessionId = nextSession;
             run.contextUsage = history.contextUsage || null;
             run.turns = [...history.turns.map(turn => preserveAssistantQuestionCancellations(turn, previous.get(turn.turnId))), ...recent];
+            if (history.active) run.turns = markAssistantQuestionsAnswered(run.turns, history.active);
             for (const turn of history.turns) {
                 if (turn.undone) run.turnStatus[turn.turnId] = { undone: true };
             }
@@ -318,7 +341,7 @@ export function useCanvasAssistant({ canvasId, persistCanvasEdits, onCanvasChang
         } finally {
             rerenderIfActive(targetCanvas);
         }
-    }, [rerenderIfActive, runFor, expectedScope]);
+    }, [rerenderIfActive, runFor, expectedScope, showCompaction, notifyCanvasChanges]);
 
     // 打开面板或切画布时补齐这条画布的历史；已经载入过就不重复拉。
     useEffect(() => {
@@ -371,6 +394,7 @@ export function useCanvasAssistant({ canvasId, persistCanvasEdits, onCanvasChang
         if (run.recovery) return;
         if (modelBlocked || run.sessionBusy || run.supplementBusy) return;
         const permissionMode = normalizePermissionMode(input.permissionMode ?? preferredPermissionMode);
+        const view = captureView?.();
         const controller = new AbortController();
         run.pendingUserText = message;
         run.pendingSelectedNodeIds = selectedSnapshot;
@@ -380,6 +404,8 @@ export function useCanvasAssistant({ canvasId, persistCanvasEdits, onCanvasChang
         run.pendingStartedAt = new Date().toISOString();
         run.pendingKey = `pending:${++pendingSequence.current}`;
         run.streamed = "";
+        run.contentParts = undefined;
+        run.progress = {};
         run.streaming = true;
         run.lifecycleNotice = null;
         run.supplements = [];
@@ -390,12 +416,12 @@ export function useCanvasAssistant({ canvasId, persistCanvasEdits, onCanvasChang
         run.recovery = null;
         run.lastSent = { text: message, selectedNodeIds: selectedSnapshot, references: referenceSnapshot, attachments, skills, permissionMode };
         rerenderIfActive(targetCanvas);
+        let refreshTimer: number | undefined;
+        let displayedRevision = 0;
         try {
-            await persistCanvasEdits?.();
+            const [, ready] = await Promise.all([persistCanvasEdits?.(), prepareAssistantSend(controller.signal, selectedModel)]);
             assertUserScope(expectedScope);
             controller.signal.throwIfAborted();
-            const ready = await prepareAssistantSend(controller.signal, selectedModel);
-            assertUserScope(expectedScope);
             setStatus(ready);
             if (!run.historyLoaded && !await loadHistory(targetCanvas)) throw new Error("对话还没读回来，请重新读取后再发送");
             assertUserScope(expectedScope);
@@ -408,7 +434,7 @@ export function useCanvasAssistant({ canvasId, persistCanvasEdits, onCanvasChang
                 onContextUsage: (usage) => {
                     if (!userScopeMatches(expectedScope)) return;
                     runFor(targetCanvas).contextUsage = usage;
-                    rerenderIfActive(targetCanvas);
+                    notifyStream(targetCanvas);
                 },
                 onSession: (sessionId) => {
                     if (!userScopeMatches(expectedScope)) return;
@@ -430,13 +456,35 @@ export function useCanvasAssistant({ canvasId, persistCanvasEdits, onCanvasChang
                     current.contentParts = parts;
                     notifyStream(targetCanvas);
                 },
+                onPlan: (plan) => {
+                    if (!userScopeMatches(expectedScope)) return;
+                    run.progress = { ...run.progress, plan };
+                    notifyStream(targetCanvas);
+                },
+                onQuestionsAccepted: () => {
+                    if (!userScopeMatches(expectedScope)) return;
+                    run.turns = markAssistantQuestionsAnswered(run.turns, input);
+                    run.progress = { ...run.progress, questionAnswer: input.questionAnswer, questionAnswers: input.questionAnswers };
+                    rerenderIfActive(targetCanvas);
+                },
                 onLifecycle: (event) => {
                     if (!userScopeMatches(expectedScope)) return;
                     const current = runFor(targetCanvas);
-                    current.lifecycleNotice = assistantLifecycleText(event);
+                    const change = event.canvasProgress;
+                    if (change && change.revisionAfter > displayedRevision) {
+                        displayedRevision = change.revisionAfter;
+                        current.progress = { ...current.progress, summary: assistantChangeSummary(change) ?? undefined };
+                        // 合并紧邻的写入。只在最终回执到达后定位节点和提供撤销。
+                        refreshTimer ??= window.setTimeout(() => {
+                            refreshTimer = undefined;
+                            if (!controller.signal.aborted && userScopeMatches(expectedScope)) onCanvasChangedRef.current?.(targetCanvas, []);
+                        }, 100);
+                    }
+                    current.lifecycleNotice = event.phase === "tool" ? null : assistantLifecycleText(event);
                     notifyStream(targetCanvas);
                 },
                 onTurnEnd: (end) => {
+                    window.clearTimeout(refreshTimer);
                     if (!userScopeMatches(expectedScope)) return;
                     const current = runFor(targetCanvas);
                     current.contextUsage = end.contextUsage || null;
@@ -445,6 +493,10 @@ export function useCanvasAssistant({ canvasId, persistCanvasEdits, onCanvasChang
                         permissionMode: normalizePermissionMode(end.permissionMode),
                         userText: message,
                         selectedNodeIds: selectedSnapshot,
+                        referenceLabels: end.referenceLabels ?? current.progress.referenceLabels,
+                        plan: end.plan ?? current.progress.plan,
+                        loadedSkills: end.loadedSkills ?? current.progress.loadedSkills,
+                        skillRouting: end.skillRouting ?? current.progress.skillRouting,
                         reply: end.reply || current.streamed,
                         contentParts: end.contentParts ?? current.contentParts,
                         toolCalls: end.toolCalls || [],
@@ -461,10 +513,12 @@ export function useCanvasAssistant({ canvasId, persistCanvasEdits, onCanvasChang
                         attachments: end.attachments || attachments,
                         skills: end.skills || skills,
                         supplementInputs: end.supplementInputs || current.supplements.filter(item => item.status === "accepted").map(item => ({ message: item.text, attachments: item.attachments, skills: item.skills })),
-                        createdAt: new Date().toISOString(),
+                        createdAt: end.createdAt || current.pendingStartedAt || "",
+                        attemptStartedAt: end.attemptStartedAt,
+                        completedAt: end.completedAt || new Date().toISOString(),
                     };
-                    const answered = turn.questionAnswers?.length ? turn.questionAnswers : turn.questionAnswer ? [turn.questionAnswer] : [];
-                    current.turns = [...current.turns.map(previous => answered.some(answer => answer.turnId === previous.turnId) ? { ...previous, questions: previous.questions?.map(question => { const answer = answered.find(item => item.questionId === question.id); return answer ? { ...question, status: "answered" as const, answer } : question; }) } : previous), turn];
+                    current.turns = [...markAssistantQuestionsAnswered(current.turns, turn), turn];
+                    showCompaction(targetCanvas, turn.compactionReport);
                     current.recovery = null;
                     if (current.pendingKey) current.renderKeys[turn.turnId] = current.pendingKey;
                     // 旧 JSONL 会话首次发消息会交接给新的 Durable 会话：后续回合都走它。
@@ -479,12 +533,10 @@ export function useCanvasAssistant({ canvasId, persistCanvasEdits, onCanvasChang
                     current.streamed = "";
                     current.contentParts = undefined;
                     current.lifecycleNotice = null;
-                    if (turn.change?.canvasChanges?.length) {
-                        for (const changed of turn.change.canvasChanges) onCanvasChangedRef.current?.(changed.canvasId, assistantChangedNodeIds(changed));
-                    } else onCanvasChangedRef.current?.(targetCanvas, assistantChangedNodeIds(turn.change));
+                    notifyCanvasChanges(targetCanvas, turn, view?.stillCurrent);
                     rerenderIfActive(targetCanvas);
                 },
-            }, { signal: controller.signal, selectedNodeIds: selectedSnapshot, references: referenceSnapshot, sessionId: run.sessionId ?? undefined, attachments, skills, permissionMode, questionAnswer: input.questionAnswer, questionAnswers: input.questionAnswers, clientRequestId: input.clientRequestId });
+            }, { signal: controller.signal, canvasView: view?.bounds, selectedNodeIds: selectedSnapshot, references: referenceSnapshot, sessionId: run.sessionId ?? undefined, attachments, skills, permissionMode, questionAnswer: input.questionAnswer, questionAnswers: input.questionAnswers, clientRequestId: input.clientRequestId });
         } catch (streamError) {
             if (!userScopeMatches(expectedScope)) return;
             if (streamError instanceof AgentTurnFailedError) {
@@ -512,6 +564,7 @@ export function useCanvasAssistant({ canvasId, persistCanvasEdits, onCanvasChang
             rerenderIfActive(targetCanvas);
             if (input.questionAnswer || input.questionAnswers?.length) throw streamError;
         } finally {
+            window.clearTimeout(refreshTimer);
             if (!userScopeMatches(expectedScope)) return;
             const current = runFor(targetCanvas);
             current.streaming = current.backgroundActive;
@@ -526,7 +579,7 @@ export function useCanvasAssistant({ canvasId, persistCanvasEdits, onCanvasChang
                 rerenderIfActive(targetCanvas);
             }).catch(() => { /* 会话列表读取失败不覆盖本轮结果；重新读取入口仍可用。 */ });
         }
-    }, [loadHistory, notifyStream, persistCanvasEdits, rerenderIfActive, runFor, expectedScope, preferredPermissionMode, selectedModel, modelBlocked]);
+    }, [captureView, loadHistory, notifyCanvasChanges, notifyStream, persistCanvasEdits, rerenderIfActive, runFor, expectedScope, preferredPermissionMode, selectedModel, modelBlocked, showCompaction]);
 
     // 停止只作用于当前正在查看的画布，不会取消别的画布。
     const stop = useCallback(async () => {
@@ -557,6 +610,8 @@ export function useCanvasAssistant({ canvasId, persistCanvasEdits, onCanvasChang
         run.error = null;
         run.pendingUserText = null;
         run.pendingSelectedNodeIds = [];
+        run.pendingAttachments = [];
+        run.pendingSkills = [];
         rerenderIfActive(activeCanvasRef.current);
     }, [rerenderIfActive, runFor, expectedScope]);
 
@@ -571,6 +626,7 @@ export function useCanvasAssistant({ canvasId, persistCanvasEdits, onCanvasChang
         try {
             const sessionId = await createAssistantSession(targetCanvas);
             if (!userScopeMatches(expectedScope)) return;
+            if (activeCanvasRef.current === targetCanvas) clearFeedback();
             run.sessionId = sessionId;
             run.contextUsage = null;
             run.recovery = null;
@@ -588,7 +644,7 @@ export function useCanvasAssistant({ canvasId, persistCanvasEdits, onCanvasChang
             run.sessionBusy = false;
             rerenderIfActive(targetCanvas);
         }
-    }, [loadHistory, rerenderIfActive, runFor, expectedScope]);
+    }, [clearFeedback, loadHistory, rerenderIfActive, runFor, expectedScope]);
 
     const cancelQuestions = useCallback(async (turnId: string, groupId: string) => {
         assertUserScope(expectedScope);
@@ -613,6 +669,7 @@ export function useCanvasAssistant({ canvasId, persistCanvasEdits, onCanvasChang
         try {
             const activated = await activateAssistantSession(targetCanvas, sessionId);
             if (!activated || !userScopeMatches(expectedScope)) return;
+            if (activeCanvasRef.current === targetCanvas) clearFeedback();
             // 激活成功但读取失败时阻止把旧显示当作新对话继续发送。
             run.historyLoaded = false;
             run.contextUsage = null;
@@ -629,7 +686,7 @@ export function useCanvasAssistant({ canvasId, persistCanvasEdits, onCanvasChang
             run.sessionBusy = false;
             rerenderIfActive(targetCanvas);
         }
-    }, [loadHistory, rerenderIfActive, runFor, expectedScope]);
+    }, [clearFeedback, loadHistory, rerenderIfActive, runFor, expectedScope]);
 
     const undoTurn = useCallback(async (turnId: string) => {
         if (!userScopeMatches(expectedScope)) return;
@@ -677,7 +734,10 @@ export function useCanvasAssistant({ canvasId, persistCanvasEdits, onCanvasChang
         setWidth,
         status,
         statusBusy,
-        notice: notice?.starting ? null : notice,
+        notice,
+        feedback,
+        notify,
+        clearFeedback,
         modelBlocked,
         modelBusy: [...runsRef.current.entries()].some(([key, item]) => key.startsWith(runPrefix) && (item.sessionBusy || (item.streaming && !item.dispatched))),
         sessions: run.sessions,

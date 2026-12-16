@@ -34,11 +34,11 @@ listed := registry.List(operations.ManualCaller(false))
 
 | 构造 | Kind | 能力发现 |
 | --- | --- | --- |
-| `ManualCaller(readOnly)` | `manual` | 27 项（未启用只读过滤时），写操作 schema 带必填 `operationId` |
+| `ManualCaller(readOnly)` | `manual` | 按注册表和只读过滤条件返回，写操作 schema 带必填 `operationId` |
 | `ExternalCaller(readOnly)` | `external` | 同上 |
-| `AssistantCaller(scope, readOnly)` | `assistant` | 按回合权限分别为13/23/26项（只读/当前画布/完全访问）；写操作 schema 不暴露 `operationId` |
+| `AssistantCaller(scope, readOnly)` | `assistant` | 按回合权限和会话类型过滤，写操作的 `operationId` 由宿主管理 |
 
-`Caller.Scope` 是 `Authorizer`（`Visible` / `Allows`）。空指针不能赋给该接口，否则会变成带类型的 nil。手工/外部调用方遇到带类型的空范围时仍发现完整27项。显式 `assistant` 且没有活范围时，能力发现为空、执行拒绝；宿主在回合外应传入空的 `AssistantScope` 适配器，才能按缺省当前画布模式发现23项且执行全部拒绝。未知 `Kind` 失败关闭。桌面 React 没有 owner token：操作入口用 `RuntimeDependencies.DesktopTrust` 加 loopback/同源识别受信任手工 UI，记为 `caller=manual`。未授信的 loopback 客户端没有整页写权限。
+`Caller.Scope` 是 `Authorizer`（`Visible` / `Allows`）。空指针不能赋给该接口，否则会变成带类型的 nil。手工/外部调用方遇到带类型的空范围时仍发现完整目录。显式 `assistant` 且没有活范围时，能力发现为空、执行拒绝。宿主在回合外应传入空的 `AssistantScope` 适配器，按缺省当前画布模式发现工具且执行全部拒绝。未知 `Kind` 失败关闭。操作入口用 `RuntimeDependencies.DesktopTrust` 加 loopback/同源识别受信任的桌面 React 界面，记为 `caller=manual`。未授信的 loopback 客户端没有整页写权限。
 
 ### 结果信封
 
@@ -50,7 +50,11 @@ listed := registry.List(operations.ManualCaller(false))
 
 共享目录的只读操作：`canvas.get`、`canvas.search`、`asset.list`、`asset.get`、`task.get`、`model.catalog`、`media.overview`、`media.inspect`、`media.check`、`skill.catalog`、`skill.get`、`skill.file`、`project.media.search`、`project.canvas.search`、`canvas.generation.propose`。生成提议虽不直接生成或扣费，仍不向内置只读模式开放。
 
-写入：`canvas.node.update`、`canvas.node.configure`、`canvas.node.bind_asset`、`canvas.node.move`、`canvas.node.delete`、`canvas.nodes.create`、`canvas.edge.create`、`canvas.edge.delete`、`canvas.document.commit`、`canvas.task.bind`、`conversation.message.attach`、`canvas.timeline.update`、`canvas.timeline.render`
+写入：`canvas.node.update`、`canvas.node.configure`、`canvas.nodes.configure`、`canvas.node.bind_asset`、`canvas.node.move`、`canvas.node.delete`、`canvas.nodes.create`、`canvas.nodes.arrange`、`canvas.assets.import`、`canvas.storyboard_group.create`、`canvas.script.create`、`canvas.script.rows.append`、`canvas.script.row.update`、`canvas.script.row.remove`、`canvas.character.save`、`canvas.batch.rows.append`、`canvas.edge.create`、`canvas.edges.create`、`canvas.edge.delete`、`canvas.document.commit`、`canvas.task.bind`、`conversation.message.attach`、`canvas.timeline.update`、`canvas.timeline.render`
+
+助手纯追加时在事务内读取最新画布后自动排版并提交。涉及已有对象的写入按目标字段、绑定、布局、分镜行或时间线校验版本。批量操作共享一次提交和回执，回执的 `previousRevision` 记录实际写入起点，宿主据此接续本轮写入。相同素材、完整分镜组或相同脚本的复用结果单独列出，撤销只处理实际变更。
+
+`canvas.nodes.create` 的 `anchorNodeIds` 指定关联节点或组，图片和视频的 `nodes[].size` 决定占位比例。内置宿主只保留用户明确给出的坐标。当前视野、选区和同轮已创建节点随首次写入请求保存在 `placement`，与业务参数分开传递。画布服务在事务内查找空位，手动新建由编辑器直接计算。
 
 `canvas.document.commit` 是顶层文档覆盖，必须带 `expectedRevision` 与稳定 `operationId`，在回执事务里校验并应用到当前画布。不创建画布，不接受任意数据库补丁语言。未触及的顶层字段、ID、资源引用校验、CAS 与回执原子性保持不变。内置当前画布与只读模式拒绝该操作；完全访问模式允许，但仍校验归属与 CAS，并保存跨画布撤销快照。
 

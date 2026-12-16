@@ -415,7 +415,7 @@ func (s *Service) UserAssetWithTx(tx *gorm.DB, userID string, id string) (json.R
 // 以下是内置 Agent/CLI/MCP 的统一写入口：领域实现拥有规格与连接规则，
 // 操作层只做参数与幂等，写入与操作记录共用同一事务（tx 绑定仓储与 host）。
 func (s *Service) CreateUserCanvasNodesWithTx(tx *gorm.DB, userID, canvasID string, drafts []canvas.NodeDraft, expectedRevision int64) (UserDataSummary, []canvas.CreatedNode, error) {
-	return s.canvasDomainWithTx(tx).CreateUserCanvasNodes(userID, canvasID, drafts, expectedRevision)
+	return s.canvasDomainWithTx(tx).CreateUserCanvasNodes(userID, canvasID, drafts, expectedRevision, canvas.NodePlacement{})
 }
 
 func (s *Service) UpdateUserCanvasNodeFieldsWithTx(tx *gorm.DB, userID, canvasID, nodeID string, patch map[string]any, expectedRevision int64) (UserDataSummary, error) {
@@ -483,8 +483,8 @@ func (s *operationSession) ResolveAssistantGenerationModel(kind, selectedModel s
 	}, nil
 }
 
-func (s *operationSession) CreateUserCanvasNodes(userID string, canvasID string, drafts []canvas.NodeDraft, expectedRevision int64) (canvas.UserDataSummary, []canvas.CreatedNode, error) {
-	return s.canvas.CreateUserCanvasNodes(userID, canvasID, drafts, expectedRevision)
+func (s *operationSession) CreateUserCanvasNodes(userID string, canvasID string, drafts []canvas.NodeDraft, expectedRevision int64, placement canvas.NodePlacement) (canvas.UserDataSummary, []canvas.CreatedNode, error) {
+	return s.canvas.CreateUserCanvasNodes(userID, canvasID, drafts, expectedRevision, placement)
 }
 
 func (s *operationSession) UpdateUserCanvasNodeFields(userID string, canvasID string, nodeID string, patch map[string]any, expectedRevision int64) (canvas.UserDataSummary, error) {

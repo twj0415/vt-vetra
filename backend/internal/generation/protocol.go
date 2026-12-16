@@ -60,14 +60,15 @@ func DeclarativeProtocolPollPolicy(mode string) VideoPollPolicy {
 }
 
 func RunProtocolAdapterTaskWithPolicy(ctx context.Context, input Input, adapter protocol.Adapter, policy VideoPollPolicy) (map[string]interface{}, error) {
-	if input.Mode == "video" {
-	}
 	// create、poll、download 是同一个外部任务的三个阶段：任一阶段失败都向上返回真实错误，
 	// 不把“已提交但结果未知”伪装成成功，也不把下载失败降级成空结果。
 	request := ProtocolRequestFromInput(input)
 	taskID := ResumedProviderRequestID(ctx)
 	var created protocol.CreateResult
 	if taskID == "" {
+		if err := prepareModelParameters(ctx, input, adapter.Metadata(), &request); err != nil {
+			return nil, RequestPreparationError{Cause: err}
+		}
 		// 幂等键只存在于宿主请求元数据中，声明式插件可以把它映射到 Header，
 		// 但不能把宿主控制字段泄漏到供应商 JSON body。恢复已有 taskID 时不会进入 create 分支。
 		key := SubmissionKeyFromContext(ctx)
@@ -127,6 +128,9 @@ func RunProtocolAdapterTaskWithPolicy(ctx context.Context, input Input, adapter 
 		state, err := adapter.ParsePoll(ctx, protocol.PollContext{BaseURL: input.Config.BaseURL, Model: request.Model, Request: request, TaskID: taskID}, body)
 		if err != nil {
 			return VideoPollOutcome{}, err
+		}
+		if state.TaskID != "" && state.TaskID != taskID && strings.HasPrefix(input.Config.InterfaceType, "metaso-") {
+			return VideoPollOutcome{}, errors.New("秘塔返回的任务 ID 与提交记录不一致")
 		}
 		if state.TaskID != "" {
 			taskID = state.TaskID
@@ -381,7 +385,7 @@ func ProtocolImageAspectRatio(input Input) string {
 }
 
 func ProtocolImageReferences(input Input) []protocol.MediaReference {
-	if input.Mode == "video" {
+	if input.Mode == "video" || input.Config.InterfaceType == "metaso-h3-ir" {
 		return ProtocolVideoImageReferences(input)
 	}
 	result := make([]protocol.MediaReference, 0, len(input.ReferenceImages)+1)
@@ -510,7 +514,7 @@ func ProtocolRequestBody(ctx context.Context, config Config, spec protocol.Reque
 		}
 		// Ark and MiniMax limit JSON requests to 64 MiB. Measure the actual wire
 		// representation, including base64; URL resource sizes are irrelevant.
-		limitedVideoJSON := model.IsVolcengineArkVideoProtocol(model.ChannelInterfaceType(config.InterfaceType)) || strings.TrimSpace(config.InterfaceType) == string(model.ChannelInterfaceMiniMaxVideo)
+		limitedVideoJSON := model.IsVolcengineArkVideoProtocol(model.ChannelInterfaceType(config.InterfaceType)) || strings.TrimSpace(config.InterfaceType) == string(model.ChannelInterfaceMiniMaxVideo) || config.InterfaceType == "metaso-video" || config.InterfaceType == "metaso-h3-image" || config.InterfaceType == "metaso-h3-ir"
 		if limitedVideoJSON && int64(len(data)) > VideoJSONRequestLimitBytes {
 			return nil, "", ErrVideoJSONRequestTooLarge
 		}
@@ -1004,7 +1008,22 @@ func FinishProtocolAdapterResult(ctx context.Context, input Input, adapter proto
 		return queryProtocolVideoSource(ctx, input, adapter, request, taskID, index, referenceID)
 	}
 	if ProtocolResultHasOutput(input.Mode, result) {
-		return finishProtocolResult(ctx, input.Config, input.Mode, taskID, result, pollPolicy, renew)
+		output, err := finishProtocolResult(ctx, input.Config, input.Mode, taskID, result, pollPolicy, renew)
+		if err == nil && strings.HasPrefix(input.Config.InterfaceType, "metaso-") {
+			output["providerRequestId"] = taskID
+			if len(result.Usage) > 0 {
+				output["usage"] = result.Usage
+			}
+			if result.Text != "" && input.Mode != "text" {
+				output["resultPrompt"] = result.Text
+			}
+			if input.Mode == "video" {
+				if request.ProviderOptions["metaso-video"]["generate_tail_frame"] == true {
+					attachMetasoTailFrame(ctx, input.Config, result.Videos[0].URL, output)
+				}
+			}
+		}
+		return output, err
 	}
 	resultAdapter, ok := adapter.(protocol.ResultAdapter)
 	capability, hasCapability := adapter.(protocol.ResultCapability)
@@ -1203,6 +1222,9 @@ func ProtocolResultError(message, taskID string, bodies ...[]byte) error {
 		if json.Unmarshal(bodies[0], &payload) == nil {
 			requestID := firstNonEmpty(stringField(payload, "request_id"), stringField(payload, "requestId"))
 			if nested, ok := payload["data"].(map[string]interface{}); ok {
+				payload = nested
+			}
+			if nested, ok := payload["task"].(map[string]interface{}); ok && nested["error"] != nil {
 				payload = nested
 			}
 			if errPayload, ok := payload["error"].(map[string]interface{}); ok && stringField(errPayload, "code") != "" {

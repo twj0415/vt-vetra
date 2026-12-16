@@ -80,6 +80,70 @@ export function reconcileStoryboardTargetConnections(
     return next;
 }
 
+export function storyboardOutputError(rows: StoryboardRow[], nodes: CanvasNodeData[]) {
+    const byId = new Map(nodes.map(node => [node.id, node]));
+    const videos = new Set<string>();
+    for (const row of rows) {
+        if (row.imageNodeId && byId.get(row.imageNodeId)?.type !== CanvasNodeType.Image) return `第 ${row.shotNumber} 镜配图已失效，请重新选择`;
+        if (!row.videoNodeId) continue;
+        if (byId.get(row.videoNodeId)?.type !== CanvasNodeType.Video) return `第 ${row.shotNumber} 镜视频已失效，请重新选择`;
+        if (videos.has(row.videoNodeId)) return `第 ${row.shotNumber} 镜的视频已关联到其他镜头`;
+        videos.add(row.videoNodeId);
+    }
+    return "";
+}
+
+export function reconcileStoryboardRows(connections: CanvasConnection[], script: CanvasNodeData, rows: StoryboardRow[]) {
+    const previous = new Map(script.metadata?.storyboard?.rows.map(row => [row.id, row]));
+    const desired = new Map(rows.map(row => [row.id, row]));
+    const next = connections.filter(edge => {
+        const output = edge.fromNodeId === script.id;
+        const input = edge.toNodeId === script.id;
+        if (!output && !input && edge.relation !== "storyboard-asset-reference") return true;
+        const handle = output ? edge.fromHandleId : input ? edge.toHandleId : undefined;
+        const id = handle?.startsWith("row:") ? handle.slice(4) : edge.storyboardRowId;
+        if (!id) return true;
+        const old = previous.get(id);
+        if (!old) return true;
+        const row = desired.get(id);
+        if (input) return Boolean(row);
+        if (old.imageNodeId === edge.toNodeId) return row?.imageNodeId === edge.toNodeId;
+        if (old.videoNodeId === edge.toNodeId) return row?.videoNodeId === edge.toNodeId;
+        return !output || Boolean(row);
+    });
+    for (const row of rows) {
+        const old = previous.get(row.id);
+        for (const field of ["imageNodeId", "videoNodeId"] as const) {
+            const id = row[field];
+            if (!id || old?.[field] === id) continue;
+            next.push({ id: nanoid(), fromNodeId: script.id, toNodeId: id, fromHandleId: `row:${row.id}`, relation: "storyboard-output", storyboardRowId: row.id });
+        }
+    }
+    return next;
+}
+
+export function disconnectStoryboardEdge(nodes: CanvasNodeData[], connections: CanvasConnection[], edge: CanvasConnection) {
+    const output = edge.fromHandleId?.startsWith("row:");
+    const handle = output ? edge.fromHandleId : edge.toHandleId;
+    if (!handle || (!handle.startsWith("row:") && handle !== "storyboard:context")) return { nodes, connections };
+    const script = nodes.find(node => node.id === (output ? edge.fromNodeId : edge.toNodeId) && node.type === CanvasNodeType.Script);
+    const board = script?.metadata?.storyboard;
+    if (!script || !board) return { nodes, connections };
+    const rows = board.rows.map(row => {
+        if (handle !== `row:${row.id}`) return row;
+        if (!output) return { ...row, assetBindings: row.assetBindings?.filter(binding => binding.nodeId !== edge.fromNodeId) };
+        if (row.imageNodeId === edge.toNodeId) return { ...row, imageNodeId: undefined };
+        if (row.videoNodeId === edge.toNodeId) return { ...row, videoNodeId: undefined };
+        return row;
+    });
+    const referenceNodeIds = handle === "storyboard:context" ? board.referenceNodeIds.filter(id => id !== edge.fromNodeId) : board.referenceNodeIds;
+    const storyboard = { ...board, rows, referenceNodeIds };
+    return {
+        nodes: nodes.map(node => node === script ? { ...node, metadata: { ...node.metadata, storyboard } } : node),
+        connections: output ? reconcileStoryboardRows(connections, script, rows) : connections,
+    };
+}
+
 export function bindingForConnectedNode(node: CanvasNodeData): StoryboardAssetBinding | null {
     const role = storyboardAssetRoleForNode(node);
     return role ? { nodeId: node.id, role, priority: defaultRolePriority(role) } : null;

@@ -1,7 +1,22 @@
-/* 助手状态提示：警告图标 + 正文 + 文字按钮，浅警示底与输入卡片区分；启动中退为中性底。 */
-.assistant-status-banner { display: flex; flex-shrink: 0; align-items: center; gap: var(--space-2); min-height: 36px; padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3); border-radius: var(--r-md); color: var(--foreground); background: color-mix(in srgb, var(--status-warning) 12%, transparent); font-size: var(--fs-caption); line-height: 1.6; }
-.assistant-status-banner > svg { flex-shrink: 0; color: var(--status-warning); }
-.assistant-status-banner > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.assistant-status-banner > .ant-btn { flex-shrink: 0; font-weight: 500; }
-.assistant-status-banner[data-tone="info"] { color: var(--muted-foreground); background: var(--muted); }
-.assistant-status-banner[data-tone="info"] > svg { color: var(--muted-foreground); }
+.assistant-status-banner {
+    --notice-accent: var(--status-loading);
+    display: flex;
+    align-items: center;
+    flex-shrink: 0;
+    gap: var(--space-2);
+    min-height: 36px;
+    margin-bottom: var(--space-2);
+    padding: var(--space-1-half) var(--space-2) var(--space-1-half) var(--space-3);
+    border-radius: var(--r-md);
+    background: color-mix(in srgb, var(--notice-accent) 14%, var(--user-page-bg, var(--background)));
+    color: var(--foreground);
+    font-size: var(--fs-caption);
+    line-height: 1.6;
+}
+.assistant-status-banner[data-tone="error"] { --notice-accent: var(--status-error); }
+.assistant-status-banner[data-tone="warning"] { --notice-accent: var(--status-warning); }
+.assistant-status-banner[data-tone="loading"] { --notice-accent: var(--muted-foreground); }
+.assistant-status-banner > svg { flex-shrink: 0; color: var(--notice-accent); }
+.assistant-status-banner > span { flex: 1; min-width: 0; max-height: 6em; overflow-y: auto; overflow-wrap: anywhere; }
+.assistant-status-banner > .ant-btn { flex-shrink: 0; color: inherit; }
+.assistant-status-banner .assistant-status-action { font-weight: 500; text-decoration: underline; text-underline-offset: 3px; }

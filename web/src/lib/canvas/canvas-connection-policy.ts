@@ -2,6 +2,7 @@ import { maxModelInputCapacity, type ModelInputSummary } from "@/lib/model-selec
 import { getNodeAcceptedInputKinds, getNodeGenerationMode, getNodeInputKind, getNodeMaxInputCount } from "@/lib/canvas/node-registry";
 import type { AiConfig } from "@/stores/use-config-store";
 import { CanvasNodeType, type CanvasConnection, type CanvasNodeData } from "@/types/canvas";
+import { isManualCanvasCharacterCard } from "@/lib/canvas/canvas-node-semantics";
 
 type ConnectionCandidate = Pick<CanvasConnection, "fromNodeId" | "toNodeId">;
 type CanvasConnectionPolicyOptions = {
@@ -89,7 +90,8 @@ function summarizeSources(nodes: CanvasNodeData[], sourceIds: Set<string>): Mode
         const inputKind = getNodeInputKind(source.type);
         if (!inputKind) continue;
         // 只有可计入参考输入的节点才有资格按角色卡归类。
-        if (source.metadata?.workflowKind === "character") input.characterCount += 1;
+        if (isManualCanvasCharacterCard(source)) input[source.metadata?.characterImage ? "imageCount" : "textCount"] += 1;
+        else if (source.metadata?.workflowKind === "character") input.characterCount += 1;
         else if (inputKind !== "table_data") input[`${inputKind}Count`] += 1;
     }
     return input;

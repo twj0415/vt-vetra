@@ -36,7 +36,7 @@ func (unusedDomain) Task(string, string) (*model.Task, error)          { panic("
 func (unusedDomain) ResolveAssistantGenerationModel(string, string) (AssistantGenerationModel, error) {
 	panic("unused")
 }
-func (unusedDomain) CreateUserCanvasNodes(string, string, []canvas.NodeDraft, int64) (canvas.UserDataSummary, []canvas.CreatedNode, error) {
+func (unusedDomain) CreateUserCanvasNodes(string, string, []canvas.NodeDraft, int64, canvas.NodePlacement) (canvas.UserDataSummary, []canvas.CreatedNode, error) {
 	panic("unused")
 }
 func (unusedDomain) UpdateUserCanvasNodeFields(string, string, string, map[string]any, int64) (canvas.UserDataSummary, error) {

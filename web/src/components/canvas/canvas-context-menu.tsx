@@ -21,6 +21,7 @@ import {
     Tags,
     Trash2,
     Undo2,
+    Ungroup,
     Upload,
     UserRound,
 } from "lucide-react";
@@ -31,8 +32,9 @@ import { aceternityMotion } from "@/lib/aceternity-motion";
 import { SpotlightSurface } from "@/components/ui/aceternity/spotlight-surface";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { canvasNodeAssetCategory } from "@/lib/canvas/canvas-node-asset";
-import { isCanvasFolderNode } from "@/lib/canvas/canvas-frame";
+import { isCanvasFolderNode, isCanvasGroup } from "@/lib/canvas/canvas-frame";
 import { resolveAddNodeMenuCommands, type AddNodeMenuContext } from "@/lib/canvas/tool-registry";
+import { canSaveCanvasNodeAsset, isCanvasCharacterCard } from "@/lib/canvas/canvas-node-semantics";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 import { usePluginStore } from "@/stores/use-plugin-store";
 import { cn } from "@/lib/utils";
@@ -57,6 +59,7 @@ type CanvasNodeContextMenuProps = {
     onChooseStyle: () => void;
     onUpload: () => void;
     onOpenAssets: () => void;
+    onAddCharacter: () => void;
     onOpenProjectCharacters: () => void;
     onOpenGenerationHistory: () => void;
     onUndo: () => void;
@@ -65,8 +68,9 @@ type CanvasNodeContextMenuProps = {
     onCopyNode: () => void;
     onCreateGenerationCopy: () => void;
     onDuplicate: () => void;
+    onUngroup: (nodeId: string) => void;
     onDelete: () => void;
-    onSaveAsset: () => void;
+    onSaveAsset?: () => void;
     onViewMedia: () => void;
     onEditText: () => void;
     onOpenDrawing: () => void;
@@ -102,6 +106,7 @@ export function CanvasNodeContextMenu({
     onChooseStyle,
     onUpload,
     onOpenAssets,
+    onAddCharacter,
     onOpenProjectCharacters,
     onOpenGenerationHistory,
     onUndo,
@@ -110,6 +115,7 @@ export function CanvasNodeContextMenu({
     onCopyNode,
     onCreateGenerationCopy,
     onDuplicate,
+    onUngroup,
     onDelete,
     onSaveAsset,
     onViewMedia,
@@ -164,15 +170,18 @@ export function CanvasNodeContextMenu({
     const nodeContent = typeof node?.metadata?.content === "string" ? node.metadata.content : "";
     const isImage = node?.type === CanvasNodeType.Image;
     const isText = node?.type === CanvasNodeType.Text;
-    const isCharacterReference = Boolean(isText && node?.metadata?.workflowKind === "character" && node.metadata.characterAssetId);
+    const isCharacterReference = isCanvasCharacterCard(node);
+    const isManualCharacter = isCharacterReference && !node?.metadata?.characterAssetId;
     const isDrawing = node?.type === CanvasNodeType.Drawing;
     const isVideo = node?.type === CanvasNodeType.Video;
     const isMedia = isImage || isVideo;
     const isAudio = node?.type === CanvasNodeType.Audio;
     const isFrame = node?.type === CanvasNodeType.Frame;
     const isFolder = isCanvasFolderNode(node);
+    const isGroup = isCanvasGroup(node);
+    const frameName = isFolder ? "文件夹" : isGroup ? "分组" : "背板";
     const hasNodeContent = isText ? Boolean(nodeContent.trim()) : Boolean(nodeContent);
-    const canSaveAsset = Boolean(node && !isCharacterReference && (isText ? hasNodeContent : hasNodeContent && (isImage || isVideo || isAudio)));
+    const canSaveAsset = Boolean(node && canSaveCanvasNodeAsset(node));
     const canOpenPreview = Boolean(isMedia && hasNodeContent);
     const canGenerateFromText = Boolean(isText && !isCharacterReference && hasNodeContent);
     const assetCategory = node ? canvasNodeAssetCategory(node) : "other";
@@ -246,12 +255,11 @@ export function CanvasNodeContextMenu({
                             {isCharacterReference ? (
                                 <>
                                     <MenuHeader title="角色卡" description={node?.metadata?.characterName || node?.title} />
-                                    <MenuSection label="角色引用" />
-                                    <MenuButton icon={<UserRound />} label="查看角色详情" onClick={() => runAction(onEditText)} />
+                                    <MenuButton icon={<UserRound />} label={isManualCharacter && !node?.metadata?.locked ? "编辑角色卡" : "查看角色详情"} onClick={() => runAction(onEditText)} />
                                     <MenuDivider />
                                     <MenuSection label="节点" />
-                                            <MenuButton icon={<Copy />} label="复制角色引用" shortcut="⌘C" onClick={() => runAction(onCopyNode)} />
-                                    <MenuButton icon={<Layers3 />} label="创建引用副本" shortcut="⌘D" onClick={() => runAction(onDuplicate)} />
+                                    <MenuButton icon={<Copy />} label={isManualCharacter ? "复制角色卡" : "复制角色引用"} shortcut="⌘C" onClick={() => runAction(onCopyNode)} />
+                                    <MenuButton icon={<Layers3 />} label={isManualCharacter ? "创建角色卡副本" : "创建引用副本"} shortcut="⌘D" onClick={() => runAction(onDuplicate)} />
                                     <MenuButton icon={<Trash2 />} label="删除节点" danger onClick={() => runAction(onDelete)} />
                                 </>
                             ) : isMedia ? (
@@ -279,23 +287,28 @@ export function CanvasNodeContextMenu({
                                     {isFrame ? (
                                         <MenuButton
                                             icon={isFolder ? <FolderOpen /> : <PanelTop />}
-                                            label={node?.metadata?.frame?.collapsed ? `展开${isFolder ? "文件夹" : "背板"}` : `折叠${isFolder ? "文件夹" : "背板"}`}
+                                            label={`${node?.metadata?.frame?.collapsed ? "展开" : "折叠"}${frameName}`}
                                             onClick={() => runAction(onToggleFrame)}
                                         />
-                                    ) : (
-                                        <MenuButton icon={<FolderPlus />} label="保存到我的素材" disabled={!canSaveAsset} onClick={() => runAction(onSaveAsset)} />
-                                    )}
+                                    ) : canSaveAsset && onSaveAsset ? (
+                                        <MenuButton icon={<FolderPlus />} label={isProjectLinked ? "加入作品资产" : "加入我的素材"} onClick={() => runAction(onSaveAsset)} />
+                                    ) : null}
                                     {isAudio && onOpenMediaVersions ? <MenuButton icon={<History />} label="版本历史" detail={`${mediaVersionCount} 个版本，可试听和切换`} onClick={() => runAction(onOpenMediaVersions)} /> : null}
                                     {isText ? <MenuButton icon={<Maximize2 />} label="放大编辑" onClick={() => runAction(onEditText)} /> : null}
+                                    {node?.type === CanvasNodeType.Markdown || node?.type === CanvasNodeType.Script ? <MenuButton icon={<Maximize2 />} label={node.type === CanvasNodeType.Script ? "查看分镜脚本" : "展开阅读"} onClick={() => runAction(onEditText)} /> : null}
                                     {isDrawing ? <MenuButton icon={<Pencil />} label="打开绘图" onClick={() => runAction(onOpenDrawing)} /> : null}
                                     {isText ? <MenuButton icon={<ImageIcon />} label="用文本生图" disabled={!canGenerateFromText} onClick={() => runAction(onGenerateImage)} /> : null}
                                     <MenuDivider />
                                     <MenuSection label="副本与内容" />
-                                            <MenuButton icon={<Copy />} label={isFrame ? `复制${isFolder ? "文件夹" : "背板"}及内容` : "复制节点"} shortcut="⌘C" onClick={() => runAction(onCopyNode)} />
+                                    <MenuButton icon={<Copy />} label={isFrame ? `复制${frameName}及内容` : "复制节点"} shortcut="⌘C" onClick={() => runAction(onCopyNode)} />
                                     {isText ? <MenuButton icon={<Clipboard />} label="复制文本" disabled={!hasNodeContent} onClick={() => runAction(onCopyContent)} /> : null}
-                                    <MenuButton icon={<Copy />} label={isFrame ? `创建${isFolder ? "文件夹" : "背板"}副本` : "创建参数变体"} shortcut="⌘D" onClick={() => runAction(onDuplicate)} />
+                                    <MenuButton icon={<Copy />} label={isFrame ? `创建${frameName}副本` : "创建参数变体"} shortcut="⌘D" onClick={() => runAction(onDuplicate)} />
                                     <MenuButton icon={<Clipboard />} label="粘贴" shortcut="⌘V" disabled={!canPaste} onClick={() => runAction(onPaste)} />
-                                    <MenuButton icon={<Trash2 />} label={isFrame ? `删除${isFolder ? "文件夹" : "背板"}` : "删除节点"} danger onClick={() => runAction(onDelete)} />
+                                    {isGroup && node ? (
+                                        <MenuButton icon={<Ungroup />} label="取消打组" disabled={node.metadata?.locked} onClick={() => runAction(() => onUngroup(node.id))} />
+                                    ) : (
+                                        <MenuButton icon={<Trash2 />} label={isFrame ? `删除${frameName}` : "删除节点"} danger onClick={() => runAction(onDelete)} />
+                                    )}
                                 </>
                             )}
                         </>
@@ -321,6 +334,7 @@ export function CanvasNodeContextMenu({
                         onUpload={() => runAction(onUpload)}
                         onOpenAssets={() => runAction(onOpenAssets)}
                         onOpenProjectCharacters={() => runAction(onOpenProjectCharacters)}
+                        onAddCharacter={() => runAction(onAddCharacter)}
                         onOpenGenerationHistory={() => runAction(onOpenGenerationHistory)}
                     />
                 ) : null}
@@ -340,6 +354,7 @@ function AddNodeContextMenu({
     onUpload,
     onOpenAssets,
     onOpenProjectCharacters,
+    onAddCharacter,
     onOpenGenerationHistory,
 }: {
     parentPosition: { left: number; top: number };
@@ -352,6 +367,7 @@ function AddNodeContextMenu({
     onUpload: () => void;
     onOpenAssets: () => void;
     onOpenProjectCharacters: () => void;
+    onAddCharacter: () => void;
     onOpenGenerationHistory: () => void;
 }) {
     const theme = canvasThemes[useActiveTheme()];
@@ -374,6 +390,7 @@ function AddNodeContextMenu({
             onUpload,
             onOpenMyAssets: onOpenAssets,
             onOpenProjectCharacters,
+            onAddCharacter,
             onOpenGenerationHistory,
         },
     };
@@ -522,7 +539,7 @@ function getListMenuLeft(parentLeft: number) {
 
 function getListMenuTop(parentTop: number) {
     if (typeof window === "undefined") return parentTop;
-    return Math.min(Math.max(68, parentTop - 220), Math.max(68, window.innerHeight - 460));
+    return Math.min(Math.max(68, parentTop - 220), Math.max(68, window.innerHeight - 480));
 }
 
 function clamp(value: number, min: number, max: number) {
@@ -538,6 +555,6 @@ function nodeTypeLabel(node?: CanvasNodeData | null) {
     if (node.type === CanvasNodeType.Video) return "视频节点";
     if (node.type === CanvasNodeType.Audio) return "音频节点";
     if (node.type === CanvasNodeType.Drawing) return "绘图节点";
-    if (node.type === CanvasNodeType.Frame) return isCanvasFolderNode(node) ? "文件夹" : "背板";
+    if (node.type === CanvasNodeType.Frame) return isCanvasFolderNode(node) ? "文件夹" : isCanvasGroup(node) ? "分组" : "背板";
     return "生成配置节点";
 }

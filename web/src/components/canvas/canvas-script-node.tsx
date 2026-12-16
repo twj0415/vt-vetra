@@ -9,6 +9,8 @@ import { ChevronDown, ChevronUp, Clapperboard, Copy, Expand, Film, Grid3X3, Imag
 
 import { CanvasResourceMentionTextarea } from "@/components/canvas/canvas-resource-mention-textarea";
 import { StoryboardAssetsCell } from "@/components/canvas/storyboard-assets-cell";
+import { StoryboardOutputPicker, storyboardOutputOptions } from "./storyboard-output-picker";
+import { AppModal } from "@/components/ui/product/app-modal";
 import { ModelPicker } from "@/components/model-picker";
 import { buildGenerationConfig } from "@/lib/canvas/canvas-project-generation";
 import type { CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
@@ -103,6 +105,7 @@ export function CanvasScriptNodeContent({
     onShotCountChange,
     onComposerHeightChange,
     onConnectStart,
+    initialScrollTop = 0,
     onScrollTopChange,
     workspaceMode = "professional",
 }: {
@@ -134,6 +137,7 @@ export function CanvasScriptNodeContent({
     onComposerHeightChange: (height: number) => void;
     onConnectStart: (event: ReactPointerEvent, rowId: string, handleType: "source" | "target") => void;
     onScrollTopChange: (scrollTop: number) => void;
+    initialScrollTop?: number;
     workspaceMode?: CanvasWorkspaceMode;
 }) {
     const theme = canvasThemes[useActiveTheme()];
@@ -141,8 +145,13 @@ export function CanvasScriptNodeContent({
     const generationConfig = buildGenerationConfig(effectiveConfig, node, "text");
     const simpleMode = workspaceMode === "simple";
     const rows = node.metadata?.storyboard?.rows || [];
-    const [prompt, setPrompt] = useState(node.metadata?.composerContent || "");
-    const [scrollTop, setScrollTop] = useState(0);
+    const prompt = node.metadata?.composerContent ?? node.metadata?.prompt ?? "";
+    const [scrollTop, setScrollTop] = useState(initialScrollTop);
+    const scrollContainer = useRef<HTMLDivElement>(null);
+    useLayoutEffect(() => {
+        const element = scrollContainer.current;
+        if (element && element.scrollTop !== initialScrollTop) element.scrollTop = initialScrollTop;
+    }, [initialScrollTop]);
     const composerHeightChangeRef = useRef(onComposerHeightChange);
     const reportedComposerHeightRef = useRef<number | null>(null);
     const composerHeight = node.metadata?.storyboardComposerHeight || STORYBOARD_COMPOSER_MIN_HEIGHT;
@@ -235,7 +244,7 @@ export function CanvasScriptNodeContent({
     }, []);
 
     return (
-        <div className="relative flex h-full w-full flex-col overflow-visible" style={{ color: theme.node.text }} onDoubleClick={(event) => event.stopPropagation()}>
+        <div className="relative flex h-full w-full flex-col overflow-visible" style={{ color: theme.node.text }}>
             <div className="relative flex h-10 shrink-0 items-center gap-2 rounded-t-[var(--r-xl)] border-b px-4" style={{ borderColor: theme.node.stroke, background: theme.node.panel }}>
                 <Clapperboard className="size-4" />
                 <span className="min-w-0 flex-1 truncate text-sm font-semibold" title={node.title || "分镜脚本"}>
@@ -302,6 +311,7 @@ export function CanvasScriptNodeContent({
                 <span className="px-3">关联资产</span>
             </div>
             <div
+                ref={scrollContainer}
                 data-canvas-wheel-scroll
                 data-canvas-wheel-intent
                 tabIndex={0}
@@ -397,10 +407,7 @@ export function CanvasScriptNodeContent({
                     value={prompt}
                     placeholder="输入剧本或剧情，以及总时长等要求，自动拆分为镜头"
                     onContentSizeChange={resizePrompt}
-                    onChange={(value) => {
-                        setPrompt(value);
-                        onPromptChange(value);
-                    }}
+                    onChange={onPromptChange}
                     onKeyDown={(event) => {
                         if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
                             event.preventDefault();
@@ -604,6 +611,8 @@ function batchItemTone(item?: CanvasGenerationBatchItem): CanvasNodeStatus | und
 export function CanvasScriptEditor({
     node,
     nodes,
+    onSyncPrompt,
+    onViewSource,
     focusRowId,
     open,
     onClose,
@@ -615,6 +624,8 @@ export function CanvasScriptEditor({
 }: {
     node: CanvasNodeData | null;
     nodes: CanvasNodeData[];
+    onSyncPrompt?: (row: StoryboardRow, kind: "image" | "video") => void;
+    onViewSource?: () => void;
     focusRowId?: string;
     open: boolean;
     onClose: () => void;
@@ -639,6 +650,7 @@ export function CanvasScriptEditor({
         if (open && focusRowId && !query) scrollToFocusedRow();
     }, [open, focusRowId, query, scrollToFocusedRow]);
     const rows = node?.metadata?.storyboard?.rows || EMPTY_STORYBOARD_ROWS;
+    const outputs = useMemo(() => storyboardOutputOptions(open ? nodes : []), [nodes, open]);
     const visibleColumns = resolveStoryboardVisibleColumns(node?.metadata?.storyboard?.visibleColumns);
     const videoInputMode = node?.metadata?.storyboardVideoInputMode || "direct";
     const nodeById = useMemo(() => new Map(nodes.map((item) => [item.id, item])), [nodes]);
@@ -709,6 +721,20 @@ export function CanvasScriptEditor({
                     />
                 ),
         }));
+    columns.splice(visibleColumns.includes("shotNumber") ? 1 : 0, 0, {
+        title: "配图与视频",
+        key: "outputs",
+        width: 240,
+        render: (_, row) => (
+            <div className="grid gap-1">
+                <StoryboardOutputPicker row={row} options={outputs} onChange={patch => updateRow(row.id, patch)} />
+                <div className="flex flex-wrap gap-2">
+                    {onSyncPrompt && row.imageNodeId && <Button type="link" size="small" onClick={() => onSyncPrompt(row, "image")}>同步出图词</Button>}
+                    {onSyncPrompt && row.videoNodeId && <Button type="link" size="small" onClick={() => onSyncPrompt(row, "video")}>同步视频词</Button>}
+                </div>
+            </div>
+        ),
+    });
     columns.push({
         title: "操作",
         key: "actions",
@@ -734,8 +760,9 @@ export function CanvasScriptEditor({
     });
 
     return (
-        <Modal title={node?.title || "分镜脚本"} open={open} afterOpenChange={visible => { if (visible && focusRowId) scrollToFocusedRow(); }} onCancel={onClose} footer={null} width="min(1480px, calc(100vw - 40px))" centered destroyOnHidden>
+        <AppModal title={node?.title || "分镜脚本"} open={open} afterOpenChange={visible => { if (visible && focusRowId) scrollToFocusedRow(); }} onCancel={onClose} footer={null} width="min(1480px, calc(100vw - 40px))" centered destroyOnHidden>
             <div className="mb-3 flex flex-wrap items-center gap-2">
+                {onViewSource && <Button onClick={onViewSource}>查看原稿</Button>}
                 <Input.Search className="w-72" allowClear placeholder="筛选画面、台词或提示词" value={query} onChange={(event) => setQuery(event.target.value)} />
                     <CheckboxGroup className="script-column-picker" options={columnOptions} value={visibleColumns} onChange={(values) => onVisibleColumnsChange(values)} />
                 <span className="min-w-0 flex-1" />
@@ -771,7 +798,7 @@ export function CanvasScriptEditor({
                 rowSelection={{ selectedRowKeys: selectedIds, onChange: (keys) => setSelectedIds(keys.map(String)) }}
             />
             </div>
-        </Modal>
+        </AppModal>
     );
 }
 

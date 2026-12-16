@@ -267,10 +267,10 @@ function finish(index: number, patch: Record<string, unknown> = {}) {
     streams[index].enqueue(line({ type: "turn_end", ...record })); streams[index].close();
 }
 // 图片 / 视频先经过一轮准备（/assistant/chat，带 generationPreparation）；准备轮次返回 ready 的生成上下文后，页面才提交 /generate。
-async function finishPreparation(index: number, kind: "image" | "video", prompt: string) {
+async function finishPreparation(index: number, kind: "image" | "video", prompt: string, references: { resourceId: string; role: string; attachment: object }[] = []) {
     for (const deadline = Date.now() + 7000; streams.length <= index; await Bun.sleep(10)) if (Date.now() > deadline) throw new Error("准备轮次没有发出");
     expect(chatBodies[index].generationPreparation).toBe(kind);
-    const prepared = { ...initialTurn, turnId: "t" + (index + 2), userText: prompt, reply: "", clientRequestId: chatBodies[index].clientRequestId, generationPreparation: kind, generationContext: { schemaVersion: 1, status: "ready", operation: "create", rawPrompt: prompt, prompt, historyRevision: "fixture", constraints: [], references: [] } };
+    const prepared = { ...initialTurn, turnId: "t" + (index + 2), userText: prompt, reply: "", clientRequestId: chatBodies[index].clientRequestId, generationPreparation: kind, generationContext: { schemaVersion: 1, status: "ready", operation: references.length ? "reference" : "create", rawPrompt: prompt, prompt, historyRevision: "fixture", constraints: [], references } };
     history = [...history, prepared]; finish(index, prepared);
 }
 
@@ -282,6 +282,14 @@ for (const dark of [false, true]) test(`assistant onboarding: empty models lead 
         const notice = page.locator(".creation-chat-input .assistant-status-banner");
         await notice.getByText("配置模型后即可开始创作", { exact: true }).waitFor();
         expect(await page.locator(".assistant-status-banner").count()).toBe(1);
+        expect(await notice.getAttribute("data-tone")).toBe("warning");
+        await notice.hover();
+        expect(await notice.evaluate(element => {
+            const bar = element.getBoundingClientRect();
+            const input = document.querySelector(".canvas-assistant-composer")!.getBoundingClientRect();
+            const tabs = document.querySelector(".creation-mode-tabs")!.getBoundingClientRect();
+            return bar.bottom <= tabs.top && tabs.bottom <= input.top + 1 && bar.left === input.left && bar.right === input.right;
+        })).toBe(true);
         expect(await notice.getByRole("button", { name: "重试", exact: true }).count()).toBe(0);
         expect(await page.getByRole("combobox", { name: "助手模型" }).isDisabled()).toBe(true);
         expect(await page.locator(".canvas-assistant-model").textContent()).toContain("暂无可用模型");
@@ -412,7 +420,8 @@ test("assistant onboarding: connection failure retries the host and preserves in
         await notice.getByText("助手连接失败，请重试", { exact: true }).waitFor();
         const editor = page.getByRole("textbox", { name: "给助手的消息" });
         await editor.fill("先保留我的创作想法");
-        await notice.getByRole("button").click();
+        expect(await notice.getAttribute("data-tone")).toBe("error");
+        await notice.getByRole("button", { name: "重试", exact: true }).click();
         await notice.waitFor({ state: "hidden" });
         expect(hostRestarts).toBe(1);
         expect(await editor.innerText()).toBe("先保留我的创作想法");
@@ -428,7 +437,7 @@ test("assistant onboarding: starting automatically becomes ready without a retry
         await page.goto(server.url + "?home");
         const notice = page.locator(".creation-chat-input .assistant-status-banner");
         await notice.getByText("助手正在启动…", { exact: true }).waitFor();
-        expect(await notice.getByRole("button").count()).toBe(0);
+        expect(await notice.getByRole("button", { name: "重试", exact: true }).count()).toBe(0);
         hostStatus = { available: true };
         await notice.waitFor({ state: "hidden" });
         expect(hostRestarts).toBe(0);
@@ -568,8 +577,9 @@ for (const failureSummary of [
         expect(await failure.getByRole("alert").innerText()).toContain(failureSummary.reason);
         expect(await failure.getByRole("alert").innerText()).toContain(failureSummary.action);
         expect(await failure.locator(".creation-failure-record").count()).toBe(0);
-        expect(await failure.getByRole("button", { name: "重试", exact: true }).innerText()).toBe("");
-        expect(await failure.getByRole("button", { name: "复制错误", exact: true }).innerText()).toBe("");
+        expect(await page.locator(".assistant-status-banner").count()).toBe(0);
+        expect(await failure.getByRole("button", { name: "重新生成", exact: true }).isEnabled()).toBe(true);
+        expect(await failure.getByRole("button", { name: "查看详情", exact: true }).isEnabled()).toBe(true);
         history = [{ ...initialTurn, turnId: "t2", reply: "", error: "raw provider error", errorReason: "model_error", failureSummary }];
         await page.reload();
         await page.locator(".creation-failure").getByText(failureSummary.reason, { exact: true }).waitFor();
@@ -589,10 +599,9 @@ for (const failureSummary of [
             return { alertBottom: alert.bottom, actionsTop: actions.top };
         });
         expect(line.actionsTop).toBeGreaterThanOrEqual(line.alertBottom);
-        await failure.getByRole("button", { name: "重试", exact: true }).hover();
-        await page.getByRole("tooltip", { name: "重试", exact: true }).waitFor();
-        await failure.getByRole("button", { name: "复制错误", exact: true }).hover();
-        await page.getByRole("tooltip", { name: "复制脱敏错误详情", exact: true }).waitFor();
+        expect(await page.locator(".assistant-status-banner").count()).toBe(0);
+        await failure.getByRole("button", { name: "查看详情", exact: true }).click();
+        await page.getByRole("dialog").getByRole("button", { name: "复制排查信息", exact: true }).waitFor();
         expect(pageErrors.get(page)).toEqual([]);
     } finally { await page.close(); }
 });
@@ -2640,7 +2649,9 @@ test("unsupported video references show actionable error before direct submissio
     try {
         await page.getByRole("button", { name: "将原生成内容放入输入区", exact: true }).click();
         await page.getByRole("button", { name: "生成视频", exact: true }).click();
-        await page.locator(".creation-chat-feedback [role=alert]").filter({ hasText: "参考音频" }).waitFor();
+        await finishPreparation(0, "video", draft.run.state.prompt, [{ resourceId: attachment.resourceId, role: "audio", attachment }]);
+        await page.locator(".assistant-status-banner [role=alert]").filter({ hasText: "参考音频" }).waitFor();
+        expect(directBodies).toHaveLength(0);
         expect(prepareCount).toBe(0); expect(confirmCount).toBe(0);
         expect(await page.getByRole("button", { name: "确认生成", exact: true }).count()).toBe(0);
         expect(pageErrors.get(page)).toEqual([]);
@@ -2771,6 +2782,82 @@ for (const width of [375, 1280]) for (const dark of [false, true]) test(`creatio
     } finally { await page.close(); }
 });
 
+test("creation reference overflow shows a message outside the composer", async () => {
+    history = [{ ...initialTurn, attachments: [{ resourceId: "history-reference", kind: "file", name: "历史参考.txt", mimeType: "text/plain", bytes: 12, purpose: "analysis" }] }];
+    const page = await open();
+    try {
+        const files = Array.from({ length: 16 }, (_, index) => ({ name: `参考${index}.txt`, mimeType: "text/plain", buffer: Buffer.from("参考内容") }));
+        await page.getByLabel("添加参考素材文件").setInputFiles(files);
+        const composer = page.locator(".canvas-assistant-composer");
+        await page.waitForFunction(() => document.querySelectorAll(".canvas-assistant-composer .assistant-attachment-file").length === 16);
+        await composer.getByRole("textbox", { name: "给助手的消息" }).fill("@");
+        await page.locator(".canvas-resource-mention-menu .canvas-resource-mention-item").filter({ hasText: "历史参考.txt" }).click();
+        const warning = "每条消息最多添加 16 个附件";
+        await page.locator('.assistant-status-banner[data-tone="warning"]').getByText(warning, { exact: true }).waitFor();
+        expect(await composer.getByText(warning, { exact: true }).count()).toBe(0);
+        expect(await composer.getByRole("button", { name: "移除 历史参考.txt", exact: true }).count()).toBe(0);
+    } finally { await page.close(); }
+});
+
+test("creation draft save and read failures offer retries outside the composer", async () => {
+    const page = await open();
+    try {
+        await page.evaluate(() => {
+            const put = IDBObjectStore.prototype.put;
+            IDBObjectStore.prototype.put = function (value, key) {
+                if (this.transaction.db.name === "vetra-assistant-input" && typeof key === "string" && key.endsWith(":creation:creation-A")) {
+                    throw new Error("fixture draft write failure");
+                }
+                return put.call(this, value, key);
+            };
+            Object.assign(window, { restoreCreationDraftWrites: () => { IDBObjectStore.prototype.put = put; } });
+        });
+        const editor = page.getByRole("textbox", { name: "给助手的消息" });
+        await editor.fill("要重新保存的草稿");
+        const retry = page.locator('.assistant-status-banner[data-tone="error"]').getByRole("button", { name: "重新保存输入" });
+        await retry.waitFor();
+        expect(await page.locator(".canvas-assistant-composer").getByRole("button", { name: "重新保存输入" }).count()).toBe(0);
+        await page.evaluate(() => (window as any).restoreCreationDraftWrites());
+        await retry.click();
+        await retry.waitFor({ state: "hidden" });
+        await page.addInitScript(() => {
+            const get = IDBObjectStore.prototype.get;
+            IDBObjectStore.prototype.get = function (key) {
+                if (this.transaction.db.name === "vetra-assistant-input" && typeof key === "string" && key.endsWith(":creation:creation-A")) {
+                    IDBObjectStore.prototype.get = get;
+                    throw new Error("fixture draft read failure");
+                }
+                return get.call(this, key);
+            };
+        });
+        await page.reload();
+        const retryRead = page.locator('.assistant-status-banner[data-tone="error"]').getByRole("button", { name: "重新读取草稿" });
+        await retryRead.click();
+        await retryRead.waitFor({ state: "hidden" });
+        await editor.getByText("要重新保存的草稿", { exact: true }).waitFor();
+        expect(pageErrors.get(page)).toEqual([]);
+    } finally { await page.close(); }
+});
+
+test("creation compaction is announced when the turn finishes and not replayed with history", async () => {
+    const compacted = { ...initialTurn, turnId: "t2", userText: "整理旧对话", reply: "整理完成。", compactionReport: { status: "compacted", mode: "model" } };
+    const page = await open(1280, true);
+    try {
+        await page.getByRole("textbox", { name: "给助手的消息" }).fill(compacted.userText);
+        await page.getByRole("button", { name: "发送", exact: true }).click();
+        await page.getByRole("button", { name: "停止回复", exact: true }).waitFor();
+        finish(0, compacted);
+        const note = "较早的对话已自动整理，助手仍能查看之前的原话和交付内容。";
+        await page.locator('.assistant-status-banner[data-tone="info"]').getByText(note, { exact: true }).waitFor();
+        expect(await page.locator(".creation-chat-thread").getByText(note, { exact: true }).count()).toBe(0);
+        history = [compacted];
+        await page.reload();
+        await page.getByText(compacted.reply, { exact: true }).waitFor();
+        expect(await page.getByText(note, { exact: true }).count()).toBe(0);
+        expect(pageErrors.get(page)).toEqual([]);
+    } finally { await page.close(); }
+});
+
 test("creation file picker drop and paste reject unsupported batches before uploading", async () => {
     const page = await open();
     try {
@@ -2780,9 +2867,9 @@ test("creation file picker drop and paste reject unsupported batches before uplo
         expect(accept).toContain(".txt"); expect(accept).toContain(".htm");
         for (const extension of [".pdf", ".doc", ".xls", ".ppt", "*"]) expect(accept).not.toContain(extension);
         await input.setInputFiles([{ name: "选中.pdf", mimeType: "application/pdf", buffer: Buffer.from("unsupported") }, { name: "选中.txt", mimeType: "text/plain", buffer: Buffer.from("支持的文本") }]);
-        await page.getByText("有 1 个文件不支持：选中.pdf；本次选择的文件均未导入").waitFor();
+        await page.locator('.assistant-status-banner[data-tone="warning"]').getByText("有 1 个文件不支持：选中.pdf；本次选择的文件均未导入").waitFor();
         expect(await page.locator(".assistant-attachment-file, .creation-chat-upload").count()).toBe(0);
-        expect(await page.locator(".creation-chat-file-feedback").count()).toBe(0);
+        expect(await page.locator(".canvas-assistant-composer .assistant-status-banner").count()).toBe(0);
         await page.locator(".creation-chat-scroll").evaluate(element => {
             const dataTransfer = new DataTransfer();
             dataTransfer.items.add(new File(["unsupported"], "拖入.docx", { type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" }));
@@ -2834,7 +2921,7 @@ test("creation attachment batches reject over-limit selections without partial i
         await input.setInputFiles(files.slice(15, 16));
         await page.waitForFunction(() => document.querySelectorAll(".canvas-assistant-composer .assistant-attachment-file").length === 16);
         await page.waitForFunction(() => document.querySelector<HTMLButtonElement>('[aria-label="发送"]')?.disabled === false);
-        expect(await page.locator(".creation-chat-file-feedback").count()).toBe(0);
+        expect(await page.locator(".assistant-status-banner").count()).toBe(0);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
         expect(uploadedNames).toHaveLength(16); expect(uploadedNames).not.toContain("参考-16.txt");
         await page.locator(".creation-chat-scroll").evaluate(element => {
@@ -3299,7 +3386,7 @@ for (const state of ["settled", "open", "unknown"] as const) test(`conflicting r
         conflictState = state;
         const rejected = page.waitForResponse(r => r.url().endsWith("/assistant/chat") && r.status() === 409);
         await page.getByRole("button", { name: "发送", exact: true }).click(); await rejected;
-        await page.locator(".creation-chat-feedback [role=alert]").waitFor();
+        await page.locator(".assistant-status-banner [role=alert]").waitFor();
         await page.getByRole("button", { name: "发送", exact: true }).waitFor();
         expect(chatBodies).toHaveLength(1);
         expect(await editor.innerText()).toBe("参考原图修改光线");
@@ -3307,7 +3394,7 @@ for (const state of ["settled", "open", "unknown"] as const) test(`conflicting r
         expect(await page.locator(".creation-chat-thread > .creation-chat-turn").count()).toBe(1);
         const originalId = chatBodies[0].clientRequestId;
         if (state === "settled") {
-            expect(await page.locator(".creation-chat-feedback [role=alert]").innerText()).toContain("上一次请求已结束");
+            expect(await page.locator(".assistant-status-banner [role=alert]").innerText()).toContain("上一次请求已结束");
             await page.waitForTimeout(600); await page.reload();
             await page.waitForFunction(() => document.querySelector('[aria-label="给助手的消息"]')?.getAttribute("contenteditable") === "true");
             expect(await editor.innerText()).toBe("参考原图修改光线");
@@ -3497,7 +3584,7 @@ for (const recover of [false, true, "reload"]) test(`late admission keeps the pe
         if (recover) {
             if (recover === true) {
                 streams[0].enqueue(line({ type: "observer_error", reason: "interrupted" })); streams[0].close();
-                await page.locator(".creation-chat-notice").getByRole("button", { name: "重新读取", exact: true }).waitFor();
+                await page.locator('.assistant-status-banner[data-tone="warning"]').getByRole("button", { name: "重新读取", exact: true }).waitFor();
                 // 结果未确认：待受理气泡留在原处，发送按钮继续锁定，不能重复提交。
                 expect(await page.locator(".creation-chat-turn").count()).toBe(1);
                 const submit = page.getByRole("button", { name: "正在提交", exact: true });
@@ -3515,7 +3602,7 @@ for (const recover of [false, true, "reload"]) test(`late admission keeps the pe
                 await page.getByRole("button", { name: "发送", exact: true }).waitFor();
                 await page.waitForFunction(() => document.querySelector('[aria-label="给助手的消息"]')?.getAttribute("contenteditable") === "true");
             }
-            else await page.locator(".creation-chat-notice").getByRole("button", { name: "重新读取", exact: true }).click();
+            else await page.locator(".assistant-status-banner").getByRole("button", { name: "重新读取", exact: true }).click();
         }
         if (!recover) { streams[0].enqueue(line({ type: "session", sessionId: "s1", turnId: "t2" })); finish(0, { reply: "第一条已完成。" }); }
         await attachments.filter({ hasText: "first.txt" }).waitFor({ state: "hidden" });

@@ -122,7 +122,10 @@ func proxyCustomRelayRequestWithService(c *gin.Context, policy app.RuntimeReques
 	}
 	app.ApplyOutboundHeaders(upstreamReq, headers)
 	app.ApplyDefaultOutboundHeaders(upstreamReq)
-	if apiFormat == "gemini" {
+	if target.Host == "metaso.cn" && target.Path == "/api/h3/prices" {
+		// Public prices are outside the authenticated MiniMax API prefix.
+		upstreamReq.Header = http.Header{"Accept": {"application/json"}}
+	} else if apiFormat == "gemini" {
 		upstreamReq.Header.Set("x-goog-api-key", apiKey)
 	} else if apiFormat == "claude" {
 		upstreamReq.Header.Set("x-api-key", apiKey)

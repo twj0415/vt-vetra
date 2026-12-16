@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { canvasResourceMentionToken, type CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
+import { ASSISTANT_ATTACHMENT_LIMIT, ASSISTANT_ATTACHMENT_LIMIT_TEXT } from "@/lib/assistant-attachment-files";
 import { captureUserScope, userScopeMatches } from "@/lib/user-scope-guard";
 import { listAvailableSkills, type Skill } from "@/services/api/skills";
 import type { AssistantAttachment, AssistantSkillSelection, AssistantTurn } from "@/services/api/agent-assistant";
@@ -16,11 +17,10 @@ import type { ReferenceInputHandle } from "@/components/canvas/canvas-resource-m
 import { getErrorMessage } from "@/lib/errors";
 import { APP_EVENTS } from "@/constants/events";
 
-export function useCreationReferences(input: ReturnType<typeof useCreationInput>, accountId: string, conversationId: string, turns: AssistantTurn[] = [], drafts: CreationDraftDetail[] = [], assets: Asset[] = []) {
+export function useCreationReferences(input: ReturnType<typeof useCreationInput>, accountId: string, conversationId: string, notify: (text: string) => void, turns: AssistantTurn[] = [], drafts: CreationDraftDetail[] = [], assets: Asset[] = [], limit: number = ASSISTANT_ATTACHMENT_LIMIT) {
     const [availableSkills, setSkills] = useState<Skill[]>([]);
     const favorites = useSkillFavoritesStore(state => state.favorites);
     const [loading, setLoading] = useState(false), [error, setError] = useState("");
-    const [selectionError, setSelectionError] = useState("");
     const [open, setOpen] = useState(false);
     const referenceInputRef = useRef<ReferenceInputHandle>(null);
     const pendingSkill = useRef<AssistantSkillSelection | null>(null);
@@ -39,7 +39,7 @@ export function useCreationReferences(input: ReturnType<typeof useCreationInput>
         window.addEventListener(APP_EVENTS.skillsChanged, refresh);
         return () => { request.current += 1; window.removeEventListener(APP_EVENTS.skillsChanged, refresh); };
     }, [accountId, load]);
-    useEffect(() => { setOpen(false); setSelectionError(""); pendingSkill.current = null; }, [identity]);
+    useEffect(() => { setOpen(false); pendingSkill.current = null; }, [identity]);
     const references = useMemo(() => {
         const attachmentKey = (item: AssistantAttachment) => item.resourceId || item.assetId || item.name;
         const current = creationChatReferences(input.attachments, [], input.skills).map(reference => ({ ...reference, mentionGroup: "本条消息" }));
@@ -78,12 +78,15 @@ export function useCreationReferences(input: ReturnType<typeof useCreationInput>
             } else if (!input.attachments.some(item => canvasResourceMentionToken(creationChatReferences([item], [])[0]) === canvasResourceMentionToken(reference))) {
                 const attachment = creationReferenceAttachment(reference);
                 const existing = input.attachments.find(item => item.resourceId === attachment.resourceId);
-                if (existing) { setSelectionError(""); return creationChatReferences([existing], [])[0]; }
-                if (input.attachments.length + input.uploads.length >= 16) throw new Error("每条消息最多添加 16 个附件");
+                if (existing) return creationChatReferences([existing], [])[0];
+                if (input.attachments.length + input.uploads.length >= limit) throw new Error(limit === ASSISTANT_ATTACHMENT_LIMIT ? ASSISTANT_ATTACHMENT_LIMIT_TEXT : `当前视频模型最多引用 ${limit} 个素材`);
                 input.setAttachments(value => value.some(item => item.resourceId === attachment.resourceId) ? value : [...value, attachment]);
             }
-            setSelectionError(""); return reference;
-        } catch (cause) { setSelectionError(getErrorMessage(cause, "引用失败，请重试")); return undefined; }
+            return reference;
+        } catch (cause) {
+            notify(getErrorMessage(cause, "引用失败，请重试"));
+            return undefined;
+        }
     };
     const selectSlashReference = (reference: CanvasResourceReference) => {
         try {
@@ -92,8 +95,11 @@ export function useCreationReferences(input: ReturnType<typeof useCreationInput>
             const selected = { skillId: skill.skillId, versionId: skill.versionId, contentHash: skill.contentHash, skillName: skill.skillName, version: skill.version };
             pendingSkill.current = selected;
             input.setSkills([selected]);
-            setSelectionError(""); return reference;
-        } catch (cause) { setSelectionError(getErrorMessage(cause, "技能选择失败，请重试")); return false; }
+            return reference;
+        } catch (cause) {
+            notify(getErrorMessage(cause, "技能选择失败，请重试"));
+            return false;
+        }
     };
     const onChange = (value: string) => {
         const selected = pendingSkill.current;
@@ -102,10 +108,9 @@ export function useCreationReferences(input: ReturnType<typeof useCreationInput>
         if (removedSkills.length) input.setSkills(items => items.filter(item => !removedSkills.some(skill => skill.skillId === item.skillId)));
         const removedAttachments = creationChatReferences(input.attachments, []).filter(reference => input.text.includes(canvasResourceMentionToken(reference)) && !value.includes(canvasResourceMentionToken(reference)));
         if (removedAttachments.length) input.setAttachments(items => items.filter(item => !removedAttachments.some(reference => reference.id === `attachment:${item.resourceId}`)));
-        setSelectionError("");
         input.setText(value);
     };
-    return { loading, error, selectionError, open, references, referenceInputRef, load, onSelectReference, selectSlashReference, onChange, slashReferences,
+    return { loading, error, open, references, referenceInputRef, load, onSelectReference, selectSlashReference, onChange, slashReferences,
         setOpen: (value: boolean) => { setOpen(value); if (value) void load(); },
         close: () => setOpen(false),
     };

@@ -9,6 +9,7 @@ import (
 	"gorm.io/gorm"
 
 	"infinite-canvas/backend/internal/assistant"
+	"infinite-canvas/backend/internal/canvas"
 )
 
 // Scope 声明操作触及的数据范围：读范围不等于写范围，默认不放大到全工作区批量写。
@@ -22,6 +23,7 @@ const (
 
 // Context 是一次操作执行时可用的上下文。Domain 已经绑在当前事务上。
 type Context struct {
+	Placement         canvas.NodePlacement
 	TurnID            string
 	OperationID       string
 	Context           context.Context
@@ -307,6 +309,9 @@ func (r *Registry) Execute(req Request) (Result, error) {
 			boundCaller.Scope = binder.BindDomain(domain, req.UserID, target.CanvasID)
 		}
 		execCtx := &Context{Context: runCtx, UserID: req.UserID, Caller: boundCaller, Domain: domain, OperationID: opID, TurnID: req.TurnID, WriteBaselineKeys: baselineKeys}
+		if caller.assistantSchema() && req.TurnID != "" {
+			execCtx.Placement = req.Placement
+		}
 		value, runErr := op.Handler(execCtx, params)
 		if runErr != nil {
 			return nil, AsError(runErr)

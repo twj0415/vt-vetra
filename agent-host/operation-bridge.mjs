@@ -7,16 +7,57 @@ import { collectTurnEffects, extendWriteChain, rebaseOntoWriteChain } from './ca
 import { toolOperationId } from './session-identity.mjs';
 import { budgetError, spendToolStep } from './request-budget.mjs';
 import { mediaToolResult } from './media-content.mjs';
-import { canvasReadView, CANVAS_READ_VIEW_SCHEMA } from './canvas-read-view.mjs';
+import { canvasReadView, CANVAS_READ_VIEW_SCHEMA, prepareCanvasRead } from './canvas-read-view.mjs';
 
 const CANVAS_NODE_UPDATE = 'canvas.node.update';
+const CANVAS_NODES_UPDATE = 'canvas.nodes.update';
+const CANVAS_NODES_CONFIGURE = 'canvas.nodes.configure';
 const STORYBOARD_ROW_UPDATE = 'canvas.script.row.update';
+const ASSET_IMPORT = 'canvas.assets.import';
+const STORYBOARD_GROUP = 'canvas.storyboard_group.create';
+const IMPORT_WRITES = new Set([ASSET_IMPORT, STORYBOARD_GROUP]);
+const PLACEMENT_WRITES = new Set([...IMPORT_WRITES, 'canvas.nodes.create', 'canvas.character.save']);
+
+// Only accept an absolute pair literally supplied by the user. A model-generated
+// coordinate from the canvas read view must not override local placement.
+function requestedCoordinates(text, position) {
+  if (!position) return false;
+  const pairs = /(?:\bx\s*[:=：]?|(?:坐标|位置|放在|放到|\bat\b)\s*[为是:：]?\s*[（(\[]?)\s*(-?\d+(?:\.\d+)?)\s*(?:[,，、]\s*(?:y\s*[:=：]?\s*)?|y\s*[:=：]?\s*)(-?\d+(?:\.\d+)?)/gi;
+  for (const [, x, y] of text.matchAll(pairs)) {
+    if (Number(x) === position.x && Number(y) === position.y) return true;
+  }
+  return false;
+}
+const BATCH_WRITES = new Set([CANVAS_NODES_UPDATE, 'canvas.nodes.arrange', CANVAS_NODES_CONFIGURE, 'canvas.edges.create', 'canvas.character.save', 'canvas.batch.rows.append']);
+const PARALLEL_READS = new Set([
+  'canvas.get', 'canvas.search', 'project.canvas.search', 'project.media.search', 'document.read', 'asset.get',
+  'media.overview', 'skill.get', 'skill.file', 'skill.catalog', 'model.catalog', 'task.get',
+]);
+
+function orderedAttachmentRefs(attachments, imagesOnly) {
+  const items = (attachments || []).filter(item => !imagesOnly || item.kind === 'image');
+  if (!items.length || items.some(item => !item.assetId || !item.resourceId || item.nodeId || item.start != null || item.end != null)) {
+    throw new Error('invalid_attachment_selection: 请选择要完整导入的素材。');
+  }
+  // 同一命名序列才按镜号排列，保留文本等其他附件所在位置。
+  const pictures = items.filter(item => item.kind === 'image');
+  const names = pictures.map(item => /^(.*?)(\d+)\.[^.]+$/.exec(item.name || ''));
+  if (names.length > 1 && names.every(match => match && match[1] === names[0][1])) {
+    pictures.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN', { numeric: true }));
+  }
+  let index = 0;
+  return items.map(item => {
+    const { assetId, resourceId } = item.kind === 'image' ? pictures[index++] : item;
+    return { assetId, resourceId };
+  });
+}
 
 function markdownTitle(document) {
   if (typeof document !== 'string') return '';
-  const firstLine = document.trimStart().split(/\r?\n/, 1)[0];
-  const heading = /^#[ \t]+(.+)$/.exec(firstLine);
-  return (heading?.[1] || '').replace(/(?:^|[ \t]+)#+[ \t]*$/, '').trim();
+  const firstLine = document.trimStart().split(/[\r\n]/, 1)[0].trimEnd();
+  const heading = /^#{1,6}[ \t]+(.+)$/.exec(firstLine);
+  const title = heading ? heading[1].replace(/[ \t]+#+$/, '').trim() : firstLine;
+  return Array.from(title).slice(0, heading ? 240 : 40).join('');
 }
 
 function prepareDocumentNodes(args) {
@@ -25,6 +66,7 @@ function prepareDocumentNodes(args) {
     if (!node || typeof node !== 'object' || Array.isArray(node)) return null;
     if (node.type === 'markdown' && typeof node.title === 'string' && node.title.trim()) return node;
     if (node.title !== undefined || (node.type !== undefined && node.type !== 'markdown')) return null;
+    if (!node.type && (typeof node.prompt !== 'string' || !/^#[ \t]+\S/.test(node.prompt.trimStart()))) return null;
     if (Object.keys(node).some(key => !['type', 'position', 'prompt'].includes(key))) return null;
     const title = markdownTitle(node.prompt);
     return title ? { ...node, title, type: 'markdown' } : null;
@@ -49,38 +91,116 @@ const GENERIC_SERVICE_REASONS = new Set(['internal', 'internal_error', 'unavaila
 
 // 局部写入：模型从同一份旧版本并行发出的几次写入，可以接到本轮自己的最新版本上。
 // canvas.document.commit 提交的是整份文档，旧版本的整份文档会覆盖本轮刚写的内容，所以不改写。
-const REBASABLE_WRITES = new Set(['canvas.nodes.create', 'canvas.node.configure', 'canvas.edge.create', CANVAS_NODE_UPDATE, STORYBOARD_ROW_UPDATE,
+const REBASABLE_WRITES = new Set([...IMPORT_WRITES, ...BATCH_WRITES, 'canvas.nodes.create', 'canvas.node.configure', 'canvas.edge.create', CANVAS_NODE_UPDATE, STORYBOARD_ROW_UPDATE,
   'canvas.node.bind_asset', 'canvas.node.move', 'canvas.node.delete', 'canvas.edge.delete', 'canvas.script.rows.append',
   'canvas.script.row.remove', 'canvas.timeline.update']);
-const REVIEWABLE_WRITES = new Set([CANVAS_NODE_UPDATE, STORYBOARD_ROW_UPDATE]);
+const REVIEWABLE_WRITES = new Set([CANVAS_NODE_UPDATE, CANVAS_NODES_UPDATE, STORYBOARD_ROW_UPDATE]);
 const NODE_FIELD_WRITES = new Set([CANVAS_NODE_UPDATE, 'canvas.node.configure']);
+
+// Keep one canvas snapshot, but persist and resend only the proof for this write.
+function targetBaselines(snapshot, params) {
+  if (!snapshot) return undefined;
+  const ids = new Set([params.nodeId, params.fromNodeId, params.toNodeId, ...(params.nodeIds || [])]);
+  for (const edge of params.edges || []) {
+    ids.add(edge.fromNodeId);
+    ids.add(edge.toNodeId);
+  }
+  for (const row of params.rows || []) {
+    for (const id of row.inputNodeIds || []) ids.add(id);
+  }
+  const keys = new Set(params.updates ? protectedTargets(CANVAS_NODES_UPDATE, params) : []);
+  if (params.timeline) {
+    keys.add('timeline');
+    keys.add('timeline.bound_sources');
+  }
+  if (params.edgeId) {
+    keys.add(`edge:${params.edgeId}`);
+    keys.add(`edge.exists:${params.edgeId}`);
+  }
+  for (const id of ids) {
+    if (!id) continue;
+    for (const prefix of ['node', 'node.identity', 'node.exists', 'node.layout', 'node.edges', 'node.binding', 'node.binding.exists', 'storyboard.order']) {
+      keys.add(`${prefix}:${id}`);
+    }
+    for (const field of Object.keys(params.patch || {})) keys.add(`node.patch:${id}:${field}`);
+  }
+  for (const rowId of params.rowIds || []) {
+    keys.add(`storyboard.row:${params.nodeId}:${rowId}`);
+    keys.add(`storyboard.edges:${params.nodeId}:${rowId}`);
+  }
+  for (const patch of params.patches || []) {
+    keys.add(`storyboard.exists:${params.nodeId}:${patch.rowId}`);
+    for (const field of Object.keys(patch)) keys.add(`storyboard-field:${params.nodeId}:${patch.rowId}:${field}`);
+  }
+  const proof = {};
+  for (const key of keys) if (snapshot[key]) proof[key] = snapshot[key];
+  return Object.keys(proof).length ? proof : undefined;
+}
+
+function protectedTargets(op, params) {
+  if (NODE_FIELD_WRITES.has(op)) return Object.keys(params.patch || {}).map(field => `node.patch:${params.nodeId}:${field}`);
+  switch (op) {
+    case CANVAS_NODES_UPDATE: return params.updates.flatMap(({ nodeId, ...fields }) => Object.keys(fields).map(field => `node.patch:${nodeId}:${field}`));
+    case CANVAS_NODES_CONFIGURE: return params.nodeIds.flatMap(id => Object.keys(params.patch).map(field => `node.patch:${id}:${field}`));
+    case 'canvas.node.delete': return [`node:${params.nodeId}`];
+    case 'canvas.edge.delete': return [`edge:${params.edgeId}`];
+    case 'canvas.script.row.remove': return params.rowIds.map(id => `row:${params.nodeId}:${id}`);
+    case 'canvas.timeline.update': return ['timeline'];
+    default: return [];
+  }
+}
 
 function rememberCanvasWriteBaselines(turn, result) {
   if (!result?.canvasId || !Number.isSafeInteger(result?.canvas?.revision)) return;
+  if (turn.canvasBaselineRevisions?.[result.canvasId] > result.canvas.revision) return;
   turn.canvasWriteBaselines ||= {};
   turn.canvasWriteBaselines[result.canvasId] = result.writeBaselines || {};
   turn.canvasBaselineRevisions ||= {};
   turn.canvasBaselineRevisions[result.canvasId] = result.canvas.revision;
 }
 
-function rememberNodeFields(turn, canvasId, revision, nodes) {
+function rememberNodeFields(turn, canvasId, revision, nodes, complete = false) {
   if (!canvasId || !Number.isSafeInteger(revision) || !nodes) return;
   turn.nodeFieldSnapshots ||= [];
   const index = turn.nodeFieldSnapshots.findIndex(item => item.canvasId === canvasId && item.revision === revision);
-  const existing = index >= 0 ? turn.nodeFieldSnapshots.splice(index, 1)[0].nodes : {};
-  turn.nodeFieldSnapshots.push({ canvasId, revision, nodes: { ...existing, ...nodes } });
-  if (turn.nodeFieldSnapshots.length > 4) turn.nodeFieldSnapshots.shift();
+  const existing = index >= 0 ? turn.nodeFieldSnapshots.splice(index, 1)[0] : null;
+  // Carry proofs, never values, through sparse receipts. Go compares each
+  // requested field against the current document before committing the patch.
+  const snapshot = { canvasId, revision, nodes: complete ? nodes : { ...existing?.nodes, ...nodes } };
+  if (complete || existing?.complete) snapshot.complete = true;
+  turn.nodeFieldSnapshots.push(snapshot);
+  // Retain a full read and sparse receipts separately. A large canvas should
+  // not be copied into every subsequent single-node receipt.
+  const matching = turn.nodeFieldSnapshots.filter(item => item.complete === snapshot.complete);
+  if (matching.length > (snapshot.complete ? 4 : 64)) turn.nodeFieldSnapshots.splice(turn.nodeFieldSnapshots.indexOf(matching[0]), 1);
 }
 
 function nodeFieldBaselines(turn, params, fields, rebased) {
   if (!fields.length) return undefined;
   for (const revision of new Set([rebased, params.expectedRevision])) {
-    const snapshot = turn.nodeFieldSnapshots?.find(item => item.canvasId === params.canvasId && item.revision === revision);
+    const snapshots = (turn.nodeFieldSnapshots || []).filter(item => item.canvasId === params.canvasId && item.revision <= revision);
+    if (!snapshots.some(item => item.revision === revision)) continue;
+    const snapshot = snapshots.sort((a, b) => b.revision - a.revision).find(item => item.complete || Object.hasOwn(item.nodes, params.nodeId));
+    if (snapshot?.complete && snapshot.revision === revision && !Object.hasOwn(snapshot.nodes, params.nodeId)) {
+      throw Object.assign(new Error('canvas_read_node_missing: 该节点 ID 不在当前画布，请从 nodeIndex 核对真实 ID。'), { reason: 'canvas_read_node_missing' });
+    }
     const source = snapshot?.nodes?.[params.nodeId];
     if (source && fields.every(field => Object.hasOwn(source, field))) {
       return Object.fromEntries(fields.map(field => [field, source[field]]));
     }
   }
+}
+
+function batchFieldBaselines(turn, params, rebased) {
+  const proof = {};
+  const updates = params.updates ?? params.nodeIds.map(nodeId => ({ nodeId, ...params.patch }));
+  for (const { nodeId, ...patch } of updates) {
+    const fields = Object.keys(patch);
+    const hashes = nodeFieldBaselines(turn, { ...params, nodeId }, fields, rebased);
+    if (!hashes) return undefined;
+    for (const field of fields) proof[`node.patch:${nodeId}:${field}`] = hashes[field];
+  }
+  return proof;
 }
 
 function assertToolGeneration(generation, descriptor, signal) {
@@ -113,6 +233,28 @@ export function createOperationBridge({
   nativePartStore,
 }) {
   const descriptors = new Map();
+  const pendingReads = new Map();
+  const readQueue = [];
+  let reading = 0;
+
+  // Share overlapping reads only within one authorized turn. The view and
+  // outcome of each call are projected separately from the immutable response.
+  async function readOnce(key, send, signal) {
+    if (pendingReads.has(key)) return pendingReads.get(key);
+    const request = (async () => {
+      if (reading >= 4) await new Promise(resolve => readQueue.push(resolve));
+      else reading++;
+      try {
+        signal?.throwIfAborted();
+        return await send();
+      } finally {
+        if (readQueue.length) readQueue.shift()();
+        else reading--;
+      }
+    })();
+    pendingReads.set(key, request);
+    try { return await request; } finally { pendingReads.delete(key); }
+  }
 
   async function opsRequest(method, apiPath, body, signal, turnId) {
     const timeoutMs = apiPath.startsWith('/ops/media.') ? 95000 : 30000;
@@ -161,29 +303,34 @@ export function createOperationBridge({
       label: descriptor.id,
       readOnly: descriptor.readOnly === true,
       replay: descriptor.replay === 'safe' ? 'safe' : 'unsafe',
-      description: descriptor.summary + (descriptor.id === 'canvas.get'
-        ? '。返回有界只读视图：revision 与真实节点/连线；readView 标明完整或部分。沿 nextOffset 分页，长字段按 nodeId/fieldPath/textOffset 读取，不把 preview 当完整原文；后续读取带 expectedRevision。'
+      description: descriptor.id === 'skill.file' ? '读取固定版本的一个辅助文件，path 必须来自该版本文件清单。'
+        : descriptor.id === 'skill.get' ? '获取固定版本的技能正文和文件清单。读取指定路径用 skill_file。'
+        : descriptor.summary + (descriptor.id === 'canvas.get'
+        ? '。用于查看实际画布内容，不能据此判断 Vetra 支持哪些功能。返回有界只读视图：revision 与真实节点/连线；readView 标明完整或部分。沿 nextOffset 分页，长字段按 nodeId/fieldPath/textOffset 读取，不把 preview 当完整原文；后续读取带 expectedRevision。'
         : descriptor.id === 'canvas.nodes.create'
-          ? '。用于批量创建通用节点或指定坐标。每项都需要 title 和 type。整批 Markdown 文档优先用 canvas_documents_create。'
-          : ''),
+          ? '。每项需要 title 和 type。关联现有内容时提供 anchorNodeIds，自动就近排版。整批 Markdown 文档优先用 canvas_documents_create。'
+          : descriptor.id === 'skill.catalog'
+            ? '。用于查询已安装的创作技能；Vetra 内置功能和画布节点不在此目录。'
+            : ''),
       parameters: scopedSchema(descriptor.params, mode !== 'canvas' || descriptor.id === 'canvas.get', descriptor.id),
-      ...(descriptor.readOnly ? {} : { executionMode: 'sequential' }),
+      ...(descriptor.id === 'canvas.get' ? { prepareArguments: prepareCanvasRead } : {}),
+      executionMode: descriptor.readOnly && PARALLEL_READS.has(descriptor.id) ? 'parallel' : 'sequential',
       execute: async (executionId, args, signal, toolCallId = executionId) => {
         assertToolGeneration(generation, descriptor, signal);
         const budget = turnBudgetContext.getStore();
         const step = spendToolStep(budget);
         if (!step.allowed) {
           if (budget) budget.failure = step;
-          log.push({ toolCallId: toolCallId || null, tool: descriptor.id, args: args || {}, isError: true, error: step.message });
+          log.push({ toolCallId: toolCallId || null, tool: descriptor.id, args: args || {}, isError: true, error: step.message, errorReason: step.reason });
           throw budgetError(step);
         }
         const params = { ...(args || {}) };
         const readView = descriptor.id === 'canvas.get' ? params.readView : undefined;
         if (descriptor.id === 'canvas.get') delete params.readView;
-        params.canvasId ||= canvasId;
         delete params.operationId;
         delete params.opId;
         delete params.fieldBaselines;
+        delete params.writeBaselines;
         if (descriptor.id === 'canvas.node.configure') delete params.configurationBaseline;
         if (descriptor.id === 'canvas.search') {
           // The public operation's legacy canvasId is a PROJECT filter, not a
@@ -195,10 +342,10 @@ export function createOperationBridge({
           }
         } else if (Object.hasOwn(descriptor.params?.properties || {}, 'canvasId')) {
           const scopedCanvasId = generation.profile === 'creation' ? '' : canvasId;
+          params.canvasId ||= scopedCanvasId;
           if ((generation.permissionMode || 'canvas') === 'canvas' && descriptor.id !== 'canvas.get' && params.canvasId !== undefined && params.canvasId !== scopedCanvasId) {
             throw new Error(`scope_denied: 画布参数与当前会话不一致（${params.canvasId} ≠ ${canvasId}）`);
           }
-          if (params.canvasId === undefined) params.canvasId = scopedCanvasId;
         }
         let opId = '';
         if (!descriptor.readOnly) {
@@ -220,29 +367,52 @@ export function createOperationBridge({
         }
         let rebasedFrom;
         let writeRequest;
-        const chainWrite = REBASABLE_WRITES.has(descriptor.id) && typeof params.canvasId === 'string' && Number.isSafeInteger(params.expectedRevision);
+        const prior = turn.writeRequests?.find(item => item.opId === opId);
+        const importing = IMPORT_WRITES.has(descriptor.id);
         const started = Date.now();
         try {
+          if (descriptor.id === 'canvas.nodes.create' && Array.isArray(params.nodes)) {
+            params.nodes = params.nodes.map(node => {
+              if (!node?.position || requestedCoordinates(generation.placementText || '', node.position)) return node;
+              const { position, ...automatic } = node;
+              return automatic;
+            });
+          }
+          if (importing) {
+            const field = descriptor.id === ASSET_IMPORT ? 'items' : 'images';
+            const imagesOnly = field === 'images' || params.imagesOnly === true;
+            delete params.imagesOnly;
+            if (params[field] === undefined) {
+              params[field] = prior?.importRefs ?? orderedAttachmentRefs(generation.attachments, imagesOnly);
+            }
+          }
+          const appending = importing || (descriptor.id === 'canvas.nodes.create' && params.nodes?.every(node => !node.position)) ||
+            (descriptor.id === 'canvas.character.save' && params.nodeId === undefined);
+          if (appending && params.canvasId === canvasId && turn.revisionBefore > 0) {
+            params.expectedRevision = prior?.expectedRevision ?? turn.canvasBaselineRevisions?.[canvasId] ?? turn.revisionBefore;
+          }
+          const chainWrite = REBASABLE_WRITES.has(descriptor.id) && typeof params.canvasId === 'string' && Number.isSafeInteger(params.expectedRevision);
           assertAssistantNodeUpdateArgs(descriptor, params);
           if (chainWrite) {
             turn.writeRequests ||= [];
-            const prior = turn.writeRequests.find(item => item.opId === opId);
             if (prior && (prior.opID !== descriptor.id || prior.canvasId !== params.canvasId || prior.expectedRevision !== params.expectedRevision)) {
               throw new Error('operation_id_reused_with_different_payload: 工具调用标识对应的操作已经改变');
             }
             const rebased = prior ? prior.sentRevision : rebaseOntoWriteChain(turn, params.canvasId, params.expectedRevision);
             const fields = NODE_FIELD_WRITES.has(descriptor.id) ? Object.keys(params.patch || {}) : [];
             const baselineRevision = turn.canvasBaselineRevisions?.[params.canvasId];
-            const canvasBaselines = prior ? prior.writeBaselines : baselineRevision === params.expectedRevision ? turn.canvasWriteBaselines?.[params.canvasId] : undefined;
-            if (!prior && baselineRevision === params.expectedRevision && turn.canvasWriteBaselines?.[params.canvasId] && !canvasBaselines) {
-              throw Object.assign(new Error('revision_conflict: 画布基线不可用，请重新读取画布后继续。'), { reason: 'revision_conflict' });
-            }
+            const targets = protectedTargets(descriptor.id, params);
             if (!prior && fields.length && turn.writeRequests.some(item => item.canvasId === params.canvasId &&
                 item.nodeId === params.nodeId && item.conflictFields?.some(field => fields.includes(field)))) {
               throw Object.assign(new Error('node_field_conflict_already_reported: 目标字段已有新值，本轮已停止写入该字段，请让用户确认。'), { reason: 'node_field_conflict_already_reported' });
             }
+            if (!prior && targets.length && turn.writeRequests.some(item => item.canvasId === params.canvasId && item.conflictTargets?.some(key => targets.includes(key)))) {
+              throw Object.assign(new Error('revision_conflict: 目标已有新修改，已保留当前内容。请停止对此目标重试。'), { reason: 'revision_conflict' });
+            }
             const baselines = prior ? prior.fieldBaselines : nodeFieldBaselines(turn, params, fields, rebased);
-            if (!prior && !baselines && REVIEWABLE_WRITES.has(descriptor.id) && params.canvasId === turn.canvasId) {
+            const batchProof = !prior && (descriptor.id === CANVAS_NODES_UPDATE || descriptor.id === CANVAS_NODES_CONFIGURE)
+              ? batchFieldBaselines(turn, params, rebased) : undefined;
+            if (!prior && !baselines && !batchProof && REVIEWABLE_WRITES.has(descriptor.id) && params.canvasId === turn.canvasId) {
               const chain = turn.writeChains?.find(item => item.canvasId === params.canvasId);
               const expected = chain?.start === turn.revisionBefore ? chain.head : turn.revisionBefore;
               if (rebased !== expected) {
@@ -252,8 +422,29 @@ export function createOperationBridge({
             writeRequest = prior;
             if (!writeRequest) {
               writeRequest = { opId, opID: descriptor.id, canvasId: params.canvasId, expectedRevision: params.expectedRevision, sentRevision: rebased };
+              if (PLACEMENT_WRITES.has(descriptor.id)) {
+                const local = params.canvasId === canvasId && generation.profile !== 'creation';
+                const previous = turn.canvasChanges?.[params.canvasId]?.createdNodeIds ?? (local ? turn.createdNodeIds : []);
+                writeRequest.placement = {
+                  ...(local ? { view: generation.canvasView, selected: generation.selectedNodeIds } : {}),
+                  previous: [...new Set(previous)].slice(-64),
+                };
+              }
+              if (descriptor.id === 'canvas.nodes.create') writeRequest.autoPlaced = appending;
+              if (descriptor.id === CANVAS_NODES_CONFIGURE && params.patch?.size) {
+                // Only reflow the same automatic batch at its creation revision.
+                const batch = turn.writeRequests.find(item => item.autoPlaced && item.canvasId === params.canvasId && item.resultRevision === rebased);
+                if (batch?.createdNodes?.length) {
+                  writeRequest.placement = { previous: batch.createdNodes.map(node => node.id), view: batch.placement?.view };
+                }
+              }
+              if (importing) writeRequest.importRefs = params.items ?? params.images;
               if (baselines) writeRequest.fieldBaselines = baselines;
-              if (canvasBaselines) writeRequest.writeBaselines = canvasBaselines;
+              if (batchProof) writeRequest.writeBaselines = batchProof;
+              else if (!appending && !baselines && baselineRevision === params.expectedRevision) {
+                const proof = targetBaselines(turn.canvasWriteBaselines?.[params.canvasId], params);
+                if (proof) writeRequest.writeBaselines = proof;
+              }
               if (fields.length) writeRequest.nodeId = params.nodeId;
               if (!baselines && descriptor.id === 'canvas.node.configure') {
                 for (const creation of turn.writeRequests) {
@@ -282,26 +473,46 @@ export function createOperationBridge({
             ...(writeRequest?.writeBaselines ? { writeBaselines: writeRequest.writeBaselines } : {}),
             ...(writeRequest?.configurationBaseline ? { configurationBaseline: writeRequest.configurationBaseline } : {}),
           };
-          const data = await opsRequest('POST', `/ops/${descriptor.id}`, { opId, params: wireParams }, signal, turn.turnId);
+          const send = () => opsRequest('POST', `/ops/${descriptor.id}`, { opId, params: wireParams, placement: writeRequest?.placement }, signal, turn.turnId);
+          const parallel = descriptor.readOnly && PARALLEL_READS.has(descriptor.id) && turn.turnId;
+          const request = parallel ? readOnce(JSON.stringify([identityPrefix, turn.turnId, generation.intentEpoch, descriptor.id, wireParams]), send, signal) : send();
+          const response = await request.catch(error => {
+            // 查询或补交同一事务，Go 按相同 opId 和请求哈希回放成功回执。
+            if (error.reason !== 'ops_timeout' || !(importing || BATCH_WRITES.has(descriptor.id) || descriptor.id === 'canvas.node.bind_asset')) throw error;
+            assertToolGeneration(generation, descriptor, signal);
+            return send();
+          });
+          if (parallel) assertToolGeneration(generation, descriptor, signal);
+          const data = descriptor.id === 'canvas.get' ? { ...response, result: { ...response.result } } : response;
           const rebaseNote = rebasedFrom === undefined ? {} : { rebasedFrom };
-          log.push({ toolCallId: toolCallId || null, tool: descriptor.id, args: params, isError: false, readOnly: descriptor.readOnly, ms: Date.now() - started, replayed: !!data?.replayed, ...rebaseNote });
           const result = data?.result;
           if (descriptor.id === 'canvas.get') {
             rememberCanvasWriteBaselines(turn, result);
             if (result?.nodeFieldBaselines) {
-              rememberNodeFields(turn, result.canvasId, result.canvas?.revision, result.nodeFieldBaselines);
+              rememberNodeFields(turn, result.canvasId, result.canvas?.revision, result.nodeFieldBaselines, true);
               delete result.nodeFieldBaselines;
             }
-            await generation.persistEffects?.();
           }
           if (result?.writeBaselines && typeof result.canvasId === 'string') {
-            if (result.canvas) rememberCanvasWriteBaselines(turn, result);
-            else {
+            const olderReplay = data.replayed && turn.canvasBaselineRevisions?.[result.canvasId] > result.revision;
+            if (!result.canvas && !olderReplay) {
               turn.canvasWriteBaselines ||= {};
               turn.canvasWriteBaselines[result.canvasId] = result.writeBaselines;
               turn.canvasBaselineRevisions ||= {};
               turn.canvasBaselineRevisions[result.canvasId] = result.revision;
+              if (descriptor.id === CANVAS_NODES_UPDATE || descriptor.id === CANVAS_NODES_CONFIGURE) {
+                const changed = new Set(result.updatedNodeIds);
+                const proofs = Object.create(null);
+                for (const [key, hash] of Object.entries(result.writeBaselines)) {
+                  if (!key.startsWith('node.patch:')) continue;
+                  const split = key.lastIndexOf(':');
+                  const id = key.slice('node.patch:'.length, split);
+                  if (changed.has(id)) (proofs[id] ??= {})[key.slice(split + 1)] = hash;
+                }
+                rememberNodeFields(turn, result.canvasId, result.revision, proofs);
+              }
             }
+            delete result.writeBaselines;
           }
           if (result?.nodeFieldBaselines) {
             rememberNodeFields(turn, result.canvasId, result.canvas?.revision ?? result.revision, result.nodeFieldBaselines);
@@ -327,15 +538,29 @@ export function createOperationBridge({
           if (descriptor.id !== 'canvas.task.bind' || !data?.replayed) {
             collectTurnEffects(turn, descriptor.id, data?.result, opId);
           }
-          return mediaToolResult(descriptor.id === 'canvas.get' ? canvasReadView(data, readView) : data, descriptor.id, { ...mediaModel, originTurnId:turn.turnId,
+          // A successful patch already exists in the model's call. Returning the
+          // full node would resend its prompt and unrelated diagnostics every turn.
+          if (NODE_FIELD_WRITES.has(descriptor.id) && result?.node && result.nodeId && Number.isSafeInteger(result.revision)) {
+            result.savedFields = Object.keys(params.patch || {});
+            delete result.node;
+          }
+          const output = mediaToolResult(descriptor.id === 'canvas.get' ? canvasReadView(data, readView) : data, descriptor.id, { ...mediaModel, originTurnId:turn.turnId,
             ...(generation.durable ? {nativePartStore} : {}) });
+          log.push({ toolCallId: toolCallId || null, tool: descriptor.id, args: readView ? { ...params, readView } : params, isError: false, readOnly: descriptor.readOnly, ms: Date.now() - started, replayed: !!data?.replayed, ...rebaseNote });
+          return output;
         } catch (error) {
+          if (writeRequest && error.reason === 'revision_conflict' && Array.isArray(error.details?.fields) && error.details.fields.length) {
+            const targets = protectedTargets(descriptor.id, params);
+            if (targets.length) writeRequest.conflictTargets = targets.filter(key => !key.startsWith('node.patch:') ||
+              error.details.fields.includes(key) || error.details.fields.includes(key.split(':').at(-1)));
+          }
           if (writeRequest && NODE_FIELD_WRITES.has(descriptor.id) && error.reason === 'revision_conflict' && Array.isArray(error.details?.fields)) {
-            writeRequest.conflictFields = error.details.fields;
+            const prefix = `node.patch:${params.nodeId}:`;
+            writeRequest.conflictFields = error.details.fields.map(field => field.startsWith(prefix) ? field.slice(prefix.length) : field);
           }
           const errorReason = REVIEWABLE_WRITES.has(descriptor.id) && error.reason === 'stale_revision' ? 'revision_conflict' : error.reason;
           log.push({
-            toolCallId: toolCallId || null, tool: descriptor.id, args: params, isError: true, error: error.message, ms: Date.now() - started,
+            toolCallId: toolCallId || null, tool: descriptor.id, args: readView ? { ...params, readView } : params, isError: true, error: error.message, ms: Date.now() - started,
             ...(errorReason ? { errorReason } : {}), ...(rebasedFrom === undefined ? {} : { rebasedFrom }),
           });
           throw error;
@@ -349,22 +574,22 @@ export function createOperationBridge({
       const { canvasId: targetCanvas, expectedRevision } = batchFields;
       const { title, type, prompt } = nodeFields;
       const canvasScope = targetCanvas ? { canvasId: targetCanvas } : {};
+      const anchors = batchFields.anchorNodeIds ? { anchorNodeIds: batchFields.anchorNodeIds } : {};
       tools.push({
         ...batchCreate,
         name: 'canvas_node_create',
         description: '创建一个自动排布的通用节点。title 填标题，type 选节点类型，prompt 填正文或媒体生成提示词。',
         parameters: {
           type: 'object',
-          properties: { title, type, prompt, expectedRevision, ...canvasScope },
-          required: ['title', 'type', 'expectedRevision'],
+          properties: { title, type, prompt, ...(nodeFields.size ? { size: nodeFields.size } : {}), ...anchors, expectedRevision, ...canvasScope },
+          required: ['title', 'type'],
           additionalProperties: false,
         },
         constrainedSampling: { type: 'json_schema', strict: 'prefer' },
-        execute: (executionId, args, signal, toolCallId) =>
+        execute: (executionId, { title, type, prompt, size, ...options }, signal, toolCallId) =>
           batchCreate.execute(executionId, {
-            canvasId: args.canvasId,
-            expectedRevision: args.expectedRevision,
-            nodes: [{ title: args.title, type: args.type, prompt: args.prompt }],
+            ...options,
+            nodes: [{ title, type, ...(prompt !== undefined && { prompt }), ...(size !== undefined && { size }) }],
           }, signal, toolCallId),
       });
       if (type.enum?.includes('markdown')) {
@@ -372,30 +597,30 @@ export function createOperationBridge({
         tools.push({
           ...batchCreate,
           name: 'canvas_documents_create',
-          description: '在画布上一次创建一份或多份 Markdown 文档并自动排布。documents 每项是完整的 Markdown 字符串，首个非空行写 # 标题。剧本、分镜稿和提示词文档均可使用。',
+          description: '在画布上创建剧本、小说、策划案等 Markdown 文档并自动排布。documents 每项传一份完整原文，标题可选，保留原有排版。',
           parameters: {
             type: 'object',
             properties: {
               documents: { type: 'array', minItems, maxItems, items: { type: 'string', minLength: 1 } },
+              ...anchors,
               expectedRevision,
               ...canvasScope,
             },
-            required: ['documents', 'expectedRevision'],
+            required: ['documents'],
             additionalProperties: false,
           },
           prepareArguments(args) {
             if (Array.isArray(args?.documents) && args.documents.every(document => typeof document === 'string')) {
               const invalid = args.documents.findIndex(document => !markdownTitle(document));
-              if (invalid >= 0) throw new Error('第 ' + (invalid + 1) + ' 份文档须以一级标题（# 标题）开头。');
+              if (invalid >= 0) throw new Error('第 ' + (invalid + 1) + ' 份文档正文为空。');
             }
             return args;
           },
           constrainedSampling: { type: 'json_schema', strict: 'prefer' },
-          execute: (executionId, args, signal, toolCallId) =>
+          execute: (executionId, { documents, ...options }, signal, toolCallId) =>
             batchCreate.execute(executionId, {
-              canvasId: args.canvasId,
-              expectedRevision: args.expectedRevision,
-              nodes: args.documents.map(document => ({ title: markdownTitle(document), type: 'markdown', prompt: document })),
+              ...options,
+              nodes: documents.map(document => ({ title: markdownTitle(document), type: 'markdown', prompt: document })),
             }, signal, toolCallId),
         });
         batchCreate.prepareArguments = prepareDocumentNodes;
@@ -418,9 +643,31 @@ export function scopedSchema(params, allowReferencedCanvasRead = false, descript
   if (clone.properties) {
     if (!allowReferencedCanvasRead) delete clone.properties.canvasId;
     delete clone.properties.operationId;
+    delete clone.properties.writeBaselines;
+    delete clone.properties.fieldBaselines;
+    delete clone.properties.configurationBaseline;
   }
   if (Array.isArray(clone.required)) clone.required = clone.required.filter((name) => name !== 'canvasId' && name !== 'operationId');
+  if (IMPORT_WRITES.has(descriptorId)) {
+    const field = descriptorId === ASSET_IMPORT ? 'items' : 'images';
+    if (descriptorId === ASSET_IMPORT) clone.properties.imagesOnly = { type: 'boolean', description: '省略 items 时设为 true 可仅导入图片。' };
+    clone.properties[field].description = '省略时导入本轮全部' + (field === 'images' ? '图片' : '') + '附件，同名序列按文件名编号排序。仅导入部分或自定义顺序时显式传入。';
+    clone.required = clone.required.filter(name => name !== field && name !== 'expectedRevision');
+  }
+  if (descriptorId === 'canvas.nodes.create') {
+    clone.required = clone.required?.filter(name => name !== 'expectedRevision');
+    if (clone.properties?.expectedRevision) clone.properties.expectedRevision.description = '指定坐标或写入其他画布时必填，使用该画布读取版本。自动排版由宿主管理。';
+  }
+  if (descriptorId === 'canvas.character.save') {
+    clone.required = clone.required.filter(name => name !== 'expectedRevision');
+    clone.properties.expectedRevision.description = '编辑已有角色卡或写入其他画布时使用读取版本。';
+  }
   if (descriptorId === CANVAS_NODE_UPDATE) projectCanvasNodeUpdateSchema(clone);
+  if (descriptorId === 'skill.get' || descriptorId === 'skill.file') {
+    clone.additionalProperties = false;
+    if (descriptorId === 'skill.get') delete clone.properties.path;
+    else clone.required = [...new Set([...(clone.required || []), 'path'])];
+  }
   if (descriptorId === 'canvas.search') {
     clone.properties ||= {};
     clone.properties.projectId = { type: 'string', description: '可选项目 ID；省略搜索本账号全部画布。不是画布 ID。' };

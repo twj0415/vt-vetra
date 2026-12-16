@@ -4,10 +4,31 @@ import "infinite-canvas/backend/internal/model"
 
 // ModelCapabilityConfig 是模型能力声明，不包含供应商字段名；协议适配器负责把统一参数映射到上游请求。
 type ModelCapabilityConfig struct {
-	Version int                    `json:"version"`
-	Text    *TextCapabilityConfig  `json:"text,omitempty"`
-	Image   *ImageCapabilityConfig `json:"image,omitempty"`
-	Video   *VideoCapabilityConfig `json:"video,omitempty"`
+	Parameters map[string]GenerationParameter `json:"parameters,omitempty"`
+	Version    int                            `json:"version"`
+	Text       *TextCapabilityConfig          `json:"text,omitempty"`
+	Image      *ImageCapabilityConfig         `json:"image,omitempty"`
+	Video      *VideoCapabilityConfig         `json:"video,omitempty"`
+	Audio      *AudioCapabilityConfig         `json:"audio,omitempty"`
+}
+
+type AudioCapabilityConfig struct {
+	Voices       []string `json:"voices"`
+	Formats      []string `json:"formats"`
+	SpeedMin     float64  `json:"speedMin"`
+	SpeedMax     float64  `json:"speedMax"`
+	Instructions bool     `json:"instructions"`
+}
+
+type GenerationParameter struct {
+	Type    string              `json:"type"`
+	Label   string              `json:"label"`
+	Enabled *bool               `json:"enabled,omitempty"`
+	Default any                 `json:"default,omitempty"`
+	Choices map[string]string   `json:"choices,omitempty"`
+	Min     *int                `json:"min,omitempty"`
+	Max     *int                `json:"max,omitempty"`
+	When    map[string][]string `json:"when,omitempty"`
 }
 
 type TextCapabilityConfig struct {
@@ -53,6 +74,7 @@ type ImageReferenceConfig struct {
 }
 
 type ImageSizeConfig struct {
+	MaxPixels   int               `json:"maxPixels,omitempty"`
 	Parameter   string            `json:"parameter"`
 	Values      []string          `json:"values"`
 	Default     string            `json:"default"`
@@ -79,17 +101,20 @@ type ParameterSupport struct {
 }
 
 type VideoCapabilityConfig struct {
-	References        VideoReferenceConfig `json:"references"`
-	Duration          VideoDurationConfig  `json:"duration"`
-	DurationSupported *bool                `json:"durationSupported,omitempty"`
-	Ratios            []string             `json:"ratios"`
-	DefaultRatio      string               `json:"defaultRatio"`
-	Resolutions       []string             `json:"resolutions"`
-	DefaultResolution string               `json:"defaultResolution"`
-	GenerateAudio     VideoBooleanConfig   `json:"generateAudio"`
-	Watermark         VideoBooleanConfig   `json:"watermark"`
-	Operations        []string             `json:"operations"`
-	DefaultOperation  string               `json:"defaultOperation"`
+	MaxDurationByResolution map[string]int       `json:"maxDurationByResolution,omitempty"`
+	MixedFrameReferences    bool                 `json:"mixedFrameReferences,omitempty"`
+	LastFrameOnly           bool                 `json:"lastFrameOnly,omitempty"`
+	References              VideoReferenceConfig `json:"references"`
+	Duration                VideoDurationConfig  `json:"duration"`
+	DurationSupported       *bool                `json:"durationSupported,omitempty"`
+	Ratios                  []string             `json:"ratios"`
+	DefaultRatio            string               `json:"defaultRatio"`
+	Resolutions             []string             `json:"resolutions"`
+	DefaultResolution       string               `json:"defaultResolution"`
+	GenerateAudio           VideoBooleanConfig   `json:"generateAudio"`
+	Watermark               VideoBooleanConfig   `json:"watermark"`
+	Operations              []string             `json:"operations"`
+	DefaultOperation        string               `json:"defaultOperation"`
 }
 
 type VideoReferenceConfig struct {

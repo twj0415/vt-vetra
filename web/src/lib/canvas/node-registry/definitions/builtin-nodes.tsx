@@ -106,7 +106,7 @@ const BUILTIN_NODE_TRAITS = {
         // 背板只是视觉容器，既不是素材也不参与计数。
     },
     [CanvasNodeType.Markdown]: {
-        label: "Markdown",
+        label: "文档",
         icon: <FileText />,
         minSize: DEFAULT_MIN_SIZE,
         showInCreateMenu: true,
@@ -170,10 +170,32 @@ const BUILTIN_NODE_TRAITS = {
     },
 } satisfies Record<string, Omit<CanvasNodeDefinition, "type" | "defaultTitle" | "defaultSize" | "defaultMetadata">>;
 
+const interactions: Record<CanvasNodeType, NonNullable<CanvasNodeDefinition["interaction"]>> = {
+    [CanvasNodeType.Markdown]: { open: "reader", label: "展开阅读" },
+    [CanvasNodeType.Text]: { open: "text", doubleClick: "inline", label: "展开编辑" },
+    [CanvasNodeType.Script]: { open: "script", label: "展开分镜脚本" },
+    [CanvasNodeType.Image]: { open: "media", doubleClick: "focus", label: "预览图片" },
+    [CanvasNodeType.Video]: { open: "media", doubleClick: "focus", label: "预览视频" },
+    [CanvasNodeType.Audio]: { open: "media", doubleClick: "focus", label: "播放音频" },
+    [CanvasNodeType.Drawing]: { open: "drawing", label: "编辑绘图" },
+    [CanvasNodeType.Frame]: { open: "group", label: "查看组内容" },
+    [CanvasNodeType.BatchTable]: { open: "viewer", label: "展开批量创作表" },
+    [CanvasNodeType.Config]: { open: "viewer", label: "展开配置" },
+    [CanvasNodeType.Skill]: { open: "viewer", label: "查看技能" },
+    [CanvasNodeType.Svg]: { open: "viewer", label: "预览 SVG" },
+    [CanvasNodeType.Html]: { open: "viewer", label: "预览 HTML" },
+    [CanvasNodeType.Panorama]: { open: "viewer", label: "全景浏览" },
+    [CanvasNodeType.Compare]: { open: "viewer", label: "展开对比" },
+    [CanvasNodeType.ColorGrade]: { open: "viewer", label: "展开调色" },
+    [CanvasNodeType.Chart]: { open: "viewer", label: "展开图表" },
+    [CanvasNodeType.MediaConversion]: { open: "viewer", label: "查看转换任务" },
+};
+
 export const BUILTIN_NODE_DEFINITIONS: CanvasNodeDefinition[] = (Object.keys(BUILTIN_NODE_TRAITS) as CanvasNodeType[]).map((type) => {
     const spec = NODE_SPECS[type];
     return {
         type,
+        interaction: interactions[type],
         ...BUILTIN_NODE_TRAITS[type],
         defaultTitle: spec.title,
         defaultSize: { width: spec.width, height: spec.height },

@@ -45,6 +45,7 @@ describe("canvas world-anchored background", () => {
                     const markup = renderGrid(mode, viewport, theme)!;
                     expect(markup).toContain(`background-size:${spacing}px ${spacing}px`);
                     expect(markup).toContain(`translate3d(${offsetX}px, ${offsetY}px, 0)`);
+                    expect(markup).toContain(`opacity:${canvasGridMetrics(viewport, base).opacity}`);
                 }
             }
         });

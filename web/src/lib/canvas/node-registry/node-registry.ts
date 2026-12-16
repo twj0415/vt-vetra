@@ -1,7 +1,8 @@
-import type { CanvasNodeData, CanvasNodeTypeId } from "@/types/canvas";
+import { CanvasNodeType, type CanvasNodeData, type CanvasNodeTypeId } from "@/types/canvas";
 import type { PluginCanvasNodeContribution } from "@/lib/plugins/plugin-types";
+import { isCanvasCharacterCard, isManualCanvasCharacterCard } from "@/lib/canvas/canvas-node-semantics";
 
-import { canvasNodeDefinitionFromPlugin, type CanvasNodeDefinition } from "./node-definition";
+import { canvasNodeDefinitionFromPlugin, type CanvasNodeDefinition, type NodeInteraction } from "./node-definition";
 
 /** 模块级注册表 */
 const definitions = new Map<CanvasNodeTypeId, CanvasNodeDefinition>();
@@ -46,6 +47,21 @@ export function getNodeDefinition(type: CanvasNodeTypeId) {
     return definitions.get(type);
 }
 
+/** 工具栏展开和正文双击共用节点状态与只读规则。 */
+export function getNodeInteraction(node: CanvasNodeData, readOnly = false): NodeInteraction {
+    const viewOnly = readOnly || Boolean(node.metadata?.locked);
+    if (isCanvasCharacterCard(node)) {
+        return { open: "text", label: !viewOnly && isManualCanvasCharacterCard(node) ? "编辑角色卡" : "查看角色详情" };
+    }
+    const interaction = getNodeDefinition(node.type)?.interaction;
+    if (interaction?.open === "media" && !node.metadata?.content && !node.metadata?.storageKey && !node.metadata?.previewContent) {
+        return { open: "generator", doubleClick: "focus", label: viewOnly ? "查看参数" : "展开生成器" };
+    }
+    if (viewOnly && interaction?.open === "text") return { open: "reader", label: "展开阅读" };
+    if (viewOnly && interaction?.open === "drawing") return { open: "viewer", label: "查看绘图" };
+    return interaction || { open: "viewer", label: "查看详情" };
+}
+
 export function getNodeOwnerId(type: CanvasNodeTypeId) {
     return ownerByType.get(type) || "builtin";
 }
@@ -76,8 +92,13 @@ export function getNodeIcon(type: CanvasNodeTypeId) {
 }
 
 /** 手动拉伸的最小尺寸 */
-export function getNodeMinSize(type: CanvasNodeTypeId) {
-    return definitions.get(type)?.minSize ?? FALLBACK_MIN_SIZE;
+export function getNodeMinSize(type: CanvasNodeTypeId, width?: number, height?: number) {
+    const minimum = definitions.get(type)?.minSize ?? FALLBACK_MIN_SIZE;
+    if (!width || !height || (type !== CanvasNodeType.Image && type !== CanvasNodeType.Video)) return minimum;
+    // 竖图调换长短边下限，超长图等比放宽短边，避免第一次缩小反而变大。
+    const long = Math.min(minimum.width, Math.max(width, height));
+    const short = Math.min(minimum.height, long * Math.min(width, height) / Math.max(width, height));
+    return width >= height ? { width: long, height: short } : { width: short, height: long };
 }
 
 /** 拉伸时是否锁定宽高比 */

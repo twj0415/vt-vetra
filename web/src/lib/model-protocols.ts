@@ -4,7 +4,12 @@ import { MEDIA_KIND_LABELS } from "@/constants/labels";
 export type ModelProtocol = string;
 export type ProtocolCapability = "text" | "image" | "video" | "audio";
 export type ModelProtocolWorkflow = { id: string; label: string; providerId: string; capability: ProtocolCapability; parameters: Array<{ name: string; type: string; required?: boolean; description?: string; values?: string[]; mapping?: string }>; defaults?: Record<string, string | number | boolean> };
-export type ModelProtocolDefinition = { value: ModelProtocol; label: string; vendor?: string; capability: ProtocolCapability; create: string; contentType: string; poll?: string; media: string; enabled?: boolean; baseUrl?: string; authType?: string; workflows?: ModelProtocolWorkflow[] };
+export type ModelProtocolDefinition = {
+    value: ModelProtocol; label: string; vendor?: string; capability: ProtocolCapability;
+    create: string; contentType: string; poll?: string; media: string; enabled?: boolean;
+    baseUrl?: string; authType?: string; workflows?: ModelProtocolWorkflow[];
+    modelCapabilities?: Record<string, import("./model-capabilities").ModelCapabilityConfig>;
+};
 
 export function protocolGroups(protocols: ModelProtocolDefinition[]) {
     return (["text", "image", "video", "audio"] as ProtocolCapability[]).map((capability) => ({ label: MEDIA_KIND_LABELS[capability], options: protocols.filter((item) => item.capability === capability && item.enabled !== false).map((item) => ({ label: `${item.label} · ${item.create.replace(/^POST /, "")}`, value: item.value })) }));
@@ -38,6 +43,9 @@ const BUILTIN_PROTOCOL_CAPABILITIES: Record<ModelProtocol, ProtocolCapability> =
     "gemini-veo": "video",
     "novita-video": "video",
     "minimax-video": "video",
+    "metaso-video": "video",
+    "metaso-h3-image": "image",
+    "metaso-h3-ir": "text",
     "agnes-video": "video",
     "full-video": "video",
     "openai-audio": "audio",
@@ -114,7 +122,7 @@ export function inferProtocolCapabilityFromModel(model: string): ProtocolCapabil
         lower.includes("kling") ||
         lower.includes("seedance") ||
         lower.includes("minimax-video") ||
-        /^minimax-h3(?:$|[-_.])/u.test(lower) ||
+        /^minimax-h\d+(?:$|[-_.])/u.test(lower) ||
         lower.includes("hailuo") ||
         lower.includes("pika") ||
         lower.includes("runway") ||

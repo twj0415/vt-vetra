@@ -140,6 +140,8 @@ test('empty answers fail unless a user-visible delivery exists; truncation retai
   assert.equal(durableCompletion(settled, assistant).errorReason, 'model_empty_response');
   assert.equal(durableCompletion(settled, {...assistant, content: [{type: 'text', text: '  '}]}).errorReason, 'model_empty_response');
   assert.equal(durableCompletion(settled, assistant, null, false, {hasDelivery: true}).error, null);
+  const exhausted = { reason: 'turn_tool_step_budget_exhausted', message: '工具步骤已用完' };
+  assert.equal(durableCompletion(settled, assistant, exhausted, false, {hasDelivery: true}).errorReason, exhausted.reason);
   assert.equal(durableCompletion(settled, {...assistant, stopReason: 'length'}).errorReason, 'model_output_limit');
   const partial = durableCompletion(settled, {stopReason: 'length', content: [{type: 'text', text: 'partial answer'}]});
   assert.equal(partial.reply, 'partial answer');

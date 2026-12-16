@@ -42,7 +42,7 @@ export function useCanvasPointerSelectionChrome({
     const handleNodeDragEnd = useCallback(
         (nodeId: string) => {
             const chrome = canvasNodeDragEndChrome(nodesRef.current.find((item) => item.id === nodeId));
-            setDialogNodeId(chrome.dialogNodeId);
+            setDialogNodeId((current) => current === nodeId ? current : chrome.dialogNodeId);
             if (chrome.toolbarNodeId) setToolbarNodeId(chrome.toolbarNodeId);
         },
         [nodesRef, setDialogNodeId, setToolbarNodeId],

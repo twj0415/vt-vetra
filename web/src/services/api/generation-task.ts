@@ -8,6 +8,8 @@ import { resourceIdFromStorageKey, resourceStorageKey, uploadResourceFile } from
 import { createGenerationTask, findGenerationTaskByOperation, waitForGenerationTask, type GenerationTask, type CreateTaskInput } from "@/services/api/task-center";
 import { submitGenerationCommand } from "./generation-submission";
 import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
+import { resolveAudioSpeechSettings } from "@/lib/audio-generation";
+import { generationParameters, serializableGenerationParameters } from "@/lib/generation-parameters";
 import { GIF_FRAME_COUNT, GIF_FRAME_DURATION_MS } from "@/lib/image-animation";
 import { grokImagePromptLimitError } from "@/lib/grok-image-prompt-limit";
 import { resolveGenerationWorkflowExecution, type GenerationWorkflowExecution } from "@/lib/generation-workflow-execution";
@@ -174,7 +176,7 @@ export function prepareBackendToolGenerationTask(options: BackendToolGenerationO
             prompt: options.prompt,
             config: backendProviderConfig(options.config, "text"),
             agentRequests: buildBackendToolRequests(options.messages, options.tools, options.toolChoice, options.config),
-            textOptions: { stream: modelCapabilityConfigFor(options.config, requestConfig.model).text?.streaming !== false },
+            textOptions: { stream: modelCapabilityConfigFor(options.config, options.config.model).text?.streaming !== false },
             referenceImages: [...imageKeys].map((storageKey) => ({ storageKey })),
             metadata: options.metadata || { source: "canvas-online-agent" },
         },
@@ -204,6 +206,7 @@ export async function runBackendGenerationTaskBatch(options: BackendGenerationTa
     if (options.retryContextsByBatchIndex && options.retryContextsByBatchIndex.length !== count) throw new Error("生成重试批次任务数量不匹配");
     const prepared = await prepareGenerationReferences(options);
     throwIfAborted(options.signal);
+    assertPreparedVideoCapability(options.mode, options.config, prepared);
     return Promise.allSettled(
         Array.from({ length: count }, (_, batchIndex) =>
             createAndWaitGenerationTask(
@@ -238,6 +241,7 @@ export function isGenerationTaskCancelled(error: unknown, signal?: AbortSignal) 
 
 function assertBackendRuntimeConfigured(config: AiConfig, mode: BackendGenerationMode) {
     if (resolveGenerationWorkflowExecution(config, mode)) return;
+    if (config.model.includes("::") && !config.channels.some(channel => channel.id === config.model.split("::")[0])) throw new Error("所选模型渠道已移除，请重新选择模型");
     if (logicalModelIDForConfig(config)) return;
     const requestConfig = resolveModelRequestConfig(config, config.model);
     if (!requestConfig.channelId && !requestConfig.interfaceType) throw new Error("当前模型未选择可用请求协议，请先在模型设置中选择协议插件");
@@ -345,23 +349,34 @@ async function createBackendGenerationTask(options: BackendGenerationTaskOptions
     return task;
 }
 
-export async function prepareBackendGenerationTask(options: BackendGenerationTaskOptions): Promise<CreateTaskInput> {
+export async function prepareBackendGenerationTask(options: BackendGenerationTaskOptions, preparingTemplate = false): Promise<CreateTaskInput> {
     throwIfAborted(options.signal);
     assertClientPromptLimit(options.mode, options.prompt, options.config, options.metadata);
     assertBackendRuntimeConfigured(options.config, options.mode);
     const prepared = await prepareGenerationReferences(options);
     throwIfAborted(options.signal);
-    assertPreparedVideoCapability(options.mode, options.config, prepared);
+    assertPreparedVideoCapability(options.mode, options.config, prepared, preparingTemplate);
     return backendGenerationTaskInput(options, prepared);
 }
 
-function assertPreparedVideoCapability(mode: BackendGenerationMode, config: AiConfig, prepared: PreparedGenerationReferences) {
+function assertPreparedVideoCapability(mode: BackendGenerationMode, config: AiConfig, prepared: PreparedGenerationReferences, preparingTemplate = false) {
     if (mode !== "video") return;
     const profile = modelCapabilityConfigFor(config, config.model).video;
     if (!profile) return;
     // Owned workflow resources can carry only a key; the backend reads their
     // authoritative metadata and validates it before contacting the provider.
-    assertVideoCapability(profile, prepared.referenceImages, prepared.referenceVideos, prepared.referenceAudios, config.videoSeconds, { deferResourceMetadataToBackend: true });
+    const { options, protocol, selected } = generationParameters(config);
+    const metaso = protocol === "metaso-video";
+    const baseVideo = metaso && options.mode === "base_video";
+    if ((baseVideo || metaso && options.mode === "regeneration") && !profile.resolutions.includes("2K")) throw new Error("当前渠道未启用 2K 分辨率");
+    if (metaso && selected.mode && selected.mode !== "generation" && selected.mode !== options.mode) throw new Error("所选升级方式已停用，请重新选择生成方式");
+    if (metaso && options.mode === "regeneration") {
+        if (!options.source_task_id) throw new Error("请填写原 768P 任务 ID");
+        if (prepared.referenceImages.length || prepared.referenceVideos.length || prepared.referenceAudios.length) throw new Error("按任务 ID 升级时请移除参考素材");
+    }
+    if (preparingTemplate) return;
+    if (baseVideo && !prepared.referenceVideos.length) throw new Error("请将 768P 源视频放在视频引用的最后一位");
+    assertVideoCapability(profile, prepared.referenceImages, prepared.referenceVideos, prepared.referenceAudios, config.videoSeconds, { deferResourceMetadataToBackend: true, resolution: config.vquality, baseVideo });
 }
 
 function backendGenerationTaskInput(options: BackendGenerationTaskOptions, prepared: PreparedGenerationReferences): CreateTaskInput {
@@ -384,7 +399,7 @@ function backendGenerationTaskInput(options: BackendGenerationTaskOptions, prepa
             config: backendProviderConfig(config, mode),
             capabilityOptions: logicalModelId ? logicalCapabilityOptions(config, mode) : undefined,
             textHistory: options.textHistory,
-            ...(mode === "text" ? { textOptions: { stream: options.streamText !== false, thinking: options.enableThinking === true } } : {}),
+            ...(mode === "text" ? { textOptions: { stream: options.streamText !== false && modelCapabilityConfigFor(config, config.model).text?.streaming !== false, thinking: options.enableThinking === true } } : {}),
             referenceImages: prepared.referenceImages,
             referenceVideos: prepared.referenceVideos,
             referenceAudios: prepared.referenceAudios,
@@ -404,11 +419,22 @@ function generationMetadata(config: AiConfig, metadata?: Record<string, unknown>
     const model = modelOptionName(config.model);
     const modelProfile = channel.modelProfiles?.find((item) => item.model === model);
     const protocol = modelProfile?.protocol || channel.interfaceType;
-    const defaults = modelProfile?.defaultOptions;
-    if (!protocol || !defaults || !Object.keys(defaults).length) return metadata;
+    const { fields, options } = generationParameters(config);
+    if (protocol === "metaso-video" || protocol === "metaso-h3-image") {
+        // Older drafts may still carry callbacks, file IDs or paid options.
+        // Rebuild from the current controls and explicitly turn off enhancement.
+        const clean = { ...metadata };
+        delete clean.providerOptions;
+        if (protocol === "metaso-video" && model === "MiniMax-H3" && (!options.mode || options.mode === "generation")) options.context_ir_enabled = "off";
+        if (protocol === "metaso-h3-image" && model === "MiniMax-H3-Image") options.enhance_prompt = false;
+        if (Object.keys(options).length) clean.providerOptions = { [protocol]: options };
+        return clean;
+    }
+    const defaults = Object.keys(fields).length ? options : modelProfile?.defaultOptions;
+    if (!protocol || (!Object.keys(fields).length && !Object.keys(defaults || {}).length)) return metadata;
     const existing = metadata?.providerOptions && typeof metadata.providerOptions === "object" && !Array.isArray(metadata.providerOptions) ? (metadata.providerOptions as Record<string, unknown>) : {};
     const namespace = existing[protocol] && typeof existing[protocol] === "object" && !Array.isArray(existing[protocol]) ? (existing[protocol] as Record<string, unknown>) : {};
-    return { ...metadata, providerOptions: { ...existing, [protocol]: { ...defaults, ...namespace } } };
+    return { ...metadata, providerOptions: { [protocol]: Object.keys(fields).length ? options : { ...defaults, ...namespace } } };
 }
 
 async function prepareBackendMediaReference(media: ReferenceVideo | ReferenceAudio) {
@@ -477,10 +503,14 @@ export function backendProviderConfig(config: AiConfig, mode: BackendGenerationM
     const requestConfig = resolveModelRequestConfig(config, config.model);
     const workflow = resolveGenerationWorkflowExecution(config, mode);
     if (workflow) return workflowProviderConfig(config, requestConfig, workflow);
+    assertBackendRuntimeConfigured(config, mode);
     // GIF 的帧尺寸由上游按帧数分配像素预算，且不支持透明背景；节点或创作页保存的尺寸和透明设置只用于静态图。
     // config 应已按模型能力规范化（normalizeImageAnimation），这里只负责把动图请求写成后端合同。
     const animated = mode === "image" && config.imageOutputFormat === "gif";
+    const capabilities = modelCapabilityConfigFor(config, config.model);
+    const audio = mode === "audio" && capabilities.audio ? resolveAudioSpeechSettings(config.model, config, capabilities.audio) : config;
     const generationOptions = {
+        generationParameters: serializableGenerationParameters(config),
         size: animated ? "auto" : config.size,
         quality: omittedImageQuality(config.quality, requestConfig),
         transparentBackground: animated ? "false" : config.transparentBackground,
@@ -498,12 +528,12 @@ export function backendProviderConfig(config: AiConfig, mode: BackendGenerationM
         videoGenerateAudio: config.videoGenerateAudio == null ? undefined : String(config.videoGenerateAudio),
         videoWatermark: config.videoWatermark == null ? undefined : String(config.videoWatermark),
         videoArkPrivateAssetUpload: config.videoArkPrivateAssetUpload == null ? undefined : String(config.videoArkPrivateAssetUpload),
-        audioVoice: config.audioVoice,
-        audioFormat: config.audioFormat,
-        audioSpeed: config.audioSpeed,
-        audioPitch: config.audioPitch,
-        audioVolume: config.audioVolume,
-        audioInstructions: config.audioInstructions,
+        audioVoice: audio.audioVoice,
+        audioFormat: audio.audioFormat,
+        audioSpeed: audio.audioSpeed,
+        audioPitch: audio.audioPitch,
+        audioVolume: audio.audioVolume,
+        audioInstructions: audio.audioInstructions,
         systemPrompt: config.systemPrompt,
     };
     if (logicalModelIDForConfig(config)) return generationOptions;
@@ -519,7 +549,7 @@ export function backendProviderConfig(config: AiConfig, mode: BackendGenerationM
         headers: requestConfig.headers,
         model: requestConfig.model,
         ...generationOptions,
-        capabilityConfig: modelCapabilityConfigFor(config, requestConfig.model),
+        capabilityConfig: capabilities,
         videoCapabilitiesVersion: resolveModelChannel(config, config.model).modelProfiles?.find((item) => item.model === requestConfig.model)?.videoCapabilitiesVersion,
         systemPrompt: config.systemPrompt,
     };
@@ -559,7 +589,7 @@ function workflowProviderConfig(config: AiConfig, requestConfig: ReturnType<type
         runningHubUseWallet: false,
         runningHubWalletApiKey: "",
         runningHubUploadApiKey: runningHubActive ? config.runningHub.uploadApiKey || "" : "",
-        capabilityConfig: modelCapabilityConfigFor(config, requestConfig.model),
+        capabilityConfig: modelCapabilityConfigFor(config, config.model),
         videoCapabilitiesVersion: resolveModelChannel(config, config.model).modelProfiles?.find((item) => item.model === requestConfig.model)?.videoCapabilitiesVersion,
         systemPrompt: config.systemPrompt,
     };

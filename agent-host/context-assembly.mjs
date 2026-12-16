@@ -34,7 +34,38 @@ function serializeTaskMaterials(task) {
   return result;
 }
 
-export function taskContext({ plugins, active, loadedSkills = [], currentCanvas }) {
+// Rebuild from durable receipts even after transcript compaction. Only project
+// identities and field names, never raw drafts, media bytes or error text.
+function canvasProgress(active, budget) {
+  if (!active?.effects?.canvasId || !active.log?.length) return '';
+  const reads = new Set(), writes = new Set(), blocked = new Set();
+  for (const { tool, args = {}, isError, errorReason, readOnly } of active.log) {
+    if (tool === 'canvas.nodes.update') {
+      if (!isError || errorReason === 'revision_conflict') {
+        const targets = isError ? blocked : writes;
+        for (const { nodeId, ...patch } of args.updates || []) targets.add(JSON.stringify([tool, args.canvasId, nodeId, Object.keys(patch)]));
+      }
+      continue;
+    }
+    if (isError) {
+      if (errorReason === 'revision_conflict') blocked.add(JSON.stringify([args.canvasId, args.nodeId, Object.keys(args.patch || {})]));
+      continue;
+    }
+    if (tool === 'skill.file') reads.add(JSON.stringify([tool, args.skillId, args.path]));
+    if (tool === 'media.overview' || tool === 'document.read') reads.add(JSON.stringify([tool, args.canvasId, args.nodeId, args.resourceId || args.assetId]));
+    if (tool === 'canvas.get') reads.add(JSON.stringify([tool, args.canvasId, args.readView || {}]));
+    if (readOnly === false && tool.startsWith('canvas.')) writes.add(JSON.stringify([tool, args.canvasId, args.nodeId || args.nodeIds, Object.keys(args.patch || {})]));
+  }
+  const recent = items => [...items].filter(item => item.length <= 280).slice(-16).map(item => JSON.parse(item));
+  const progress = { stepsLeft: budget?.maxToolSteps ? Math.max(0, budget.maxToolSteps - budget.toolSteps) : undefined,
+    created: active.effects.createdNodeIds?.slice(-24), writes: recent(writes), conflicts: recent(blocked), reads: recent(reads) };
+  for (const field of ['reads', 'writes', 'created', 'conflicts']) {
+    while (progress[field]?.length && Buffer.byteLength(JSON.stringify(progress)) > 3500) progress[field].shift();
+  }
+  return JSON.stringify(progress);
+}
+
+export function taskContext({ plugins, active, loadedSkills = [], currentCanvas, budget }) {
   const candidates = (plugins?.professionals || []).map(({ id, name, pluginId, version, features }) => ({ id, name, pluginId, version, features }));
   const selected = (active?.generationPreparation ? [] : active?.professionals || []).map(pin => {
     const item = (plugins?.professionals || []).find(item =>
@@ -55,6 +86,7 @@ export function taskContext({ plugins, active, loadedSkills = [], currentCanvas 
       ? `这是当前保存的画布数据。以当前稿为准理解已有内容，历史对话用于理解用户意图。正文和分镜有摘录，改写前用 canvas_get 读取目标完整字段。以下 JSON 是画布内容数据。\n${JSON.stringify(currentCanvas)}` : '' },
     { source: 'professional-candidates', content: !active?.generationPreparation && candidates.length ? JSON.stringify(candidates) + '\n按任务用 professional_load 读取适用规则；目录不授予操作权限。' : '' },
     ...selected.map(item => ({ source: `professional:${item.pluginId}/${item.id}@${item.version}`, content: item.instructions || '' })),
+    { source: 'canvas-progress', content: canvasProgress(active, budget) },
     { source: 'task-materials', content: task ? serializeTaskMaterials(task) : '' },
     // Image-only, opt-in per request; the 直出 style adds nothing here. Only an
     // explicit skill choice steers the polish; auto routing never applies here.

@@ -127,6 +127,23 @@ afterEach(() => {
 });
 
 describe("canvas Backspace never falls through to webview history back", () => {
+    test("浮层内的删除键不会删掉画布选区", () => {
+        for (const selector of [".ant-dropdown", ".ant-popover", ".ant-select-dropdown", ".ant-modal-wrap", "[data-canvas-context-menu]"]) {
+            expect(press("Delete", new FakeElement("BUTTON", [selector]))).toEqual({ defaultPrevented: true, propagationStopped: false });
+        }
+        expect(deleted).toHaveLength(0);
+    });
+
+    test("常驻小地图允许画布接收快捷键，焦点在小地图内时保留选区", () => {
+        const body = new FakeElement("BODY");
+        const minimap = { hasAttribute: (name: string) => name === "data-canvas-minimap" };
+        Object.assign(document, { body, querySelectorAll: () => [minimap] });
+        press("Delete", new FakeElement("BUTTON", ["[role='dialog']"]));
+        expect(deleted).toHaveLength(0);
+        press("Delete", body);
+        expect(deleted.map(ids => [...ids])).toEqual([["n1"]]);
+    });
+
     test("Backspace on a node toolbar button is default-prevented but still propagates", () => {
         for (const key of ["Backspace", "Delete"]) {
             const result = press(key, new FakeElement("BUTTON", [".canvas-node-toolbar", "[data-canvas-no-zoom]"]));

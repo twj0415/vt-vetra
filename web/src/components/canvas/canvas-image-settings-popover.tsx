@@ -1,153 +1,42 @@
-import { useEffect, useRef, useState, type RefObject } from "react";
-import { createPortal } from "react-dom";
-import { Settings2 } from "lucide-react";
-import { Button } from "antd";
-
+import { Image as ImageIcon } from "lucide-react";
 import { ImageSettingsPanel, imageQualityLabel, imageSizeLabel } from "@/components/image-settings-panel";
 import { canvasThemes } from "@/lib/canvas-theme";
-import { canvasPopoverLayer } from "@/lib/canvas/canvas-popover-layer";
 import { modelCapabilityConfigFor, normalizeImageValue } from "@/lib/model-capabilities";
 import { imageAnimatedGifSupported, normalizeImageAnimation } from "@/lib/image-animation";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 import { resolveModelRequestConfig, type AiConfig } from "@/stores/use-config-store";
 import { seedreamProtocolFamily } from "@/lib/seedream-image";
+import { CanvasMediaSettingsPopover, type MediaPopoverProps } from "./canvas-media-settings-popover";
 
-type CanvasImageSettingsPopoverProps = {
+type CanvasImageSettingsPopoverProps = MediaPopoverProps & {
     config: AiConfig;
     onConfigChange: (key: keyof AiConfig, value: string) => void;
     onMissingConfig?: () => void;
-    onOpenChange?: (open: boolean) => void;
-    buttonClassName?: string;
     getPopupContainer?: (triggerNode: HTMLElement) => HTMLElement;
-    placement?: "topLeft" | "top" | "topRight" | "bottomLeft" | "bottom" | "bottomRight";
     autoAdjustOverflow?: boolean;
     showCount?: boolean;
-    /** 只在节点自身的生成设置里显示动图选项。 */
     showAnimation?: boolean;
-    summaryOverride?: string;
 };
 
-export function CanvasImageSettingsPopover({ config, onConfigChange, onOpenChange, buttonClassName, placement = "topLeft", showCount = true, showAnimation = false, summaryOverride }: CanvasImageSettingsPopoverProps) {
+export function CanvasImageSettingsPopover({ config, onConfigChange, showCount = true, showAnimation = false, summaryOverride, ...popover }: CanvasImageSettingsPopoverProps) {
     const theme = canvasThemes[useActiveTheme()];
-    const buttonRef = useRef<HTMLSpanElement>(null);
-    const panelRef = useRef<HTMLDivElement>(null);
-    const [open, setOpen] = useState(false);
-    const [buttonRect, setButtonRect] = useState<DOMRect | null>(null);
-    const profile = modelCapabilityConfigFor(config, config.model || config.imageModel).image!;
+    const model = config.model || config.imageModel;
+    const profile = modelCapabilityConfigFor(config, model).image!;
     const normalized = normalizeImageValue(profile, config);
     const animation = showAnimation ? normalizeImageAnimation(profile, config) : undefined;
     const animated = animation?.imageOutputFormat === "gif";
-    const seedream = seedreamProtocolFamily(config.model || config.imageModel, resolveModelRequestConfig(config, config.model || config.imageModel).interfaceType);
+    const seedream = seedreamProtocolFamily(model, resolveModelRequestConfig(config, model).interfaceType);
     const summaryParts = [
         ...(seedream && config.seedreamMode === "layers" ? ["图层拆分"] : []),
-        // 动图的帧尺寸交给模型决定，摘要显示帧数而不是静态图的比例。
-        ...(animated ? ["GIF", `${animation?.gifFrameCount} 帧`] : profile.size.parameter !== "none" ? [imageSizeLabel(normalized.size)] : []),
+        ...(animated ? ["GIF", `${animation?.gifFrameCount} 帧`] : profile.size.parameter !== "none" ? [imageSizeLabel(normalized.size, profile.size.maxPixels)] : []),
         ...(profile.quality.supported ? [imageQualityLabel(normalized.quality)] : []),
         ...(seedream && seedream !== "pro" && seedream !== "flash" && Number(config.seedreamMaxImages) > 1 ? [`每批最多 ${config.seedreamMaxImages} 张`] : []),
         ...(showCount ? [`${normalized.count} ${seedream ? "批" : "张"}`] : []),
         ...(!animated && profile.transparentBackground.supported && normalized.transparentBackground === "true" ? ["透明"] : []),
     ];
-    const summary = summaryOverride || summaryParts.join(" · ");
     const hasSettings = profile.size.parameter !== "none" || profile.quality.supported || profile.transparentBackground.supported || showCount || (showAnimation && imageAnimatedGifSupported(profile));
-    const updateOpen = (nextOpen: boolean) => {
-        setOpen(nextOpen);
-        onOpenChange?.(nextOpen);
-    };
-
-    useEffect(() => {
-        if (!open) return;
-        const syncPosition = () => setButtonRect(buttonRef.current?.getBoundingClientRect() || null);
-        const closeOnOutsidePointer = (event: PointerEvent) => {
-            const target = event.target;
-            if (!(target instanceof Node)) return;
-            if (buttonRef.current?.contains(target) || panelRef.current?.contains(target)) return;
-            if (document.activeElement instanceof HTMLElement && panelRef.current?.contains(document.activeElement)) document.activeElement.blur();
-            setOpen(false);
-            onOpenChange?.(false);
-        };
-
-        syncPosition();
-        window.addEventListener("resize", syncPosition);
-        window.addEventListener("scroll", syncPosition, true);
-        window.addEventListener("pointerdown", closeOnOutsidePointer, true);
-        return () => {
-            window.removeEventListener("resize", syncPosition);
-            window.removeEventListener("scroll", syncPosition, true);
-            window.removeEventListener("pointerdown", closeOnOutsidePointer, true);
-        };
-    }, [onOpenChange, open]);
-
-    const panel = open && buttonRect ? <ImageSettingsPortal layer={canvasPopoverLayer(buttonRef.current)} buttonRect={buttonRect} panelRef={panelRef} placement={placement} theme={theme} config={config} showCount={showCount} showAnimation={showAnimation} onConfigChange={onConfigChange} /> : null;
-
     if (!hasSettings) return null;
-
-    return (
-        <>
-            <span ref={buttonRef} className="inline-flex min-w-0">
-                <Button size="small" type="text" className={`canvas-generation-settings-trigger ${buttonClassName || "!h-8 !max-w-[180px] !justify-start !rounded-full !px-2.5"}`} style={{ background: theme.node.fill, color: theme.node.text }} icon={<Settings2 className="size-3.5" />} aria-expanded={open} aria-label={`高级设置：${summary}`} title={`高级设置 · ${summary}`} onClick={() => updateOpen(!open)}>
-                    <span className="truncate">{summary}</span>
-                </Button>
-            </span>
-            {panel}
-        </>
-    );
-}
-
-function ImageSettingsPortal({
-    layer,
-    buttonRect,
-    panelRef,
-    placement,
-    theme,
-    config,
-    showCount,
-    showAnimation,
-    onConfigChange,
-}: {
-    layer: number | string;
-    buttonRect: DOMRect;
-    panelRef: RefObject<HTMLDivElement | null>;
-    placement: CanvasImageSettingsPopoverProps["placement"];
-    theme: (typeof canvasThemes)[keyof typeof canvasThemes];
-    config: AiConfig;
-    showCount: boolean;
-    showAnimation: boolean;
-    onConfigChange: (key: keyof AiConfig, value: string) => void;
-}) {
-    const gap = 8;
-    const margin = 12;
-    // 面板内容 300px + 左右 12px 内边距；与参考布局一致的紧凑宽度。
-    const width = Math.min(324, window.innerWidth - margin * 2);
-    const alignRight = placement?.endsWith("Right");
-    const alignCenter = placement === "top" || placement === "bottom";
-    const left = alignCenter ? buttonRect.left + buttonRect.width / 2 - width / 2 : alignRight ? buttonRect.right - width : buttonRect.left;
-    const topPlacement = placement?.startsWith("top");
-    const style = {
-        position: "fixed",
-        zIndex: layer,
-        width,
-        left: Math.max(margin, Math.min(window.innerWidth - width - margin, left)),
-        ...(topPlacement ? { bottom: window.innerHeight - buttonRect.top + gap, maxHeight: Math.max(260, buttonRect.top - margin * 2) } : { top: buttonRect.bottom + gap, maxHeight: Math.max(260, window.innerHeight - buttonRect.bottom - margin * 2) }),
-        background: theme.node.panel,
-        border: `1px solid ${theme.toolbar.border}`,
-        borderRadius: 12,
-        boxShadow: `0 24px 72px ${theme.spatial.shadow}`,
-        padding: 12,
-        overflowY: "auto",
-        color: theme.node.text,
-    } as const;
-
-    return createPortal(
-        <div
-            ref={panelRef}
-            className="canvas-image-settings-popover aceternity-floating-panel backdrop-blur-2xl"
-            style={style}
-            onPointerDown={(event) => event.stopPropagation()}
-            onMouseDown={(event) => event.stopPropagation()}
-            onClick={(event) => event.stopPropagation()}
-        >
-            <ImageSettingsPanel config={config} onConfigChange={(key, value) => onConfigChange(key, value)} theme={theme} showCount={showCount} showAnimation={showAnimation} quickCount={3} className="" />
-        </div>,
-        document.body,
-    );
+    return <CanvasMediaSettingsPopover {...popover} title="图像设置" theme={theme} summary={summaryOverride || summaryParts.join(" · ")} icon={<ImageIcon size={14} aria-hidden />}>
+        <ImageSettingsPanel config={config} onConfigChange={onConfigChange} theme={theme} showTitle={false} showCount={showCount} showAnimation={showAnimation} className="" />
+    </CanvasMediaSettingsPopover>;
 }

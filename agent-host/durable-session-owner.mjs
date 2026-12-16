@@ -15,6 +15,8 @@ import { Harness, createRegistry, defineDoc, defineExtension, defineTool, watchE
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node';
 import { canvasKey } from './session-owner.mjs';
 import { newTurnAccumulator, resetTurnAccumulator, turnChange, sessionTitle } from './canvas-turn.mjs';
+import { canvasCommand, commandReply } from './canvas-command.mjs';
+import { toolOutcome } from './tool-display.mjs';
 import { assembleContext, taskContext, usageDifference } from './context-assembly.mjs';
 import { requireContextSource } from './context-policy.mjs';
 import { GENERATION_CONTEXT_NUDGE, generationCandidates, parseGenerationContext, projectPreparationHistory, resolveGenerationSubmission } from './conversation-context.mjs';
@@ -44,7 +46,7 @@ const STATE = defineDoc({ kind: 'vetra.host', version: 1, scope: 'session',
 // receipt, and a forged candidate would end preparation without the model.
 const HOST_OWNED_TURN_KEYS = ['result', 'submissionId', 'status', 'completedAt', 'generationContext', 'generationContextCandidate',
   'generationContextRejections', 'supplementIds', 'supplementContents', 'contextError', 'contextSnapshot', 'contextReport',
-  'compactionReport', 'workState', 'closedByAuthority'];
+  'compactionReport', 'workState', 'closedByAuthority', 'localCommand'];
 export const GENERATION_CONTEXT_TOOL = 'generation_context_submit';
 const GENERATION_CONTEXT_PARAMETERS = {
   type: 'object', additionalProperties: false,
@@ -123,7 +125,7 @@ export function durableRetryInput(turns, input) {
   // Older receipts can still retry their original user input; never invent a replacement prompt.
   return Object.fromEntries(Object.entries({ ...input, logicalTurnId, createdAt: original.createdAt,
     userText: original.userText, attachments: original.attachments || [], skills: original.skills || [],
-    references: original.references || [], selectedNodeIds: original.selectedNodeIds || [],
+    references: original.references || [], selectedNodeIds: original.selectedNodeIds || [], referenceLabels: original.referenceLabels,
     permissionMode: original.permissionMode, modelRef: original.modelRef, questionAnswer: original.questionAnswer, questionAnswers: original.questionAnswers, workItemId: original.workItemId,
     agentConfig: turnAgentConfig(original.agentConfig), skillMode: original.skillMode || 'default',
     generationPreparation: original.generationPreparation, generationPreferences: original.generationPreferences, generationConfirmation: original.generationConfirmation,
@@ -151,7 +153,7 @@ function publicLoadedSkills(records = []) {
 export function publicDurableTurn(active, running = false) {
   if (!active) return null;
   const keys = ['permissionMode','agentConfig', 'skillMode', 'turnId', 'logicalTurnId', 'retryOfTurnId', 'requestId', 'submissionId', 'userText', 'selectedNodeIds', 'attachments', 'skills',
-    'references', 'supplements', 'supplementInputs', 'createdAt', 'attemptStartedAt', 'completedAt', 'reply', 'contentParts', 'toolCalls', 'change', 'proposals',
+    'references', 'referenceLabels', 'supplements', 'supplementInputs', 'createdAt', 'attemptStartedAt', 'completedAt', 'reply', 'contentParts', 'toolCalls', 'change', 'proposals',
     'cancelled', 'error', 'errorReason', 'sessionId', 'status', 'generationProposals', 'generationClarification', 'generationConfirmation', 'questions', 'questionAnswer', 'questionAnswers', 'plan', 'loadedSkills', 'skillRouting', 'professionals', 'contextReport', 'generationPreparation', 'generationPreferences', 'generationContext', 'toolParameterMode', 'workItemId', 'contextSnapshot', 'workState', 'compactionReport', 'hostActions'];
   const result = Object.fromEntries([...keys, 'contextUsage'].filter((key) => active[key] !== undefined).map((key) => [key, active[key]]));
   const publicSnapshot = ({canonicalJSON, ...metadata}) => metadata;
@@ -184,6 +186,9 @@ export function durableCompletion(settled, assistant, budgetFailure, stopped = f
   const failureReason = modelFailureReason(modelError);
   const text = assistant?.content?.filter((block) => block.type === 'text').map((block) => block.text).join('') || '';
   if (cancelled) return { reply: text, cancelled, error: null, errorReason: null };
+  if (budgetFailure?.reason === 'turn_tool_step_budget_exhausted') return {
+    reply: text, cancelled: false, error: budgetFailure.message, errorReason: budgetFailure.reason,
+  };
   if (settled.status !== 'done') return { reply: '', cancelled: false,
     error: String(budgetFailure?.message || settled.detail || settled.reason || 'agent_run_failed'),
     errorReason: budgetFailure?.reason || failureReason || settled.reason || 'agent_run_failed' };
@@ -336,6 +341,10 @@ export function createDurableSessionStore({ sessionRoot, workspaceRoot, getModel
     Object.assign(entry.turn, active.effects);
     entry.turn.turnId = active.turnId;
     entry.input = active;
+    entry.generation.canvasView = active.canvasView;
+    entry.generation.selectedNodeIds = active.selectedNodeIds || [];
+    entry.generation.placementText = [active.userText, ...(active.supplements || [])].join('\n');
+    entry.generation.attachments = [...(active.attachments || []), ...(active.supplementInputs || []).flatMap(input => input.attachments || [])];
     entry.generation.permissionMode=active.permissionMode || 'canvas';
     entry.generation.aborted ||= Boolean(active.stopped);
     entry.generation.intentEpoch = active.intentEpoch || 0;
@@ -525,15 +534,14 @@ export function createDurableSessionStore({ sessionRoot, workspaceRoot, getModel
       name: tool.name, description: tool.description, parameters: tool.parameters,
       ...(tool.constrainedSampling ? { constrainedSampling: tool.constrainedSampling } : {}),
       ...(tool.prepareArguments ? { prepareArguments: tool.prepareArguments } : {}),
-      replay: durableToolReplay(tool), executionMode: 'sequential',
+      replay: durableToolReplay(tool), executionMode: tool.executionMode || 'sequential',
       ...(['media.overview', 'media.inspect', 'media.check'].includes(tool.label) ? { outputLimits: { maxBytes: 64 * 1024 * 1024, maxLines: 100000 } } : {}),
       execute: async (args, api, context) => {
         // A question anywhere in the batch fences every other call, including
         // writes listed before it. Sequential execution alone is insufficient.
         if (entry.turn.questionRound && tool.name !== 'creation_question' || entry.turn.waitingForAnswer) return { control: { terminate: true }, output: [{ type: 'text', text: '等待澄清，本工具未执行。' }] };
         if (entry.turn.partialAnswer && tool.readOnly !== true) return { control: { terminate: true }, output: [{ type: 'text', text: '仍有问题未回答，本操作未执行。' }] };
-        const projection = await entry.continuity.read();
-        if (tool.readOnly !== true && projection.workItems.some(item => item.id === projection.focusId && item.status === 'waiting_user')) return { control: { terminate: true }, output: [{ type: 'text', text: '当前工作仍等待回答，本操作未执行。' }] };
+        if (tool.readOnly !== true && await waitingForAnswer(entry)) return { control: { terminate: true }, output: [{ type: 'text', text: '当前工作仍等待回答，本操作未执行。' }] };
         if (entry.generation.aborted) throw fail('aborted');
         if (entry.generation.pendingInputError) throw fail(entry.generation.pendingInputError.reason);
         if (entry.generation.pendingInput?.state === 'pending') throw fail('supplement_preparation_pending');
@@ -543,6 +551,9 @@ export function createDurableSessionStore({ sessionRoot, workspaceRoot, getModel
           // Bridge tools return {content}; Durable's ToolExecutionResult names it output.
           const { content, ...result } = await runWithBudget(entry, () => tool.execute(String(api.taskId), args, context.abortSignal, api.callId));
           return { ...result, output: content };
+        } catch (error) {
+          if (error.reason !== 'turn_tool_step_budget_exhausted') throw error;
+          return { isError: true, control: { terminate: true }, output: [{ type: 'text', text: error.message }] };
         } finally { await persistEffects(entry); }
       },
     }));
@@ -632,7 +643,7 @@ export function createDurableSessionStore({ sessionRoot, workspaceRoot, getModel
       const doc = await state(entry);
       const currentCanvas = doc.active && entry.profile === 'canvas' && readCanvas
         ? await readCanvas(entry.canvasId, doc.active.turnId, doc.active.selectedNodeIds) : undefined;
-      const context = taskContext({ plugins: entry.generation.plugins, active: doc.active, loadedSkills: doc.loadedSkills, currentCanvas });
+      const context = taskContext({ plugins: entry.generation.plugins, active: doc.active, loadedSkills: doc.loadedSkills, currentCanvas, budget: entry.budget });
       if (doc.active) await update(entry, current => {
         if (current.active?.turnId === doc.active.turnId) current.active.contextReport = { stage: 'planned', manifest: entry.contextManifest, sources: [...(entry.contextSources || []), ...context.sources] };
       });
@@ -668,7 +679,7 @@ export function createDurableSessionStore({ sessionRoot, workspaceRoot, getModel
       models, registry,
       // SDK 超时只作兜底：等待响应头的 95 秒上限由 model-stream-idle 先触发，日志才能记成超时而不是停止。
       settings: compactionSettings({ stream: { timeoutMs: MODEL_SDK_TIMEOUT_MS, maxRetries: 0 }, retry: { maxRetries: 2 },
-        toolExecution: 'sequential', steeringMode: 'all', ...settings }, configuredModel?.maxTokens, configuredModel?.contextWindow),
+        toolExecution: entry.profile === 'canvas' ? 'parallel' : 'sequential', steeringMode: 'all', ...settings }, configuredModel?.maxTokens, configuredModel?.contextWindow),
     }, CTX);
     try {
       const initialContext = assembleContext({ profile: entry.profile, permissionMode: 'canvas' });
@@ -781,6 +792,23 @@ export function createDurableSessionStore({ sessionRoot, workspaceRoot, getModel
         ...(releasedQuestions ? { releasedQuestions } : {}) };
     });
   }
+  async function waitingForAnswer(entry) {
+    const projection = await entry.continuity.read();
+    return projection.workItems.some(item => item.id === projection.focusId && item.status === 'waiting_user');
+  }
+  function commandTool(entry, command, generation = entry.generation) {
+    return buildTools(entry.canvasId, entry.log, generation, entry.turn, entry.sessionId)
+      .find(tool => tool.name === command.name && tool.replay === 'safe' && tool.readOnly === false);
+  }
+  async function planCommand(entry, input) {
+    if (entry.profile !== 'canvas' || input.canvasId !== entry.canvasId) return;
+    const command = canvasCommand(input);
+    if (command && commandTool(entry, command, { ...entry.generation, permissionMode: input.permissionMode }) && !await waitingForAnswer(entry)) return command;
+  }
+  async function preparationFailure(entry, requestId) {
+    const doc = await state(entry);
+    return doc.turns.find(turn => turn.requestId === requestId && turn.status === 'failed' && !turn.submissionId)?.errorReason;
+  }
   async function submit(entry, input) {
     // 观察回调不是轮次数据：先拿出来，后面持久化和比对的 input 只含纯 JSON。
     const { onSkillReading, ...data } = input || {};
@@ -850,6 +878,7 @@ export function createDurableSessionStore({ sessionRoot, workspaceRoot, getModel
             name => onSkillReading?.(hostAction('skill', name, 'running')));
         // Selected skills are expanded by the host, not by a model tool call; record them as visible steps.
         if (expansion.records.length) input = { ...input, hostActions: [...(input.hostActions || []), ...expansion.records.map(record => hostAction('skill', record.name))] };
+        const command = await planCommand(entry, input);
         await update(entry, (doc) => {
           // content stays the client's own input (idempotency and history);
           // submittedContent is what the transcript receives, skills included.
@@ -862,6 +891,7 @@ export function createDurableSessionStore({ sessionRoot, workspaceRoot, getModel
           delete doc.active.retrySkillRouting;
           delete doc.active.retryLoadedSkills;
           for (const key of HOST_OWNED_TURN_KEYS) delete doc.active[key];
+          if (command) doc.active.localCommand = command;
           if (entry.profile === 'creation') {
             doc.active.skillRouting = input.retrySkillRouting
               ? { ...JSON.parse(JSON.stringify(input.retrySkillRouting)), stages: [] } : newSkillRouting(input.skills || [], agentConfig, skillMode);
@@ -876,8 +906,10 @@ export function createDurableSessionStore({ sessionRoot, workspaceRoot, getModel
       const admitted = (await state(entry)).active;
       hydrate(entry, admitted);
       await entry.configurePermission(input.permissionMode);
-      const submission = await entry.root.submit({ type: 'input', requestId,
-        content: imagePartStore(entry).hydrate(admitted.submittedContent ?? admitted.content), whenBusy: 'reject' }, CTX);
+      const submission = await entry.root.submit(admitted.localCommand
+        ? { type: 'write', requestId, entry: { kind: 'vetra.canvas.command', data: { turnId: admitted.turnId },
+            model: [{ role: 'user', content: admitted.content, timestamp: Date.parse(admitted.attemptStartedAt) }] } }
+        : { type: 'input', requestId, content: imagePartStore(entry).hydrate(admitted.submittedContent ?? admitted.content), whenBusy: 'reject' }, CTX);
       await update(entry, (doc) => { if (doc.active) doc.active.submissionId = submission.id; });
       return submission;
     });
@@ -933,7 +965,9 @@ export function createDurableSessionStore({ sessionRoot, workspaceRoot, getModel
         return null;
       }
       // No submit/resume: a closed turn may only reconstruct committed history.
-      const record = active.result || await completionRecord(entry, active, settled);
+      const record = active.result || (active.localCommand
+        ? await commandRecord(entry, { ...active, closedByAuthority: true }, settled)
+        : await completionRecord(entry, active, settled));
       await settleLocal(entry, active, record);
       return submission;
     }
@@ -951,7 +985,7 @@ export function createDurableSessionStore({ sessionRoot, workspaceRoot, getModel
     return submit(entry, active);
   }
   async function supplement(entry, { requestId, content, input = {} }) {
-    if (entry.completing || entry.generation.aborted) throw fail('session_not_running');
+    if (entry.completing || entry.generation.aborted || entry.input?.localCommand) throw fail('session_not_running');
     return lock(entry.runtimeKey, async () => {
       if (entry.completing || entry.generation.aborted) throw fail('session_not_running');
       const active = (await state(entry)).active;
@@ -975,6 +1009,7 @@ export function createDurableSessionStore({ sessionRoot, workspaceRoot, getModel
           const message = String(input.message ?? (typeof content === 'string' ? content : ''));
           doc.active.supplements = [...doc.active.supplements, message];
           doc.active.supplementInputs = [...(doc.active.supplementInputs || []), { requestId, message,
+            ...(input.referenceLabels?.length ? { referenceLabels: input.referenceLabels } : {}),
             attachments: input.attachments || [], skills: input.skills || [], skillMode: override }];
           doc.active.supplementContents = [...(doc.active.supplementContents || []),
             expansion.records.length ? { requestId, content: expansion.content, rawContent: content } : { requestId, content }];
@@ -1001,7 +1036,7 @@ export function createDurableSessionStore({ sessionRoot, workspaceRoot, getModel
     });
   }
   function beginPendingInput(entry) {
-    if (entry.completing) throw fail('session_not_running');
+    if (entry.completing || entry.input?.localCommand) throw fail('session_not_running');
     if (entry.generation.pendingInput?.state === 'pending') throw fail('supplement_preparation_pending');
     if (entry.generation.pendingInputError || entry.generation.aborted) throw fail('session_not_running');
     let resolve, reject;
@@ -1045,13 +1080,24 @@ export function createDurableSessionStore({ sessionRoot, workspaceRoot, getModel
   async function wait(entry, submission, { onEvent = () => {}, signal } = {}) {
     const context = signal ? withAbortSignal(signal, CTX) : CTX;
     const admitted = await submission.status(context);
+    if (admitted.type === 'write') {
+      const settled = await submission.wait(context);
+      return lock(entry.runtimeKey, async () => {
+        const doc = await state(entry);
+        if (doc.active?.submissionId !== submission.id) return doc.turns.find(turn => turn.submissionId === submission.id) || null;
+        const active = doc.active;
+        const record = active.result || await commandRecord(entry, active, settled);
+        await update(entry, value => { value.active.result = record; });
+        return completeRecord(entry, active, record);
+      });
+    }
     const admittedDoc = await state(entry);
-    const content = createDurableContentView({ after: admitted.entry, skillName: skillNameLookup(entry, admittedDoc) });
+    const content = createDurableContentView({ after: admitted.entry, skillName: skillNameLookup(entry, admittedDoc), liveThinking: entry.profile !== 'canvas' });
     const hostParts = hostActionParts(admittedDoc.active?.submissionId === submission.id ? admittedDoc.active.hostActions : undefined);
     let lastContent;
     const publishEvent = async (event) => {
       await onEvent(event);
-      if (['snapshot', 'message_start', 'message_end', 'entry_appended', 'tool_execution_end', 'compaction_end'].includes(event.type)) {
+      if (['snapshot', 'message_end', 'compaction_end'].includes(event.type)) {
         await onEvent({ type: 'context_usage', usage: await readContextUsage(entry), sessionId: entry.sessionId });
       }
       const viewParts = content.update(event);
@@ -1106,6 +1152,43 @@ export function createDurableSessionStore({ sessionRoot, workspaceRoot, getModel
         if (result.done) return result.record;
       }
     } finally { await stream.stop(); }
+  }
+  // Passive submissions have no model answer. Use the same authorization, Go
+  // operation identity, write barriers, business settlement and undo as model calls.
+  async function commandRecord(entry, active, settled) {
+    const command = active.localCommand;
+    const callId = `command-${active.turnId}`;
+    let reply = '', error = null, errorReason = null;
+    const stopped = active.stopped || entry.generation.aborted;
+    if (active.closedByAuthority || settled.status !== 'done') {
+      errorReason = 'turn_interrupted';
+      error = '操作已中断，请核对画布。';
+    } else if (!stopped) {
+      try {
+        await authorization(entry, active.turnId);
+        if ((active.projectRules?.hash || '') !== (entry.generation.projectRules?.hash || '')) throw fail('context_project_rules_changed');
+        const tool = commandTool(entry, command);
+        if (!tool || await waitingForAnswer(entry)) throw fail('scope_denied');
+        const output = await runWithBudget(entry, () => tool.execute(callId, command.args));
+        const { result } = JSON.parse(output.content[0].text);
+        if (result?.canvasId !== entry.canvasId) throw fail('canvas_receipt_missing');
+        reply = commandReply(command, result);
+      } catch (cause) {
+        errorReason = cause.reason || 'ops_failed';
+        error = toolOutcome(command.name, { isError: true, content: [{ type: 'text', text: `${errorReason}:` }] }) || '操作未能确认，请核对画布。';
+      }
+    }
+    const cancelled = Boolean(stopped || entry.generation.aborted);
+    const change = turnChange(entry.turn);
+    const record = { ...publicDurableTurn(active), reply, error, errorReason, cancelled, change,
+      toolCalls: [...entry.log], contentParts: [], proposals: [], status: error ? 'failed' : 'done',
+      completedAt: new Date().toISOString(), sessionId: entry.sessionId };
+    const outcome = reply || (cancelled ? '已停止' : error);
+    const receipt = await entry.root.submit({ type: 'write', requestId: `receipt:${active.requestId}`,
+      entry: { kind: 'vetra.canvas.receipt', data: { turnId: active.turnId }, model: [{ role: 'user', timestamp: Date.parse(active.attemptStartedAt),
+        content: `[画布操作回执，仅作历史记录] ${outcome} ${JSON.stringify({ revision: change?.revisionAfter, created: change?.createdNodeIds, updated: change?.updatedNodeIds })}` }] } }, CTX);
+    await receipt.wait(CTX);
+    return record;
   }
   async function completionRecord(entry, active, settled) {
     // The official settlement points at its exact answer entry. Never take the
@@ -1302,12 +1385,14 @@ export function createDurableSessionStore({ sessionRoot, workspaceRoot, getModel
   }
   async function turnBoundaries(entry, doc) {
     const rounds = [];
-    for (const turn of [...doc.turns, ...(doc.active ? [doc.active] : [])]) {
-      if (!turn.submissionId || !turn.requestId) continue;
-      const submission = await entry.harness.commit(tx => tx.submission(turn.submissionId), CTX);
-      if (!submission || submission.conversationId !== entry.root.id || submission.requestId !== turn.requestId || submission.entry === undefined) continue;
-      rounds.push({ turn, after: submission.entry });
-    }
+    await entry.harness.commit(async tx => {
+      for (const turn of [...doc.turns, ...(doc.active ? [doc.active] : [])]) {
+        if (!turn.submissionId || !turn.requestId) continue;
+        const submission = await tx.submission(turn.submissionId);
+        if (!submission || submission.conversationId !== entry.root.id || submission.requestId !== turn.requestId || submission.entry === undefined) continue;
+        rounds.push({ turn, after: submission.entry });
+      }
+    }, CTX);
     rounds.sort((a, b) => a.after - b.after);
     return rounds;
   }
@@ -1319,7 +1404,7 @@ export function createDurableSessionStore({ sessionRoot, workspaceRoot, getModel
     const skillName = skillNameLookup(entry, doc);
     rounds.forEach((round, index) => {
       if (!ids.has(round.turn.turnId)) return;
-      const parts = [...hostActionParts(round.turn.hostActions), ...durableContentParts(stored, { after: round.after, skillName,
+      const parts = [...hostActionParts(round.turn.hostActions), ...durableContentParts(stored, { after: round.after, skillName, liveThinking: entry.profile !== 'canvas',
         before: rounds[index + 1]?.after ?? Infinity, terminal: terminalOverride || round.turn !== doc.active || Boolean(round.turn.result) })];
       // 生成准备的正文是结构化结果，只保留执行步骤。
       output.set(round.turn.turnId, round.turn.generationPreparation ? parts.filter(part => part.type === 'tool') : parts);
@@ -1432,6 +1517,6 @@ export function createDurableSessionStore({ sessionRoot, workspaceRoot, getModel
       }
     });
   }
-  return { sessions, createSession, handoffSession, activateSession, ensureSession, submit, failPreparation, generationSnapshot, generationInput, retryInput, recover, supplement, beginPendingInput, fenceStop, wait,
+  return { sessions, createSession, handoffSession, activateSession, ensureSession, submit, planCommand, preparationFailure, failPreparation, generationSnapshot, generationInput, retryInput, recover, supplement, beginPendingInput, fenceStop, wait,
     stop, cancelQuestions, history, thinking, status, listCanvasSessions, disposeAll, purgeCreationConversation, checkpointClosedSession };
 }

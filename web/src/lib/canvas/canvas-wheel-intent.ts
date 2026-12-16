@@ -3,7 +3,7 @@ export const CANVAS_WHEEL_GESTURE_IDLE_MS = 180;
 const CANVAS_WHEEL_POINTER_SLOP = 6;
 
 export const CANVAS_WHEEL_INTENT_SELECTOR = "[data-canvas-wheel-intent]";
-const CANVAS_WHEEL_POPUP_SELECTOR = ".ant-modal,.ant-popover,.ant-dropdown,.ant-select-dropdown,.ant-picker-dropdown,[role='dialog'],[role='menu'],[role='listbox']";
+export const CANVAS_POPUP_SELECTOR = ".ant-modal,.ant-modal-wrap,.ant-popover,.ant-dropdown,.ant-select-dropdown,.ant-picker-dropdown,[role='dialog'],[role='menu'],[role='listbox'],[data-canvas-context-menu]";
 
 type WheelPoint = { clientX: number; clientY: number };
 
@@ -57,6 +57,6 @@ export function createCanvasWheelIntent<T>() {
 }
 
 export function canvasWheelIntentTarget(target: Element | null) {
-    if (target?.closest(CANVAS_WHEEL_POPUP_SELECTOR) || target?.closest("input,select")) return null;
+    if (target?.closest(CANVAS_POPUP_SELECTOR) || target?.closest("input,select")) return null;
     return target?.closest(CANVAS_WHEEL_INTENT_SELECTOR) ?? null;
 }

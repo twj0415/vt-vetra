@@ -271,6 +271,7 @@ func TestCanvasAssociatedReferencesUseExistingParsers(t *testing.T) {
 		"nodes": []any{
 			map[string]any{"id": "n1", "type": "image", "title": "镜头",
 				"metadata": map[string]any{"assetId": "asset-1", "storageKey": "resource:res-1",
+					"taskId": "task-3", "generationBatches": []any{map[string]any{"taskId": "task-4"}},
 					"generationBatch": map[string]any{"taskId": "task-1",
 						"agentGenerationContinuation": map[string]any{"taskId": "task-2"}}}},
 			map[string]any{"id": "n2", "type": "text", "title": "旁白", "metadata": map[string]any{"assetId": "asset-ignored"}},
@@ -287,7 +288,7 @@ func TestCanvasAssociatedReferencesUseExistingParsers(t *testing.T) {
 	if containsAll(assets, "asset-ignored") {
 		t.Fatalf("没有真实资源引用的 assetId 不应被当成关联素材: %v", assets)
 	}
-	if !containsAll(tasks, "task-1", "task-2") {
+	if !containsAll(tasks, "task-1", "task-2", "task-3", "task-4") {
 		t.Fatalf("任务关联应包含生成批次与续跑任务: %v", tasks)
 	}
 }

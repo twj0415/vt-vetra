@@ -73,6 +73,9 @@ test("fresh generic OpenAI catalog entries retain real portrait quotes through r
         videoPricing: { currency: "CNY" as const, mode: "tokens" as const, rates: { "720p": { output: 69 + index, reference_video: 42 + index } } },
     }));
     const refreshed = applyFetchedChannelModelCatalog(channel, { models: catalog.map((item) => item.id), catalog });
+    // Discovery only updates profiles. Select the models before testing paid routing.
+    expect(refreshed.models).toEqual([]);
+    refreshed.models = catalog.map(item => item.id);
     const reloaded = normalizeConfigSnapshot(JSON.parse(JSON.stringify({ config: { ...defaultConfig, channels: [refreshed] } }))).config;
     for (const item of catalog) {
         const profile = reloaded.channels[0]!.modelProfiles!.find((profile) => profile.model === item.id)!;

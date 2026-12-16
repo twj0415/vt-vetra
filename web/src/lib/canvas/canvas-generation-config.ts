@@ -69,6 +69,7 @@ export function buildGenerationConfig(config: AiConfig, node: CanvasNodeData | u
     };
     const requestedConfig: AiConfig = {
         ...config,
+        generationParameters: node?.metadata?.generationParameters,
         quality: node?.metadata?.quality ?? workflowParameterValue("quality") ?? config.quality ?? defaultConfig.quality,
         size: workflowProvider === "model" ? (node?.metadata?.size ?? config.size ?? defaultConfig.size) : workflowOutputSize || node?.metadata?.size || config.size || defaultConfig.size,
         transparentBackground: node?.metadata?.transparentBackground ?? config.transparentBackground ?? defaultConfig.transparentBackground,
@@ -95,7 +96,7 @@ export function buildGenerationConfig(config: AiConfig, node: CanvasNodeData | u
             audioPitch: node?.metadata?.audioPitch ?? config.audioPitch,
             audioVolume: node?.metadata?.audioVolume ?? config.audioVolume,
             audioInstructions: node?.metadata?.audioInstructions ?? config.audioInstructions,
-        }),
+        }, mode === "audio" ? modelCapabilityConfigFor(config, preferredModel).audio : undefined),
         count: String(node?.metadata?.count ?? (mode === "image" ? config.canvasImageCount || config.count || defaultConfig.count : config.count || defaultConfig.count)),
     };
     const imageSize = mode === "image" ? requestedConfig.size : undefined;
@@ -104,7 +105,7 @@ export function buildGenerationConfig(config: AiConfig, node: CanvasNodeData | u
     const liveOptions = modelRequestOptions(requestedConfig, mode);
     const baseRequirements = requirements?.capability ? { ...requirements, options: { ...liveOptions, ...(requirements.options || {}) } } : { capability: mode, options: liveOptions };
     if (mode === "video" && isH3Model(preferredModel) && requirements?.input) baseRequirements.videoOperation = h3VideoOperation(preferredModel, requirements.input, node?.metadata?.videoEditOperation);
-    const model = workflowProvider === "model" ? resolveCompatibleModel(config, preferredModel, imageSize ? { ...baseRequirements, imageSize } : baseRequirements) || preferredModel : preferredModel;
+    const model = workflowProvider === "model" ? resolveCompatibleModel(requestedConfig, preferredModel, imageSize ? { ...baseRequirements, imageSize } : baseRequirements) || preferredModel : preferredModel;
     const generationDefaults: Partial<ModelGenerationDefaults> =
         workflowProvider === "model"
             ? resolveModelGenerationDefaults(

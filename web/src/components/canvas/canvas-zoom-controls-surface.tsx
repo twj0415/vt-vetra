@@ -15,7 +15,9 @@ export type CanvasZoomControlsSurfaceProps = {
     scale: number;
     onScaleChange: (scale: number) => void;
     onFitContent: () => void;
-    onAutoArrange?: () => void;
+    onAutoArrange?: (scope: "selection" | "all" | string[]) => void;
+    assistantNodeIds?: string[];
+    hasSelection?: boolean;
     snapToGrid: boolean;
     onSnapToGridChange: (enabled: boolean) => void;
     showConnections: boolean;
@@ -33,13 +35,13 @@ const ZOOM_STEP = 0.1;
 const ZOOM_MENU_HALF_WIDTH = 92;
 const QUICK_ZOOM_LEVELS = [0.5, 1, 8] as const;
 
-export function CanvasZoomControlsSurface({ colorTheme, scale, onScaleChange, onFitContent, onAutoArrange, snapToGrid, onSnapToGridChange, showConnections, onToggleConnections, isMiniMapOpen, onToggleMiniMap, shortcutRequestNonce = 0, containerRef }: CanvasZoomControlsSurfaceProps) {
+export function CanvasZoomControlsSurface({ colorTheme, scale, onScaleChange, onFitContent, onAutoArrange, assistantNodeIds = [], hasSelection, snapToGrid, onSnapToGridChange, showConnections, onToggleConnections, isMiniMapOpen, onToggleMiniMap, shortcutRequestNonce = 0, containerRef }: CanvasZoomControlsSurfaceProps) {
     const theme = canvasThemes[colorTheme];
     const rootRef = useRef<HTMLDivElement>(null);
     const liveScaleRef = useRef(scale);
     const inputRef = useRef<HTMLInputElement>(null);
     const dockLabelRef = useRef<HTMLSpanElement>(null);
-    const [precisionOpen, setPrecisionOpen] = useState(false);
+    const [menu, setMenu] = useState<"zoom" | "arrange" | null>(null);
     const [desktopCompactDock, setDesktopCompactDock] = useState(() => typeof window !== "undefined" && window.innerWidth >= 1024);
     const [precisionAnchorX, setPrecisionAnchorX] = useState<number | null>(null);
     const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -51,7 +53,7 @@ export function CanvasZoomControlsSurface({ colorTheme, scale, onScaleChange, on
     useEffect(() => {
         if (lastShortcutRequest.current === shortcutRequestNonce) return;
         lastShortcutRequest.current = shortcutRequestNonce;
-        setPrecisionOpen(false);
+        setMenu(null);
         setShortcutsOpen(true);
     }, [shortcutRequestNonce]);
 
@@ -82,12 +84,12 @@ export function CanvasZoomControlsSurface({ colorTheme, scale, onScaleChange, on
     }, [containerRef]);
 
     useEffect(() => {
-        if (!precisionOpen) return;
+        if (!menu) return;
         const close = (event: PointerEvent) => {
-            if (event.target instanceof Node && !rootRef.current?.contains(event.target)) setPrecisionOpen(false);
+            if (event.target instanceof Node && !rootRef.current?.contains(event.target)) setMenu(null);
         };
         const closeOnEscape = (event: KeyboardEvent) => {
-            if (event.key === "Escape") setPrecisionOpen(false);
+            if (event.key === "Escape") setMenu(null);
         };
         document.addEventListener("pointerdown", close, true);
         document.addEventListener("keydown", closeOnEscape);
@@ -95,7 +97,7 @@ export function CanvasZoomControlsSurface({ colorTheme, scale, onScaleChange, on
             document.removeEventListener("pointerdown", close, true);
             document.removeEventListener("keydown", closeOnEscape);
         };
-    }, [precisionOpen]);
+    }, [menu]);
 
     useEffect(() => {
         const updateDockMode = () => setDesktopCompactDock(window.innerWidth >= 1024);
@@ -133,7 +135,7 @@ export function CanvasZoomControlsSurface({ colorTheme, scale, onScaleChange, on
             return;
         }
         const root = rootRef.current;
-        const button = root?.querySelector<HTMLButtonElement>('button[aria-label="缩放画布"]');
+        const button = root?.querySelector<HTMLButtonElement>(menu === "arrange" ? 'button[aria-label="自动整理节点"]' : 'button[aria-label="缩放画布"]');
         if (!root || !button) return;
         const updateAnchor = () => {
             const rootRect = root.getBoundingClientRect();
@@ -150,7 +152,7 @@ export function CanvasZoomControlsSurface({ colorTheme, scale, onScaleChange, on
             observer.disconnect();
             window.removeEventListener("resize", updateAnchor);
         };
-    }, [desktopCompactDock]);
+    }, [desktopCompactDock, menu]);
 
     function updateScaleDisplay(nextScale: number) {
         liveScaleRef.current = nextScale;
@@ -179,7 +181,7 @@ export function CanvasZoomControlsSurface({ colorTheme, scale, onScaleChange, on
 
     function runMenuAction(action: () => void) {
         action();
-        setPrecisionOpen(false);
+        setMenu(null);
     }
 
     const items: FloatingDockEntry[] = [
@@ -187,7 +189,8 @@ export function CanvasZoomControlsSurface({ colorTheme, scale, onScaleChange, on
         { id: "zoom-minimap", label: "切换小地图", icon: <Map />, active: isMiniMapOpen, onClick: onToggleMiniMap },
         { id: "zoom-snap-grid", label: "网格吸附", icon: <Grid3X3 />, active: snapToGrid, onClick: () => onSnapToGridChange(!snapToGrid) },
         { id: "zoom-fit", label: "适合屏幕", icon: <Focus />, onClick: onFitContent },
-        ...(onAutoArrange ? [{ id: "zoom-auto-arrange", label: "自动整理节点", icon: <LayoutTemplate />, onClick: onAutoArrange }] : []),
+        ...(onAutoArrange ? [{ id: "zoom-auto-arrange", label: "自动整理节点", icon: <LayoutTemplate />, expands: true, active: menu === "arrange",
+            onClick: () => { setShortcutsOpen(false); setMenu(menu === "arrange" ? null : "arrange"); } }] : []),
         { kind: "separator", id: "zoom-separator" },
         { id: "zoom-out", label: "缩小", icon: <Minus />, onClick: () => commitScale(liveScaleRef.current - ZOOM_STEP) },
         {
@@ -197,8 +200,8 @@ export function CanvasZoomControlsSurface({ colorTheme, scale, onScaleChange, on
             quiet: true,
             expands: true,
             icon: <span className="inline-flex h-full items-center justify-center whitespace-nowrap text-[12px] font-medium leading-none tabular-nums"><span ref={dockLabelRef}>{Math.round(scale * 100)}</span><span className="ml-px text-[10px] font-normal leading-none opacity-50">%</span></span>,
-            active: precisionOpen,
-            onClick: () => { setShortcutsOpen(false); setPrecisionOpen((value) => !value); },
+            active: menu === "zoom",
+            onClick: () => { setShortcutsOpen(false); setMenu(menu === "zoom" ? null : "zoom"); },
         },
         { id: "zoom-in", label: "放大", icon: <Plus />, onClick: () => commitScale(liveScaleRef.current + ZOOM_STEP) },
         { kind: "separator", id: "help-separator" },
@@ -209,7 +212,7 @@ export function CanvasZoomControlsSurface({ colorTheme, scale, onScaleChange, on
             expands: true,
             active: shortcutsOpen,
             onClick: () => {
-                setPrecisionOpen(false);
+                setMenu(null);
                 setShortcutsOpen((value) => !value);
             },
         },
@@ -218,17 +221,22 @@ export function CanvasZoomControlsSurface({ colorTheme, scale, onScaleChange, on
     return (
         <div ref={rootRef} data-canvas-no-zoom className="relative z-[var(--z-toolbar)]" onMouseDown={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()} onWheel={(event) => event.stopPropagation()}>
             <AnimatePresence>
-                {precisionOpen ? (
+                {menu ? (
                     <motion.div
                         initial={{ opacity: 0, y: 14, scale: 0.92 }}
                         animate={{ opacity: 1, y: 0, scale: 1 }}
                         exit={{ opacity: 0, y: 9, scale: 0.96 }}
                         transition={aceternityMotion.spring.panel}
                         role="dialog"
-                        aria-label="缩放画布"
+                        aria-label={menu === "arrange" ? "整理范围" : "缩放画布"}
                         className="canvas-zoom-menu aceternity-floating-panel absolute bottom-[var(--canvas-dock-popover-offset)] left-0 overflow-hidden border backdrop-blur-2xl"
                         style={{ left: precisionAnchorX ?? undefined, x: precisionAnchorX === null ? 0 : -ZOOM_MENU_HALF_WIDTH, background: theme.spatial.elevated, borderColor: theme.toolbar.border, color: theme.node.text, boxShadow: `0 28px 80px ${theme.spatial.shadow}` }}
                     >
+                        {menu === "arrange" ? <div className="canvas-zoom-menu-actions">
+                            <button type="button" disabled={!hasSelection} onClick={() => runMenuAction(() => onAutoArrange?.("selection"))}>整理选区</button>
+                            <button type="button" disabled={assistantNodeIds.length < 2} onClick={() => runMenuAction(() => onAutoArrange?.(assistantNodeIds))}>整理助手本轮新增</button>
+                            <button type="button" onClick={() => runMenuAction(() => onAutoArrange?.("all"))}>整理全部画布</button>
+                        </div> : <>
                         <label className="canvas-zoom-menu-input" style={{ background: theme.spatial.surface }}>
                             <input
                                 ref={inputRef}
@@ -244,11 +252,11 @@ export function CanvasZoomControlsSurface({ colorTheme, scale, onScaleChange, on
                                     if (event.key === "Enter") {
                                         event.preventDefault();
                                         commitInputScale();
-                                        setPrecisionOpen(false);
+                                        setMenu(null);
                                     } else if (event.key === "Escape") {
                                         event.preventDefault();
                                         inputRef.current!.value = String(Math.round(liveScaleRef.current * 100));
-                                        setPrecisionOpen(false);
+                                        setMenu(null);
                                     }
                                 }}
                             />
@@ -276,6 +284,7 @@ export function CanvasZoomControlsSurface({ colorTheme, scale, onScaleChange, on
                                 </button>
                             ))}
                         </div>
+                        </>}
                     </motion.div>
                 ) : null}
             </AnimatePresence>

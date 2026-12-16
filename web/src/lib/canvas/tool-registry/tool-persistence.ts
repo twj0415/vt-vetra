@@ -46,6 +46,13 @@ function isPrefsShape(value: unknown): value is Partial<ToolbarPrefs> {
 
 /** 把旧的抓手/框选两个独立按钮偏好合并成一个开关项 */
 export function migrateToolbarPrefs(toolbar: ToolbarId, prefs: ToolbarPrefs): ToolbarPrefs {
+    if (toolbar === "selection" && prefs.order.includes("selection-align-left")) {
+        // 旧版默认隐藏的单独排列按钮已收进菜单。
+        const order = prefs.order.filter((id) => !id.startsWith("selection-arrange-") && !id.startsWith("selection-create-")
+            && !id.startsWith("selection-align-") && !id.startsWith("selection-distribute-"));
+        const hidden = prefs.hidden.filter((id) => !id.startsWith("selection-arrange-") && id !== "selection-create-reference-group");
+        return { order, hidden };
+    }
     if (toolbar !== "main") return prefs;
     const legacyIds = new Set<string>(LEGACY_CANVAS_MODE_TOOL_IDS);
     const hasLegacy = prefs.order.some((id) => legacyIds.has(id)) || prefs.hidden.some((id) => legacyIds.has(id));

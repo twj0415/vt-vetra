@@ -2,12 +2,13 @@ import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "rea
 import { FileDown } from "lucide-react";
 import { ASSISTANT_ATTACHMENT_LIMIT, type AssistantAttachmentFileType } from "@/lib/assistant-attachment-files";
 
-export function CreationFileDropZone({ children, className, disabled, fileTypes, remaining, onFiles }: {
+export function CreationFileDropZone({ children, className, disabled, fileTypes, remaining, limit = ASSISTANT_ATTACHMENT_LIMIT, onFiles }: {
     children: ReactNode;
     className: string;
     disabled: boolean;
     fileTypes: readonly AssistantAttachmentFileType[];
     remaining: number;
+    limit?: number;
     onFiles: (files: File[]) => void;
 }) {
     const [dragging, setDragging] = useState(false);
@@ -55,7 +56,7 @@ export function CreationFileDropZone({ children, className, disabled, fileTypes,
                 <span className="creation-file-drop-icon"><FileDown size={48} strokeWidth={1.5} aria-hidden /></span>
                 <h2>{!remaining ? "附件数量已达上限" : !fileTypes.length ? "当前模型不支持参考文件" : "在此处拖放文件"}</h2>
                 <p>{!remaining ? "请先移除附件，再添加文件" : !fileTypes.length ? "请切换支持参考素材的模型" : "松开以添加参考素材"}</p>
-                <p>每条消息最多 {ASSISTANT_ATTACHMENT_LIMIT} 个附件 · 还可添加 {remaining} 个</p>
+                <p>每条消息最多 {limit} 个附件 · 还可添加 {remaining} 个</p>
                 {fileTypes.length ? <ul aria-label="支持的文件格式">{fileTypes.map(type => <li key={type.kind}><strong>{type.label}</strong><span>{type.extensions.join("、")}</span></li>)}</ul> : null}
                 <p className="creation-file-drop-note">{fileTypes.some(type => type.kind === "file") ? "文本文件需使用 UTF-8 编码；暂不支持 PDF、Word、Excel、PPT。" : "仅支持当前模式和模型可用的参考素材。"}<br />不支持的文件会自动跳过并提示。</p>
             </div>

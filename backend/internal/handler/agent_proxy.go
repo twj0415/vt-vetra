@@ -24,6 +24,7 @@ import (
 	"infinite-canvas/backend/internal/assistant"
 	"infinite-canvas/backend/internal/assistantruntime"
 	"infinite-canvas/backend/internal/assistantturns"
+	"infinite-canvas/backend/internal/canvas"
 	"infinite-canvas/backend/internal/contextcontract"
 	"infinite-canvas/backend/internal/skills"
 	httptransport "infinite-canvas/backend/internal/transport/http"
@@ -583,6 +584,7 @@ func RegisterAgentProxyRoutes(r gin.IRouter, svc *app.Service, clients *agentops
 			CanvasID        string                    `json:"canvasId"`
 			Message         string                    `json:"message"`
 			SelectedNodeIDs []string                  `json:"selectedNodeIds"`
+			CanvasView      *canvas.CanvasView        `json:"canvasView"`
 			SessionID       string                    `json:"sessionId"`
 			References      []assistantReference      `json:"references"`
 			Attachments     []app.AssistantAttachment `json:"attachments"`
@@ -664,7 +666,11 @@ func RegisterAgentProxyRoutes(r gin.IRouter, svc *app.Service, clients *agentops
 				return
 			}
 			for key, value := range preferences.Options {
-				if !contextcontract.IsAllowedOption(key) || len(value) > 256 {
+				limit := 256
+				if key == "generationParameters" {
+					limit = 8192
+				}
+				if !contextcontract.IsAllowedOption(key) || len(value) > limit {
 					fail(c, http.StatusBadRequest, app.BadAuthRequest("原生成参数无效"))
 					return
 				}
@@ -674,7 +680,7 @@ func RegisterAgentProxyRoutes(r gin.IRouter, svc *app.Service, clients *agentops
 			fail(c, http.StatusBadRequest, app.BadAuthRequest("助手权限无效"))
 			return
 		}
-		canonicalAttachments, attachmentErr := svc.CanonicalAssistantAttachments(c.GetString("agentUserId"), payload.CanvasID, payload.Attachments)
+		canonicalAttachments, attachmentErr := svc.CanonicalGenerationAttachments(c.GetString("agentUserId"), payload.CanvasID, payload.Attachments, payload.GenerationPreparation)
 		if attachmentErr != nil {
 			failService(c, attachmentErr)
 			return
@@ -687,31 +693,19 @@ func RegisterAgentProxyRoutes(r gin.IRouter, svc *app.Service, clients *agentops
 		}
 		// 额外素材/画布引用必须由界面明确请求：这里校验归属，校验不过就整轮拒绝，
 		// 不把「模型说可以读」当成授权。
-		references, refErr := normalizeAssistantReferences(svc, c.GetString("agentUserId"), payload.References)
+		references, refErr := normalizeGenerationReferences(svc, c.GetString("agentUserId"), payload.References, contextcontract.ReferenceLimit(payload.GenerationPreparation))
 		if refErr != nil {
 			writeFailure(c, http.StatusBadRequest, http.StatusBadRequest, "assistant_reference_invalid", "引用素材无法使用，请重新选择素材")
 			return
 		}
-		// 选中对象必须真的属于该画布，否则拒绝（不能借选中绕过 scope）。
-		if len(payload.SelectedNodeIDs) > 0 {
-			var canvasDoc struct {
-				Nodes []struct {
-					ID string `json:"id"`
-				} `json:"nodes"`
-			}
-			if err := json.Unmarshal(canvasRaw, &canvasDoc); err != nil {
-				fail(c, http.StatusInternalServerError, app.BadAuthRequest("画布内容无法解析"))
+		var labels []assistantReferenceLabel
+		if scope.Kind == "canvas" {
+			// 校验选中对象归属时，一并记录消息显示名。
+			var labelErr error
+			labels, labelErr = assistantReferenceLabels(canvasRaw, payload.SelectedNodeIDs, references, payload.Message)
+			if labelErr != nil {
+				failService(c, labelErr)
 				return
-			}
-			owned := make(map[string]bool, len(canvasDoc.Nodes))
-			for _, node := range canvasDoc.Nodes {
-				owned[node.ID] = true
-			}
-			for _, id := range payload.SelectedNodeIDs {
-				if !owned[id] {
-					fail(c, http.StatusBadRequest, app.BadAuthRequest("选中的对象不属于当前画布: "+id))
-					return
-				}
 			}
 		}
 		// 轮前快照在转发之前就落盘：宿主没有画布持久化通道，这个前提只能由后端建立，
@@ -815,8 +809,14 @@ func RegisterAgentProxyRoutes(r gin.IRouter, svc *app.Service, clients *agentops
 			"generationPreparation": payload.GenerationPreparation,
 			"questionAnswer":        payload.QuestionAnswer,
 		}
+		if scope.Kind == "canvas" && payload.CanvasView.Valid() {
+			trusted["canvasView"] = payload.CanvasView
+		}
 		if len(references) > 0 {
 			trusted["references"] = references
+		}
+		if len(labels) > 0 {
+			trusted["referenceLabels"] = labels
 		}
 		if payload.ClientRequestID != "" {
 			trusted["clientRequestId"] = payload.ClientRequestID
@@ -911,6 +911,11 @@ func RegisterAgentProxyRoutes(r gin.IRouter, svc *app.Service, clients *agentops
 			trusted["creationModelCapabilities"] = capabilities
 		}
 		forwarded, err := json.Marshal(trusted)
+		// 仅用于历史展示的名称快照不能挤占大批量选中对象的请求空间。
+		if len(forwarded) > agentHostMaxBody && len(labels) > 0 {
+			delete(trusted, "referenceLabels")
+			forwarded, err = json.Marshal(trusted)
+		}
 		if err != nil {
 			rejectBeforeHost()
 			fail(c, http.StatusBadRequest, app.BadAuthRequest("请求体不是合法 JSON"))
@@ -1081,7 +1086,7 @@ func RegisterAgentProxyRoutes(r gin.IRouter, svc *app.Service, clients *agentops
 			fail(c, http.StatusBadRequest, app.BadAuthRequest("sessionId 与 message 必填，补充消息不能超过 20000 字节"))
 			return
 		}
-		scope, _, runtimeKey, allowed := requireOwnedScope(c, payload.CanvasID, payload.Scope)
+		scope, canvasRaw, runtimeKey, allowed := requireOwnedScope(c, payload.CanvasID, payload.Scope)
 		if !allowed {
 			return
 		}
@@ -1116,6 +1121,19 @@ func RegisterAgentProxyRoutes(r gin.IRouter, svc *app.Service, clients *agentops
 				if ref.Kind != "asset" {
 					fail(c, http.StatusBadRequest, app.BadAuthRequest("创作补充消息不能引用其他画布"))
 					return
+				}
+			}
+		}
+		if scope.Kind == "canvas" {
+			labels, err := assistantReferenceLabels(canvasRaw, nil, refs, payload.Message)
+			if err != nil {
+				failService(c, err)
+				return
+			}
+			if len(labels) > 0 {
+				fields["referenceLabels"], _ = json.Marshal(labels)
+				if enriched, err := json.Marshal(fields); err == nil && len(enriched) <= agentHostMaxBody {
+					body = enriched
 				}
 			}
 		}

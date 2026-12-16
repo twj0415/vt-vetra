@@ -8,6 +8,8 @@ import { buildCanvasMediaDownloadFileName, canDownloadCanvasNodeMedia } from "@/
 import { ownedResourceIdFromMediaRef } from "@/services/api/resources";
 import { downloadOwnedOrBrowserMedia, downloadOwnedOrBrowserMediaBatch, reportOwnedMediaSave } from "@/services/desktop-media-save";
 import { writeCanvasNodePrompt } from "@/lib/canvas/canvas-node-prompt";
+import { compileCharacterReferencePrompt } from "@/lib/canvas/canvas-character-reference";
+import { canSaveCanvasNodeAsset, isManualCanvasCharacterCard } from "@/lib/canvas/canvas-node-semantics";
 import { applyBatchPrimaryImage, applyNodeConfigPatch } from "@/lib/canvas/canvas-project-domain";
 import { resetGenerationTaskMetadata } from "@/lib/canvas/canvas-project-generation";
 import { CONTENT_MODERATION_ERROR_CODE, isContentModerationError } from "@/lib/generation-error";
@@ -51,6 +53,7 @@ export function useCanvasNodeEditor({
     const { lifetime, mountedRef } = useCanvasOwnerLifetime(canvasId);
     const [collapsingBatchIds, setCollapsingBatchIds] = useState<Set<string>>(new Set());
     const [openingBatchIds, setOpeningBatchIds] = useState<Set<string>>(new Set());
+    const [savingSelection, setSavingSelection] = useState(false);
     const batchMotionTimers = useRef(new Map<string, number>());
     useEffect(() => () => {
         batchMotionTimers.current.forEach((timer) => window.clearTimeout(timer));
@@ -68,7 +71,7 @@ export function useCanvasNodeEditor({
                 // 否则每次图片重新加载都会把用户拉过的尺寸改回去。
                 const resized = { ...node, width, height, position: nextPosition, metadata: { ...node.metadata, manualSize: true } };
                 if (!isFrameNode(node) || node.metadata?.frame?.collapsed) return resized;
-                return { ...resized, metadata: { ...resized.metadata, frame: { collapsed: false, expandedWidth: width, expandedHeight: height } } };
+                return { ...resized, metadata: { ...resized.metadata, frame: { ...node.metadata?.frame, collapsed: false, expandedWidth: width, expandedHeight: height } } };
             });
             return changed ? next : current;
         });
@@ -84,9 +87,14 @@ export function useCanvasNodeEditor({
                 if (node.id !== nodeId) return node;
                 const frameState = node.metadata?.frame;
                 const folder = isCanvasFolderNode(node);
-                return collapsed
-                    ? { ...node, width: frameState?.expandedWidth || NODE_DEFAULT_SIZE[CanvasNodeType.Frame].width, height: frameState?.expandedHeight || NODE_DEFAULT_SIZE[CanvasNodeType.Frame].height, metadata: { ...node.metadata, frame: { collapsed: false, expandedWidth: frameState?.expandedWidth || NODE_DEFAULT_SIZE[CanvasNodeType.Frame].width, expandedHeight: frameState?.expandedHeight || NODE_DEFAULT_SIZE[CanvasNodeType.Frame].height } } }
-                    : { ...node, width: folder ? FOLDER_COLLAPSED_WIDTH : FRAME_COLLAPSED_WIDTH, height: folder ? FOLDER_COLLAPSED_HEIGHT : FRAME_COLLAPSED_HEIGHT, metadata: { ...node.metadata, frame: { collapsed: true, expandedWidth: node.width, expandedHeight: node.height } } };
+                const expandedWidth = collapsed ? frameState?.expandedWidth || NODE_DEFAULT_SIZE[CanvasNodeType.Frame].width : node.width;
+                const expandedHeight = collapsed ? frameState?.expandedHeight || NODE_DEFAULT_SIZE[CanvasNodeType.Frame].height : node.height;
+                return {
+                    ...node,
+                    width: collapsed ? expandedWidth : folder ? FOLDER_COLLAPSED_WIDTH : FRAME_COLLAPSED_WIDTH,
+                    height: collapsed ? expandedHeight : folder ? FOLDER_COLLAPSED_HEIGHT : FRAME_COLLAPSED_HEIGHT,
+                    metadata: { ...node.metadata, frame: { ...frameState, collapsed: !collapsed, expandedWidth, expandedHeight } },
+                };
             }),
         );
         setSelectedNodeIds(new Set([nodeId]));
@@ -97,7 +105,11 @@ export function useCanvasNodeEditor({
     }, [nodesRef, setDialogNodeId, setHoveredNodeId, setNodes, setSelectedConnectionId, setSelectedNodeIds, setToolbarNodeId]);
 
     const handleNodeTitleChange = useCallback((nodeId: string, title: string) => {
-        setNodes((current) => current.map((node) => (node.id === nodeId ? { ...node, title } : node)));
+        setNodes((current) => current.map((node) => {
+            if (node.id !== nodeId) return node;
+            if (!isManualCanvasCharacterCard(node)) return { ...node, title };
+            return { ...node, title, metadata: { ...node.metadata, content: compileCharacterReferencePrompt(title, node.metadata?.characterDefinition || {}) } };
+        }));
     }, [setNodes]);
 
     const handleFolderStyleChange = useCallback((nodeId: string, style: CanvasFolderStyle) => {
@@ -130,7 +142,15 @@ export function useCanvasNodeEditor({
     }, [setNodes]);
 
     const handleNodeContentChange = useCallback((nodeId: string, content: string) => {
-        setNodes((current) => current.map((node) => (node.id === nodeId ? { ...node, metadata: { ...node.metadata, content, richText: undefined } } : node)));
+        setNodes(current => current.map(node => {
+            if (node.id !== nodeId) return node;
+            const metadata = { ...node.metadata, content, richText: undefined };
+            // 助手创建的文档可能把同一份原文同时写入 prompt 和 content。
+            if (node.type === CanvasNodeType.Markdown && metadata.prompt !== undefined && metadata.prompt === node.metadata?.content) {
+                metadata.prompt = content;
+            }
+            return { ...node, metadata };
+        }));
     }, [setNodes]);
 
     const toggleBatchExpanded = useCallback((nodeId: string) => {
@@ -223,7 +243,7 @@ export function useCanvasNodeEditor({
         });
         if (!patch.assetCategory) return;
         const node = nodesRef.current.find((item) => item.id === nodeId);
-        if (!node?.metadata?.content?.trim()) return;
+        if (!node || !canSaveCanvasNodeAsset(node)) return;
         const updatedNode = applyNodeConfigPatch(node, patch);
         void persistOwnedEditorNode(updatedNode, patch.assetCategory).then(({ guard, result }) => {
             if (!guard.alive()) return;
@@ -271,8 +291,7 @@ export function useCanvasNodeEditor({
     }, [canvasTitle, message]);
 
     const saveNodeAsset = useCallback(async (node: CanvasNodeData) => {
-        if (node.type !== CanvasNodeType.Text && node.type !== CanvasNodeType.Image && node.type !== CanvasNodeType.Video && node.type !== CanvasNodeType.Audio) return message.error("当前节点类型不能保存为素材");
-        if (!node.metadata?.content?.trim()) return message.error("当前节点没有可保存的内容");
+        if (!canSaveCanvasNodeAsset(node)) return message.error("当前节点没有可保存的内容");
         const { guard, result } = await persistOwnedEditorNode(node);
         if (!guard.alive()) return;
         if (result.applied) {
@@ -283,6 +302,31 @@ export function useCanvasNodeEditor({
         if (result.error === undefined) return;
         message.error(getErrorMessage(result.error, "素材保存失败"));
     }, [message, persistOwnedEditorNode]);
+
+    const saveSelectionAssets = useCallback(async (selection: CanvasNodeData[]) => {
+        if (savingSelection) return;
+        const targets = selection.filter(canSaveCanvasNodeAsset);
+        if (!targets.length) return;
+        setSavingSelection(true);
+        let saved = 0;
+        let local = 0;
+        try {
+            for (const target of targets) {
+                const node = nodesRef.current.find((item) => item.id === target.id);
+                if (!node || node.metadata?.content !== target.metadata?.content || node.metadata?.storageKey !== target.metadata?.storageKey || !canSaveCanvasNodeAsset(node)) continue;
+                const { guard, result } = await persistOwnedEditorNode(node);
+                if (!guard.alive()) return;
+                if (result.applied && result.confirmed) saved++;
+                else if (result.applied) local++;
+            }
+            const failed = targets.length - saved - local;
+            const notes = [`已保存 ${saved} 项`, local && `${local} 项仅保存在本机`, failed && `${failed} 项未保存`,
+                targets.length < selection.length && `跳过 ${selection.length - targets.length} 项无可保存内容的节点`].filter(Boolean);
+            message.open({ type: failed || local ? "warning" : "success", content: notes.join("，") });
+        } finally {
+            if (mountedRef.current) setSavingSelection(false);
+        }
+    }, [message, mountedRef, nodesRef, persistOwnedEditorNode, savingSelection]);
 
     const handleFontSizeChange = useCallback((nodeId: string, fontSize: number) => {
         setNodes((current) => current.map((node) => (node.id === nodeId ? { ...node, metadata: { ...node.metadata, fontSize } } : node)));
@@ -302,6 +346,8 @@ export function useCanvasNodeEditor({
         handleNodeTitleChange,
         openingBatchIds,
         saveNodeAsset,
+        saveSelectionAssets,
+        savingSelection,
         setBatchPrimary,
         toggleBatchExpanded,
         toggleFrameCollapsed,

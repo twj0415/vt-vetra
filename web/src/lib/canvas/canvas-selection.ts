@@ -37,6 +37,18 @@ export type CanvasSelectionSpatialIndexCache = {
     get: (nodes: CanvasNodeData[]) => CanvasSpatialIndex<CanvasNodeData>;
 };
 
+export function buildVisibleNodeIndex(nodes: CanvasNodeData[]) {
+    const nodeById = new Map(nodes.map((node) => [node.id, node]));
+    const visible = nodes.filter((node) => {
+        const rootId = node.metadata?.batchRootId;
+        const root = rootId ? nodeById.get(rootId) : undefined;
+        if (root && !root.metadata?.imageBatchExpanded) return false;
+        const parent = node.parentId ? nodeById.get(node.parentId) : undefined;
+        return !parent?.metadata?.frame?.collapsed;
+    });
+    return buildCanvasSpatialIndex(visible.map((node) => ({ id: node.id, bounds: canvasNodeBounds(node), value: node })));
+}
+
 /** Reuses the selectable-node index until the immutable node array changes. */
 export function createCanvasSelectionSpatialIndexCache(): CanvasSelectionSpatialIndexCache {
     let source: CanvasNodeData[] | null = null;
@@ -45,15 +57,7 @@ export function createCanvasSelectionSpatialIndexCache(): CanvasSelectionSpatial
     return {
         get(nodes) {
             if (source === nodes) return index;
-            const nodeById = new Map(nodes.map((node) => [node.id, node]));
-            const selectable = nodes.filter((node) => {
-                const rootId = node.metadata?.batchRootId;
-                const root = rootId ? nodeById.get(rootId) : undefined;
-                if (root && !root.metadata?.imageBatchExpanded) return false;
-                const parent = node.parentId ? nodeById.get(node.parentId) : undefined;
-                return !parent?.metadata?.frame?.collapsed;
-            });
-            index = buildCanvasSpatialIndex(selectable.map((node) => ({ id: node.id, bounds: canvasNodeBounds(node), value: node })));
+            index = buildVisibleNodeIndex(nodes);
             source = nodes;
             return index;
         },

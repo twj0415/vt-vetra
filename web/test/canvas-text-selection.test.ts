@@ -18,7 +18,7 @@ describe("text node selection (#429)", () => {
         expect(chrome).toContain("canOpenCanvasNodePromptPanel(node)");
         expect(chrome).toContain("dialogNodeId: null");
         const hook = readFileSync(new URL("../src/pages/canvas/use-canvas-pointer-chrome.ts", import.meta.url), "utf8");
-        expect(hook).toContain("setDialogNodeId(chrome.dialogNodeId)");
+        expect(hook).toContain("current === nodeId ? current : chrome.dialogNodeId");
         expect(hook).toContain("if (chrome.toolbarNodeId) setToolbarNodeId(chrome.toolbarNodeId)");
     });
 

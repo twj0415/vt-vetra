@@ -5,8 +5,9 @@ and desktop frontend builds generate `BUNDLED-JS-LICENSES.md` from the JavaScrip
 packages included in each build. The Windows package also includes
 `vetra-dependencies.json` for the Rust, Go, Node, assistant, and media runtimes.
 
-Vetra's MIT license covers Vetra-authored material and inherited MIT-licensed
-material. Each component below remains subject to its own license.
+The [Vetra Personal Use License](LICENSE) covers Vetra's original material
+as specified there. Prior MIT grants remain in effect. Each component below
+remains subject to its own license. See [NOTICE](NOTICE) for upstream sources.
 
 ## Frontend runtime dependencies
 
@@ -34,9 +35,8 @@ scripts for the shipped WASM core. Builds that bundle this core must preserve th
 the GPL source-distribution requirements.
 The Windows payload includes the GPL v2 text at
 `third-party-licenses/FFmpeg-WASM-GPL-2.0.txt`.
-The root MIT license and the component's GPL terms apply to their respective
-code. The desktop release guide lists the notices and corresponding source
-that accompany a binary release.
+The GPL governs the FFmpeg.wasm core. The desktop release guide lists the
+notices and corresponding source that accompany a binary release.
 
 ## Image layer PSD export
 
@@ -116,11 +116,11 @@ runtime manifest identifies the archive by SHA-256.
 
 ## Images and demonstration media
 
-Vetra logos, folder covers, lighting thumbnails, and short-drama style
-thumbnails in `web/public` are project-maintained interface assets distributed
-with Vetra under the repository MIT license.
+Vetra maintains the README wordmark and the logos, folder covers, lighting
+thumbnails, and short-drama style thumbnails in `web/public`. See [LICENSE](LICENSE)
+for the terms covering Vetra's own assets, including prior MIT grants.
 
-The website demo and README desktop screenshot use Vincent van Gogh's *Wheat
+The website demo and quick start guides use Vincent van Gogh's *Wheat
 Field with Cypresses*, object 436535 in The Met's Open Access collection, under
 CC0. The website includes the accompanying credits at `demo-assets/CREDITS.md`
 and the GitHub and New API icon notice at `assets/brand-icons-LICENSE.txt`.

@@ -1,6 +1,6 @@
 // 助手面板里所有用户可见文案的唯一来源：机器可读原因、操作名和改动摘要都在这里
 // 翻译成用户语。组件只负责排版，不自己拼文案，避免同一种状态在两处写出两句话。
-import type { AgentLifecycleEvent, AgentToolCall, AssistantCompactionReport, AssistantGenerationProposal, AssistantTurnChange, AssistantUndoFailure } from "@/services/api/agent-assistant";
+import type { AgentLifecycleEvent, AgentToolCall, AssistantCompactionReport, AssistantGenerationProposal, AssistantTurn, AssistantTurnChange, AssistantUndoFailure } from "@/services/api/agent-assistant";
 import { seedancePortraitLabel } from "@/lib/seedance-portrait";
 import { assistantActivityLabel } from "@/lib/assistant-activity-copy";
 import { assistantFailureResolved, assistantToolTarget } from "@/lib/assistant-tool-resolution";
@@ -14,9 +14,14 @@ export function assistantChangeSummary(change: AssistantTurnChange | null | unde
     const parts: string[] = [];
     const changes = change.canvasChanges?.length ? change.canvasChanges : [change];
     const canvasCount = new Set(change.canvasChanges?.map(item => item.canvasId)).size;
-    const created = changes.reduce((total, item) => total + (item.createdNodeIds?.length ?? 0), 0);
-    const updated = changes.reduce((total, item) => total + (item.updatedNodeIds?.length ?? 0), 0);
-    const deleted = changes.reduce((total, item) => total + (item.deletedNodeIds?.length ?? 0), 0);
+    let created = 0, updated = 0, deleted = 0;
+    for (const item of changes) {
+        const added = new Set(item.createdNodeIds);
+        const removed = new Set(item.deletedNodeIds);
+        for (const id of added) if (!removed.has(id)) created++;
+        for (const id of removed) if (!added.has(id)) deleted++;
+        for (const id of new Set(item.updatedNodeIds)) if (!added.has(id) && !removed.has(id)) updated++;
+    }
     const edges = changes.reduce((total, item) => total + (item.createdEdgeIds?.length ?? 0), 0);
     const deletedEdges = changes.reduce((total, item) => total + (item.deletedEdgeIds?.length ?? 0), 0);
     if (canvasCount > 1) parts.push(`修改了 ${canvasCount} 个画布`);
@@ -27,18 +32,19 @@ export function assistantChangeSummary(change: AssistantTurnChange | null | unde
     if (deletedEdges > 0) parts.push(`删除 ${deletedEdges} 条线`);
     if (changes.some(item => item.timelineUpdated)) parts.push("修改时间线");
     if (changes.some(item => item.documentUpdated)) parts.push("修改画布内容");
-    if (canvasCount === 1 && !parts.length) parts.push("修改画布内容");
+    const transientNodes = change.revisionAfter > change.revisionBefore && change.createdNodeIds?.length && change.deletedNodeIds?.length;
+    if (!parts.length && (canvasCount === 1 || transientNodes)) parts.push("修改画布内容");
     if (!parts.length) return null;
     return `${canvasCount > 1 ? "" : "已"}${parts.join("，")}`;
 }
 
-/** 改动卡片要定位的对象：新建的和被改过的都算。 */
-export function assistantChangedNodeIds(change: AssistantTurnChange | null | undefined): string[] {
+export function assistantChangedNodeIds(change: AssistantTurnChange | null | undefined, createdOnly = false): string[] {
     if (!change) return [];
-    const ids = new Set<string>();
-    const deleted = new Set(change.deletedNodeIds || []);
-    for (const id of change.createdNodeIds || []) if (!deleted.has(id)) ids.add(id);
-    for (const id of change.updatedNodeIds || []) if (!deleted.has(id)) ids.add(id);
+    const ids = new Set(change.createdNodeIds);
+    if (!createdOnly) {
+        for (const id of change.updatedNodeIds ?? []) ids.add(id);
+    }
+    for (const id of change.deletedNodeIds ?? []) ids.delete(id);
     return [...ids];
 }
 
@@ -104,6 +110,20 @@ export function assistantCompactionNote(report: AssistantCompactionReport | null
 }
 
 export const ASSISTANT_CONTINUE_PROMPT = "继续完成上一条要求。先检查当前画布和已经完成的操作，保留已有结果；不要重复创建节点或重新提交已开始的生成任务。";
+
+export function assistantContinuation(turn: AssistantTurn) {
+    const supplements = turn.supplementInputs || [];
+    const messages = [turn.userText, ...supplements.map(item => item.message)].filter(Boolean);
+    const original = messages.join("\n").replace(ASSISTANT_CONTINUE_PROMPT, "").trim();
+    const attachments = [...(turn.attachments || []), ...supplements.flatMap(item => item.attachments || [])];
+    const skills = [...(turn.skills || []), ...supplements.flatMap(item => item.skills || [])];
+    return {
+        text: [ASSISTANT_CONTINUE_PROMPT, original].filter(Boolean).join("\n"),
+        attachments: attachments.filter((item, i) => attachments.findIndex(other => other.resourceId === item.resourceId && other.assetId === item.assetId && other.nodeId === item.nodeId && other.start === item.start && other.end === item.end && other.purpose === item.purpose) === i),
+        skills: skills.filter((item, i) => skills.findIndex(other => other.skillId === item.skillId) === i),
+        selectedNodeIds: [...(turn.selectedNodeIds || [])],
+    };
+}
 export const ASSISTANT_UNDONE_INCOMPLETE_TEXT = "这一轮未完成，已经产生的画布改动已撤销。";
 
 const REASONING_TAG_PREFIXES = ["</thinking>", "<thinking>", "</think>", "<think>"];
@@ -148,6 +168,32 @@ export function assistantVisibleReply(text: string): string {
     return output.trim();
 }
 
+/** 仅把工具前公开的短进度说明归入时间线。保留长文、作品和工具之后的正文。 */
+export function canvasReplyContent(turn: Pick<AssistantTurn, "reply" | "contentParts">) {
+    const stageNotes = new Map<string, string>();
+    const parts = turn.contentParts ?? [];
+    const lastTool = parts.findLastIndex(part => part.type === "tool");
+    const answers: string[] = [];
+    parts.forEach((part, index) => {
+        if (part.type !== "text") return;
+        const text = assistantVisibleReply(part.text);
+        if (!text) return;
+        if (index < lastTool && text.length <= 140 && !text.includes("\n") && /^(?:我(?:会|将|先|来|正在)|接下来|正在|现在先|先看|先查|先确认)/u.test(text)) {
+            stageNotes.set(part.id, text);
+        } else {
+            answers.push(text);
+        }
+    });
+    const fallback = assistantVisibleReply(turn.reply);
+    const reply = answers.length ? answers.join("\n\n") : [...stageNotes.values()].includes(fallback) ? "" : fallback;
+    return { stageNotes, reply };
+}
+
+const canvasWritesWithoutTarget = new Set([
+    "canvasnodescreate", "canvasnodecreate", "canvasdocumentscreate", "canvasstoryboardgroupcreate", "canvasnodebindasset", "canvasnodeconfigure",
+    "canvasnodedelete", "canvasedgedelete", "canvastaskbind", "canvasdocumentcommit",
+]);
+
 /**
  * 这一轮里最后仍没做成的事：失败后又重试成功的步骤不再提示，
  * 同类失败合并成一句，避免把助手的中间重试当成错误摆给用户。
@@ -156,10 +202,16 @@ export function assistantVisibleReply(text: string): string {
 export function assistantUnresolvedFailures(calls: AgentToolCall[] | undefined): string[] {
     const list = calls || [];
     const counts = new Map<string, number>();
+    const seen = new Set<string>();
     list.forEach((call, index) => {
-        if (!call.isError || !assistantToolTarget(call) || assistantFailureResolved(list, index)) return;
+        if (!call.isError || assistantFailureResolved(list, index)) return;
+        const operation = call.tool.replace(/[._-]/g, "").toLowerCase();
+        const target = assistantToolTarget(call);
+        if (!canvasWritesWithoutTarget.has(operation) && !target) return;
+        if (target && seen.has(target)) return;
+        if (target) seen.add(target);
         const mode = call.args?.mode;
-        const label = call.tool.replace("_", ".") === "media.inspect" && (mode === "audio" || mode === "video" || !mode || mode === "frames")
+        const label = operation === "mediainspect" && (mode === "audio" || mode === "video" || !mode || mode === "frames")
             ? mode === "audio" ? "有音频片段听取未完成" : mode === "video" ? "有视频片段查看未完成" : "有素材的画面查看未完成"
             : assistantActivityLabel(call.tool, "failed");
         counts.set(label, (counts.get(label) ?? 0) + 1);

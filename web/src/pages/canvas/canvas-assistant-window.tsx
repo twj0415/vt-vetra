@@ -3,7 +3,7 @@ import { PanelRight, PanelsTopLeft } from "lucide-react";
 import { useCallback, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { AppDrawer } from "@/components/ui/product/app-drawer";
 import { darkCanvasWorkbenchColors } from "@/lib/canvas-theme";
-import { clampAssistantWindow, resizeAssistantWindow, type AssistantWindowBounds, type AssistantWindowEdge } from "@/lib/canvas/canvas-assistant-window";
+import { ASSISTANT_DEFAULT_WIDTH, clampAssistantWindow, resizeAssistantWindow, type AssistantWindowBounds, type AssistantWindowEdge } from "@/lib/canvas/canvas-assistant-window";
 import { useCanvasAssistantWindowStore } from "@/stores/canvas/use-canvas-assistant-window-store";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 import { getActiveUserScopeEpoch } from "@/lib/user-scope";
@@ -84,7 +84,7 @@ export function CanvasAssistantWindow({ open, dockable, width, onWidthChange, on
 
     if (!open) return null;
     const colors = theme === "dark" ? darkCanvasWorkbenchColors : undefined;
-    if (!dockable) return <AppDrawer flush open placement="right" title={null} closable={false} onClose={onClose} size="min(400px, 100vw)" rootClassName="canvas-assistant-drawer" aria-label={NAME}><div className="canvas-workbench-theme canvas-assistant-mobile" data-canvas-theme={theme} data-canvas-no-zoom style={colors}>{children(null)}</div></AppDrawer>;
+    if (!dockable) return <AppDrawer flush open placement="right" title={null} closable={false} onClose={onClose} size={`min(${ASSISTANT_DEFAULT_WIDTH}px, 100vw)`} rootClassName="canvas-assistant-drawer" aria-label={NAME}><div className="canvas-workbench-theme canvas-assistant-mobile" data-canvas-theme={theme} data-canvas-no-zoom style={colors}>{children(null)}</div></AppDrawer>;
 
     return <aside ref={rootRef} className={`canvas-workbench-theme canvas-assistant-sidebar${floating ? " is-floating" : " is-docked"}`} data-canvas-theme={theme} data-canvas-no-zoom data-canvas-wheel-scroll data-canvas-occluder={floating ? "" : undefined} aria-label={NAME} style={{ ...colors, ...(floating ? { left: rect.x, top: rect.y, width: rect.width, height: rect.height } : { width, flexBasis: width }) }}>
         {children(controls, floating ? event => {

@@ -9,6 +9,7 @@ import { seedreamLayerDecompositionSupported, seedreamProtocolFamily } from "@/l
 import { defaultProtocolForCapability, defaultProtocolForModel, inferProtocolCapabilityFromModel, modelProtocolCapability, normalizeModelProtocol, usesOpenAICompatibleProtocolDefault, type ModelProtocol } from "@/lib/model-protocols";
 import { normalizeVideoBoolean, normalizeVideoDuration, normalizeVideoResolution } from "@/lib/video-generation-options";
 import { imageGenerationEnabled, imageLayerDecompositionEnabled, upgradeGPTImageCapability, workflowFieldRole, workflowFieldSafeToOverride, workflowVideoFieldsFromJson, type ModelCapabilityConfig } from "@/lib/model-capabilities";
+import type { CatalogLimits } from "@/lib/channel-model-catalog";
 import { useUserStore } from "@/stores/use-user-store";
 import type { CapabilitySpec } from "@/services/api/logical-models";
 import { seedancePortraitLabel, seedancePortraitModel, type VideoPriceQuote } from "@/lib/seedance-portrait";
@@ -381,6 +382,8 @@ export type ModelChannel = {
         referenceMediaTransport?: ReferenceMediaTransport;
         authType?: string;
         capabilityConfig?: ModelCapabilityConfig;
+        capabilityBaseline?: ModelCapabilityConfig;
+        catalogLimits?: CatalogLimits;
         videoCapabilitiesVersion?: string;
         videoPricing?: VideoPriceQuote | null;
         logicalModelId?: string;
@@ -417,6 +420,7 @@ export type AiConfig = {
     videoSeconds: string;
     vquality: string;
     videoGenerateAudio: string;
+    generationParameters?: string;
     videoWatermark: string;
     videoArkPrivateAssetUpload: string;
     systemPrompt: string;

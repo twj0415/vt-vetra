@@ -430,6 +430,9 @@ test("expanded modal allows pointer selection of references and image/video para
         expect(await settings.evaluate((element) => Number(getComputedStyle(element).zIndex))).toBeGreaterThan(layer);
         await settings.getByRole("button", { name: "9:16", exact: true }).click();
         expect(await page.locator("#parameter-update").textContent()).toBe("image:size:1024x1824");
+        await page.keyboard.press("Escape");
+        await settings.waitFor({ state: "hidden" });
+        expect(await dialog.isVisible()).toBe(true);
 
         await dialog.locator('[data-testid="video-settings"] button').click();
         await settings.waitFor({ state: "visible" });

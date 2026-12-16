@@ -27,8 +27,8 @@ describe("vetra freeform canvas empty state", () => {
         const markup = renderToStaticMarkup(<CanvasNodeContent node={node} theme={canvasThemes.dark} isEditingContent={false} textareaRef={createRef<HTMLTextAreaElement>()} isBatchRoot={false} batchCount={0} batchExpanded={false} batchOpening={false} batchRecovering={false} onContentChange={() => {}} onStopEditing={() => {}} mentionReferences={[]} />);
         for (const label of ["自己编写内容", "文生视频", "图片反推提示词", "文字生音乐"]) expect(markup).not.toContain(label);
         for (const label of ["GVLM 3.1", "GVLM3.1", "6 积分", "6积分"]) expect(markup).not.toContain(label);
-        expect(markup).toContain("canvas-node-empty-text-mark");
-        expect(markup).toContain("canvas-node-text-footer");
+        expect(markup).toContain("双击编辑文字");
+        expect(markup).toContain("data-canvas-browse");
         expect(markup).toContain("pointer-events-none");
         expect(markup).toContain("aria-hidden");
     });
@@ -46,15 +46,17 @@ describe("vetra freeform canvas empty state", () => {
             workspaceMode: "professional",
             isProjectLinked: false,
             handlers: {
-                onAddText: noop, onAddImage: noop, onAddVideo: noop, onAddAudio: noop,
+                onAddText: noop, onAddImage: noop, onAddVideo: noop, onAddAudio: noop, onAddCharacter: noop,
                 onAddFolder: noop, onAddDrawing: noop, onAddWorkflow: noop, onAddExtensionNode: noop,
                 onChooseStyle: noop, onUpload: noop, onOpenMyAssets: noop, onOpenProjectCharacters: noop, onOpenGenerationHistory: noop,
             },
         };
         const commands = resolveAddNodeMenuCommands(context);
-        expect(commands.filter((command) => command.section === "node").slice(0, 4).map((command) => command.label)).toEqual(["文本", "图片", "视频", "音频"]);
+        expect(commands.filter((command) => command.section === "node").slice(0, 5).map((command) => command.label)).toEqual(["文本", "图片", "视频", "音频", "角色卡"]);
         const commandIds = commands.map((command) => command.id);
-        for (const type of [CanvasNodeType.MediaConversion, CanvasNodeType.Frame, CanvasNodeType.Script]) {
+        expect(commandIds).not.toContain(CanvasNodeType.Script);
+        expect(commandIds).toContain(CanvasNodeType.Markdown);
+        for (const type of [CanvasNodeType.MediaConversion, CanvasNodeType.Frame]) {
             expect(commandIds).not.toContain(type);
         }
     });

@@ -2,10 +2,60 @@ import { describe, expect, test } from "bun:test";
 
 import { canGenerateImageInPlace, canGenerateMediaInPlace, canGenerateTextInPlace, findAvailableGenerationGroupPosition, generationFailureNodeStatus, imageGenerationGroupSize, planTextGenerationTargets } from "../src/lib/canvas/canvas-generation-layout";
 import { CanvasNodeType, type CanvasNodeData } from "../src/types/canvas";
+import { placeCanvasBatch } from "../src/lib/canvas/canvas-layout";
+import { fitNodeSize, nodeSizeFromRatio, normalizeMediaNodeSize } from "../src/lib/canvas/canvas-node-size";
+import { applyNodeConfigPatch, createCanvasNode } from "../src/lib/canvas/canvas-project-domain";
+import { imageWheelSize } from "../src/pages/canvas/use-canvas-image-wheel-resize";
 
 function node(id: string, x: number, y: number, width = 340, height = 240): CanvasNodeData {
     return { id, type: CanvasNodeType.Image, title: id, position: { x, y }, width, height };
 }
+
+describe("新建媒体的尺寸与占位", () => {
+    const center = { x: -9800, y: -10200 };
+
+    test("分辨率不改变占地，常用比例等面积，长图保持原比例", () => {
+        expect(fitNodeSize(3840, 2160)).toEqual({ width: 720, height: 405 });
+        expect(nodeSizeFromRatio("1080×1920")).toEqual({ width: 405, height: 720 });
+        expect(nodeSizeFromRatio("1:1")).toEqual({ width: 540, height: 540 });
+        expect(fitNodeSize(100, 1000)).toEqual({ width: 72, height: 720 });
+        const image = createCanvasNode(CanvasNodeType.Image, center, { size: "3:4" });
+        expect(image.width * image.height).toBeCloseTo(720 * 405);
+        expect(image.position.x + image.width / 2).toBeCloseTo(center.x);
+        const video = createCanvasNode(CanvasNodeType.Video, center, { size: "16:9", naturalWidth: 900, naturalHeight: 1600 });
+        expect(video.height).toBe(720);
+        expect(video.position.y + video.height / 2).toBe(center.y);
+        expect(imageWheelSize(video, 100).width).toBeLessThan(405);
+    });
+
+    test("空节点切换比例保留中心，重新加载保留手调尺寸与原来等比的节点", () => {
+        const image = createCanvasNode(CanvasNodeType.Image, center, { size: "9:16" });
+        const square = applyNodeConfigPatch(image, { size: "1:1" });
+        expect(square.position).toEqual({ x: center.x - 270, y: center.y - 270 });
+        const legacy = { ...image, width: 180, height: 320 };
+        expect(normalizeMediaNodeSize(legacy)).toBe(legacy);
+        expect(normalizeMediaNodeSize({ ...legacy, width: 0, height: 0 }).height).toBe(720);
+        for (const metadata of [{ manualSize: true }, { locked: true }, { freeResize: true }, { content: "saved" }]) {
+            const fixed = applyNodeConfigPatch({ ...legacy, metadata }, { size: "1:1" });
+            expect(normalizeMediaNodeSize(fixed).width).toBe(180);
+        }
+    });
+
+    test("同一宽屏视野八个横图排三列，八个竖图排四列，并避开锁定节点", () => {
+        const locked = { ...node("locked", center.x, center.y), metadata: { locked: true } };
+        for (const [size, columns] of [["16:9", 3], ["9:16", 4]] as const) {
+            const batch = Array.from({ length: 8 }, () => createCanvasNode(CanvasNodeType.Image, center, { size }));
+            placeCanvasBatch(batch, [locked], center);
+            expect(new Set(batch.map(item => item.position.x)).size).toBe(columns);
+            expect(new Set(batch.map(item => item.position.y)).size).toBe(Math.ceil(8 / columns));
+            for (const item of batch) {
+                const { x, y } = item.position;
+                expect(x + item.width <= center.x || y + item.height <= center.y || x >= center.x + locked.width || y >= center.y + locked.height).toBe(true);
+            }
+        }
+        expect(locked.position).toEqual(center);
+    });
+});
 
 describe("findAvailableGenerationGroupPosition", () => {
     test("首选位置没有占用时保持原坐标", () => {

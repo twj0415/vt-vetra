@@ -17,6 +17,13 @@ test('skills follow the current task and confirmation is reserved for meaningful
   }
 });
 
+test('canvas capability questions use built-in product facts even when the node is absent', () => {
+  for (const instruction of ['角色卡和图片哪个合适', '不搜索或加载技能', '只有问题涉及实际节点或素材时才查画布',
+    'Vetra 内置角色卡功能', '任何可编辑画布', '添加节点 → 角色卡', '引入作品角色卡', '角色引用', '可选一张参考图']) {
+    expect(SYSTEM_PROMPT).toContain(instruction);
+  }
+});
+
 test('canvas, creation and media preparation share one set of reply rules that keeps internals out of replies', () => {
   for (const prompt of [SYSTEM_PROMPT, CREATION_SYSTEM_PROMPT, GENERATION_CONTEXT_RULES]) {
     expect(prompt).toContain(REPLY_RULES);

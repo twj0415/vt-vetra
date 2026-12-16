@@ -1,6 +1,7 @@
 package plugins
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 
@@ -12,6 +13,7 @@ import (
 // protocol provider contribution. Registry metadata overlays Create/Poll
 // so host-backed dispatch paths stay out of user-facing catalog consumers.
 type ProviderCatalogItem struct {
+	ModelCapabilities map[string]json.RawMessage  `json:"modelCapabilities,omitempty"`
 	ID                string                      `json:"id"`
 	Version           string                      `json:"version"`
 	Name              string                      `json:"name"`
@@ -48,7 +50,8 @@ func (s *Service) ProviderCatalog(scope, capability string, includeUnavailable b
 				continue
 			}
 			item := ProviderCatalogItem{
-				ID: provider.ID, Version: plugin.Manifest.Version, Name: provider.Label, Vendor: plugin.Manifest.Author,
+				ModelCapabilities: provider.ModelCapabilities,
+				ID:                provider.ID, Version: plugin.Manifest.Version, Name: provider.Label, Vendor: plugin.Manifest.Author,
 				Categories: provider.Capabilities, Scopes: provider.Scopes, BaseURL: provider.BaseURL,
 				AuthType: provider.Auth.Type,
 				Enabled:  plugin.Status == StatusEnabled, UnavailableReason: plugin.Error,

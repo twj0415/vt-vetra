@@ -13,6 +13,7 @@ type PanoramaNodeContentProps = {
     node: CanvasNodeData;
     theme: CanvasTheme;
     reduceMediaEffects?: boolean;
+    expandedView?: boolean;
 };
 
 /**
@@ -32,14 +33,14 @@ type PanoramaNodeContentProps = {
  * 5. **节点内不消费滚轮**，滚轮留给画布缩放；全屏覆盖层内画布缩放不存在，
  *    才用滚轮调视场角。
  */
-export function PanoramaNodeContent({ node, theme, reduceMediaEffects }: PanoramaNodeContentProps) {
+export function PanoramaNodeContent({ node, theme, reduceMediaEffects, expandedView = false }: PanoramaNodeContentProps) {
     const upstream = useUpstreamNodes(node.id);
     const actions = useCanvasNodeActions();
     const inherited = upstream.find((item) => getNodeResourceKind(item) === "image");
     const url = node.metadata?.content || inherited?.metadata?.content || node.metadata?.panoramaConfig?.directImageUrl || "";
     const projection = node.metadata?.panoramaConfig?.projection || "spherical";
     const projectionLabel = projection === "spherical" ? "720° 球体" : "360° 环绕";
-    const [active, setActive] = useState(false);
+    const [active, setActive] = useState(expandedView);
     const [expanded, setExpanded] = useState(false);
     const [failed, setFailed] = useState(false);
     const controllerRef = useRef<PanoramaViewportController | null>(null);
@@ -47,10 +48,10 @@ export function PanoramaNodeContent({ node, theme, reduceMediaEffects }: Panoram
 
     // 上游换图后退出环视，避免旧上下文继续持有已被替换的纹理。
     useEffect(() => {
-        setActive(false);
+        setActive(expandedView);
         setExpanded(false);
         setFailed(false);
-    }, [url]);
+    }, [url, expandedView]);
 
     const rememberView = () => {
         const controller = controllerRef.current;
@@ -194,14 +195,14 @@ export function PanoramaNodeContent({ node, theme, reduceMediaEffects }: Panoram
     }
 
     return (
-        <div className="relative h-full w-full overflow-hidden" style={{ background: "#000" }}>
-            <PanoramaViewport url={url} controllerRef={controllerRef} initialView={lastViewRef.current} onError={handleViewportError} />
+        <div data-node-control className="relative h-full w-full overflow-hidden" style={{ background: "#000" }}>
+            <PanoramaViewport url={url} controllerRef={controllerRef} initialView={lastViewRef.current} allowWheelZoom={expandedView} onError={handleViewportError} />
             <PanoramaViewerToolbar
                 canCapture={Boolean(actions.addPanoramaCaptureNode)}
                 onScreenshot={handleScreenshot}
                 onQuadExport={handleQuadExport}
                 onResetView={() => controllerRef.current?.setView(0, 0)}
-                onExpand={() => { rememberView(); setExpanded(true); }}
+                onExpand={expandedView ? undefined : () => { rememberView(); setExpanded(true); }}
                 onClose={() => setActive(false)}
                 closeLabel="退出环视"
             />

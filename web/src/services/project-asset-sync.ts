@@ -1,9 +1,11 @@
-import { assetResourceId, canvasNodeResourceId, canvasNodeToAsset, declaredCanvasNodeAssetCategory, findCanvasNodeAsset, type CanvasAssetSource } from "@/lib/canvas/canvas-node-asset";
+import { assetResourceId, canvasAssetContent, canvasNodeResourceId, canvasNodeToAsset, declaredCanvasNodeAssetCategory, findCanvasNodeAsset, type CanvasAssetSource } from "@/lib/canvas/canvas-node-asset";
 import { canvasVideoAssetPreviewUrl } from "@/lib/canvas/canvas-media-preview";
+import { canSaveCanvasNodeAsset } from "@/lib/canvas/canvas-node-semantics";
 import { readImageMeta } from "@/lib/image-utils";
 import { parseAssetRecord } from "@/lib/asset-record";
 import { parseBackendGenerationResult, type BackendGenerationResult } from "@/services/api/generation-task";
 import { ApiError, http } from "@/services/api/request";
+import type { ProjectAsset } from "@/services/api/projects";
 import { resourceIdFromStorageKey } from "@/services/api/resources";
 import { getWorkspaceAsset } from "@/services/api/workspace-data";
 import { workspaceCapabilities } from "@/services/workspace-mode";
@@ -47,6 +49,27 @@ export type CanvasNodeAssetResult = {
     linkedToProject: boolean;
     confirmed: boolean;
 };
+
+/** 只有在目标库确认了相同内容和分类时才收起手动保存入口。 */
+export function canvasAssetSaveFilter(assets: Asset[], projectAssets?: readonly Pick<ProjectAsset, "id" | "category" | "storageKey" | "status">[]) {
+    const personal = new Map(assets.map(asset => [asset.id, asset]));
+    const project = projectAssets && new Map(projectAssets.map(asset => [asset.id, asset]));
+    return (node: CanvasNodeData) => {
+        if (!canSaveCanvasNodeAsset(node)) return false;
+        const asset = personal.get(node.metadata?.assetId ?? "");
+        const kind = node.type === "markdown" ? "text" : node.type;
+        if (!asset || asset.kind !== kind || asset.status !== "confirmed" || asset.remoteUploadError || !workspaceAssetHasCanonicalMediaPersist(asset)) return true;
+        const category = declaredCanvasNodeAssetCategory(node);
+        if (category && asset.category !== category) return true;
+        const linked = project?.get(asset.id);
+        if (project && (!linked || linked.status !== "confirmed" || (category && linked.category !== category))) return true;
+        if (asset.kind === "text") return asset.data.content !== canvasAssetContent(node);
+        const resourceId = canvasNodeResourceId(node);
+        if (linked?.storageKey && resourceId && resourceIdFromStorageKey(linked.storageKey) !== resourceId) return true;
+        if (resourceId) return assetResourceId(asset) !== resourceId;
+        return !node.metadata?.storageKey || !("storageKey" in asset.data) || asset.data.storageKey !== node.metadata.storageKey;
+    };
+}
 
 type MaterializedLocalAssetDependencies = {
     localWorkspace: () => boolean;

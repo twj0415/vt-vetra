@@ -1,15 +1,15 @@
 import { App, Button, Input, Spin, Tooltip } from "antd";
 import { useQueryClient } from "@tanstack/react-query";
-import { Archive, ArchiveRestore, ArrowDown, Check, CircleAlert, LoaderCircle, Pencil, RefreshCw, Sparkles, Trash2, Undo2, X } from "lucide-react";
+import { Archive, ArchiveRestore, ArrowDown, Check, LoaderCircle, Pencil, RefreshCw, Sparkles, Trash2, Undo2, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { AssistantComposer } from "@/components/assistant/assistant-composer";
 import { CreationChatHeader } from "@/components/creation/creation-chat-header";
-import { AssistantStatusBanner } from "@/components/assistant/assistant-status-banner";
-import { ASSISTANT_ATTACHMENT_LIMIT, assistantAttachmentFileAccept } from "@/lib/assistant-attachment-files";
+import { hostStatusBanner, type AssistantNotice } from "@/components/assistant/assistant-status-banner";
+import { ASSISTANT_ATTACHMENT_LIMIT, ASSISTANT_ATTACHMENT_LIMIT_TEXT, assistantAttachmentFileAccept } from "@/lib/assistant-attachment-files";
 import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
 import { CreationFileDropZone } from "./creation-file-drop-zone";
-import { creationUploadTypes } from "./creation-upload";
+import { creationAttachmentLimit, creationUploadTypes } from "./creation-upload";
 import { AIMessageMarkdown } from "@/components/ai/ai-message-markdown";
 import { AppDrawer } from "@/components/ui/product/app-drawer";
 import { AppDialog } from "@/components/ui/product/app-modal";
@@ -30,7 +30,7 @@ import { usePluginStore } from "@/stores/use-plugin-store";
 import { AssistantMessageAttachments } from "@/components/assistant/assistant-message-attachments";
 import { CreationMessageView } from "./creation-workspace";
 import type { CreationMessage } from "./creation-types";
-import { useCreationInput } from "./use-creation-input";
+import { CreationDraftSaveError, useCreationInput } from "./use-creation-input";
 import { CreationInspirationGallery } from "./creation-inspiration-gallery";
 import { useCreationInspiration } from "./use-creation-inspiration";
 import type { PendingCreationGeneration } from "@/services/assistant-attachments";
@@ -43,7 +43,6 @@ import { creationGenerationConfig, creationGenerationPreferences, creationParame
 import { modelChannelLabel } from "@/lib/model-picker-options";
 import { buildCreationGeneration, buildCreationGenerationTemplate, inheritedReferenceNote, preparedCreationGeneration, submitCreationGeneration } from "@/services/creation-generation";
 import { creationConfirmationRejected } from "@/services/creation-confirmation";
-import { assistantCompactionNote } from "../canvas/canvas-assistant-copy";
 import { CreationQuestionGroup } from "@/components/assistant/assistant-question-group";
 import { CreationGenerationProposals } from "./creation-generation-proposal";
 import { applyImageProposalOptions, applyVideoProposalOptions, proposalOptionLabels, proposalOptionsFeedback } from "./creation-proposal-options";
@@ -103,13 +102,12 @@ export default function CreatePage() {
     const config = useEffectiveConfig();
     const showInspiration = useCreationPreferencesStore((state) => state.preferences.showInspiration !== false);
     const showContextUsage = useCreationPreferencesStore((state) => state.preferences.showContextUsage !== false);
-    const [feedback, setFeedback] = useState<{ text: string; error: boolean } | null>(null);
+    const [feedback, setFeedback] = useState<AssistantNotice | null>(null);
     // 作品卡回报的整组进度，按生成记录 id 保存；执行流程只读这份汇总，不再自己轮询任务。
     const [batchProgress, setBatchProgress] = useState<Record<string, CreationBatchProgress>>({});
     const reportBatchProgress = useCallback((runId: string, progress: CreationBatchProgress) => {
         setBatchProgress(current => JSON.stringify(current[runId]) === JSON.stringify(progress) ? current : { ...current, [runId]: progress });
     }, []);
-    useEffect(() => { if (!feedback || feedback.error) return; const timer = setTimeout(() => setFeedback(null), 3500); return () => clearTimeout(timer); }, [feedback]);
     const navigate = useNavigate();
     const [search, setSearch] = useSearchParams();
     const accountId = useUserStore(state => state.user?.id || "");
@@ -180,6 +178,7 @@ export default function CreatePage() {
     const [retryingTurn, setRetryingTurn] = useState("");
     const textRetryPending = useRef(false);
     const input = useCreationInput(selectedId || "new", accountId);
+    const { notify, clearFeedback } = chat;
     const pendingTurn = chat.pendingTurn;
     const modeSettings = input.creation || defaultCreationSettings(config);
     const mode = modeSettings.mode;
@@ -205,6 +204,8 @@ export default function CreatePage() {
     const uploadModel = textMode ? undefined : modeSettings[mode].model;
     const uploadCapability = useMemo(() => uploadModel ? modelCapabilityConfigFor(config, uploadModel) : undefined, [config, uploadModel]);
     const uploadTypes = useMemo(() => creationUploadTypes(mode, uploadCapability), [mode, uploadCapability]);
+    const attachmentLimit = creationAttachmentLimit(mode, uploadCapability);
+    const attachmentLimitText = attachmentLimit === ASSISTANT_ATTACHMENT_LIMIT ? ASSISTANT_ATTACHMENT_LIMIT_TEXT : `当前视频模型最多引用 ${attachmentLimit} 个素材`;
     const placeholderSuggestions = useMemo(() => {
         if (mode === "image") return [...creativeCopy.imageSuggestions, ...(uploadTypes.length ? creativeCopy.imageReferenceSuggestions : [])];
         if (mode === "video") return [...creativeCopy.videoSuggestions, ...(uploadTypes.length ? creativeCopy.videoReferenceSuggestions : [])];
@@ -214,7 +215,7 @@ export default function CreatePage() {
     const firstSendLoading = Boolean(scope && pendingFirstSend.current?.id === scope.id);
     const uploadDisabled = !input.ready || creating || (textMode && ((chat.loading && !firstSendLoading) || chat.supplementBusy));
     const personalAssets = usePersonalAssetLibrary();
-    const references = useCreationReferences(input, accountId, selectedId, chat.turns, drafts, personalAssets);
+    const references = useCreationReferences(input, accountId, selectedId, notify, chat.turns, drafts, personalAssets, attachmentLimit);
     useEffect(() => { if (promptUndo && input.text !== promptUndo.optimized) setPromptUndo(null); }, [input.text, promptUndo]);
     useEffect(() => {
         promptOptimizationController.current?.abort();
@@ -308,10 +309,10 @@ export default function CreatePage() {
     };
     useLayoutEffect(() => { if (follow.current && scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight; }, [chat.turns.at(-1)?.turnId, input.text, input.attachments, selectedId, input.submission?.requestId, chat.pendingTurn?.clientRequestId]);
     const report = (cause: unknown) => {
+        if (cause instanceof CreationDraftSaveError) return;
         const text = getErrorMessage(cause, "操作未完成，请重试");
-        // 输入卡片顶部已显示同一句助手状态，不在操作提示里重复。
         if (text === hostNoticeText.current) return;
-        setFeedback({ text, error: true });
+        setFeedback({ text, tone: "error" });
     };
     useEffect(() => {
         if (!scope || !input.ready || chat.loading) return;
@@ -319,7 +320,7 @@ export default function CreatePage() {
         const accepted = chat.turns.find(turn => turn.clientRequestId === requestId || (turn.generationPreparation && turn.clientRequestId === `context:${requestId}`));
         if (accepted) void input.clearSubmitted({ requestId, text: accepted.userText, attachments: accepted.attachments || [], skills: accepted.skills || [], skillMode: accepted.skillMode }, true).catch(report);
     }, [scope, input.ready, input.text, input.attachments, chat.loading, chat.turns]);
-    useEffect(() => { setFeedback(null); }, [selectedId, accountId]);
+    useEffect(() => { setFeedback(null); clearFeedback(); }, [selectedId, accountId, clearFeedback]);
     const acceptDrafts = (result: CreationDraftDetail[], pending?: PendingCreationGeneration) => {
         if (pending && result.length === 1) generationSlots.current.set(result[0].run.id, pending);
         if (draftBefore.current === undefined) { draftBefore.current = result[0]?.run.id || ""; setHasMoreDrafts(result.length === 100); }
@@ -448,8 +449,9 @@ export default function CreatePage() {
                     : "优化提示词";
     const addFiles = (files: File[]) => {
         if (inputDisabled) return;
-        const notice = input.addFiles(files, uploadTypes);
-        if (notice) void message.warning({ key: "creation-file-feedback", content: notice, duration: 4 });
+        const notice = input.addFiles(files, uploadTypes, attachmentLimit);
+        if (notice) notify(notice);
+        else clearFeedback();
     };
     // 点击发送后立刻显示的用户消息：先来自输入框的待确认内容，再来自会话的待受理请求，受理后由正式轮次接替。
     const inputSubmission = input.submission;
@@ -489,16 +491,18 @@ export default function CreatePage() {
         } catch { /* 轮询失败保留上一次结果，交互式刷新仍会报错。 */ }
     };
     useEffect(() => { pendingFirstSend.current = null; setRecords([]); setListLoaded(false); setLocalHistory([]); setEdit(null); setLibraryOpen(false); setHistoryTab("active"); void load(); }, [accountId]);
-    // 状态接口重新答复即说明本机后端已可达：把连接故障期间失败的读取各重读一次。
-    const wasHostDown = useRef(false);
+    // 模型配置和本机连接都会阻止读取历史，助手恢复可用时再读一次。
+    const wasUnavailable = useRef(false);
     useEffect(() => {
-        if (hostDown) { wasHostDown.current = true; return; }
-        if (!host || !wasHostDown.current) return;
-        wasHostDown.current = false;
+        if (!host) return;
+        if (!host.available) { wasUnavailable.current = true; return; }
+        if (!wasUnavailable.current) return;
+        wasUnavailable.current = false;
+        if (chat.error && !chat.busy) void chat.refresh().catch(() => {});
         if (listError) void load();
         if (references.error) void references.load();
-    }, [hostDown, host]);
-    useEffect(() => { wasHostDown.current = false; }, [accountId]);
+    }, [host, chat.error, chat.busy, chat.refresh]);
+    useEffect(() => { wasUnavailable.current = false; }, [accountId]);
     // 列表状态来自任务终态，任务结束不会推进会话行，所以按可见性轮询刷新：抽屉打开时，
     // 或当前对话还有回复、生成在进行时。后者让用户眼前完成的结果立即被下面的已查看逻辑清掉，
     // 不会在离开后留下绿点和侧栏角标。
@@ -590,7 +594,12 @@ export default function CreatePage() {
         if (!chat.busy && modelBlocked) return;
         if (carried && (chat.busy || pendingTurn)) return;
         if (!input.ready || input.uploads.length || starting.current || (!carried && !input.text.trim() && !input.attachments.length)) return;
+        if ((carried?.attachments ?? input.attachments).length > attachmentLimit) {
+            notify(attachmentLimitText);
+            return;
+        }
         setFeedback(null);
+        clearFeedback();
         try {
             validateCreationChatMentions(carried?.text ?? input.text, carried?.attachments ?? input.attachments, carried?.skills ?? input.skills);
         } catch (cause) { report(cause); return; }
@@ -662,7 +671,7 @@ export default function CreatePage() {
                     await input.releaseSettledRequest(requestId);
                     await chat.refresh();
                     if (!userScopeMatches(expected) || selectedRef.current !== scope.id) return;
-                    setFeedback({ text: "上一次请求已结束，当前内容尚未发送。文字和素材已保留，请核对后再次发送。", error: true });
+                    setFeedback({ text: "上一次请求已结束，当前内容尚未发送。文字和素材已保留，请核对后再次发送。", tone: "error" });
                 } catch (recoveryError) { if (userScopeMatches(expected) && selectedRef.current === scope.id) report(recoveryError); }
             } else if (!supplementAttempted) report(cause);
         }
@@ -725,7 +734,8 @@ export default function CreatePage() {
                 }
                 if (preparation.state === "failed") {
                     await input.markPendingGeneration(undefined);
-                    setFeedback({ text: preparation.error ? "生成要求未能准备完成，可从对话中的原消息重新生成。" : preparation.message, error: preparation.error });
+                    if (preparation.error) setFeedback({ text: "生成要求未能准备完成，可从对话中的原消息重新生成。", tone: "error" });
+                    else notify(preparation.message, "info");
                     return;
                 }
                 if (chat.busy || chat.connection === "recovering") return;
@@ -755,7 +765,7 @@ export default function CreatePage() {
                 }
                 await input.markPendingGeneration(undefined);
                 await input.releaseSettledRequest(pending.requestId);
-                setFeedback({ text: "原请求已结束，没有创建生成任务，可从原消息重新生成。", error: false });
+                notify("原请求已结束，没有创建生成任务，可从原消息重新生成。", "info");
                 return;
             }
 
@@ -763,7 +773,7 @@ export default function CreatePage() {
             if (!userScopeMatches(expected) || selectedRef.current !== pending.conversationId) return;
             if (result.run.status !== "submitted") {
                 await input.markPendingGeneration(undefined); await input.releaseSettledRequest(pending.requestId);
-                setFeedback({ text: "原请求未创建生成任务，可从已发送消息调整后重新生成。", error: false }); return;
+                notify("原请求未创建生成任务，可从已发送消息调整后重新生成。", "info"); return;
             }
             acceptDrafts([result], pending); await input.clearSubmitted(pending); await input.markPendingGeneration(undefined);
         } catch (cause) {
@@ -872,8 +882,11 @@ export default function CreatePage() {
     </form>;
     const legacy = selected?.runtimeKind !== "durable" ? (legacySource === "server" ? selected?.document?.messages : selectedLocal?.messages || selected?.document?.messages) || [] : [];
     const continueCreation: import("./creation-result").CreationContinue = (attachment, intent) => {
-        if (!input.ready) { setFeedback({ text: "输入正在恢复，请稍后重试", error: false }); return; }
-        if (input.attachments.length >= 16 && !input.attachments.some(item => item.resourceId === attachment.resourceId)) { setFeedback({ text: "每条消息最多添加 16 个附件", error: true }); return; }
+        if (!input.ready) { notify("输入正在恢复，请稍后重试", "info"); return; }
+        if (input.attachments.length + input.uploads.length >= attachmentLimit && !input.attachments.some(item => item.resourceId === attachment.resourceId)) {
+            notify(attachmentLimitText);
+            return;
+        }
         input.setAttachments(value => {
             if (value.some(item => item.resourceId === attachment.resourceId)) return value;
             // 从结果继续修改的附件都叫"生成图片"：同名时按添加顺序编号，输入区和模型都能区分是哪一张。
@@ -933,9 +946,14 @@ export default function CreatePage() {
     // 宿主没有记录的消息不能按原轮次重试：把原文和素材放回输入框，作为新消息重新发送。
     const restoreUnconfirmed = (turn: AssistantTurn) => {
         if (!input.ready) return;
+        const additions = (turn.attachments || []).filter(item => !input.attachments.some(existing => existing.resourceId === item.resourceId));
+        if (additions.length + input.attachments.length + input.uploads.length > attachmentLimit) {
+            notify(attachmentLimitText);
+            return;
+        }
         const text = turn.userText || "";
         input.setText(input.text.trim() ? `${text}\n${input.text}` : text);
-        input.setAttachments(value => [...(turn.attachments || []).filter(item => !value.some(existing => existing.resourceId === item.resourceId)), ...value].slice(0, ASSISTANT_ATTACHMENT_LIMIT));
+        input.setAttachments(value => [...additions, ...value]);
         if (turn.skills?.length && !input.skills.length) input.setSkills(turn.skills);
         jumpToLatest();
         requestAnimationFrame(() => references.referenceInputRef.current?.focus());
@@ -1031,9 +1049,33 @@ export default function CreatePage() {
             });
         }).catch(cause => { if (selectedRef.current === conversationId && userScopeMatches(expected)) report(cause); });
     };
+    const confirmingSend = pendingTurn && chat.connection === "recovering" && !chat.turns.some(turn => turn.clientRequestId === pendingTurn.clientRequestId);
+    let notice: AssistantNotice | null = null;
+    if (input.error && !input.saveFailed) {
+        notice = { text: input.error, tone: "error", required: true, actionLabel: "重新读取草稿", onAction: input.retryRead };
+    } else if (input.saveFailed) {
+        notice = { text: input.error, tone: "error", actionLabel: "重新保存输入", onAction: () => void input.flush().catch(report) };
+    } else if (hostNotice) {
+        notice = hostStatusBanner(hostNotice, hostBusy, () => navigate(settingsPath("channels")), () => {
+            void checkHost(host?.reason !== "host_busy").catch(report);
+        });
+    } else if (confirmingSend || (chat.error && chat.connection !== "recovering")) {
+        notice = {
+            text: chat.error || "正在确认请求是否已受理，请稍候。",
+            tone: confirmingSend ? "warning" : "error",
+            actionLabel: "重新读取",
+            onAction: () => void chat.refresh().catch(() => {}),
+        };
+    } else if (chat.connection === "recovering" && !chat.activeTurnId) {
+        notice = { text: "正在重新连接助手…", tone: "loading" };
+    } else if (chat.supplementError) {
+        notice = { text: chat.supplementError, tone: "warning" };
+    } else if (feedback) {
+        notice = { ...feedback, onClose: () => setFeedback(null) };
+    }
     return <CreationFileDropZone className={`creation-chat${!selectedId ? " is-home" : ""}`}
         disabled={inputDisabled || Boolean(selectedId && !scope) || libraryOpen || historyOpen || references.open || Boolean(deleting)}
-        fileTypes={uploadTypes} remaining={Math.max(0, ASSISTANT_ATTACHMENT_LIMIT - input.attachments.length - input.uploads.length)} onFiles={addFiles}>
+        fileTypes={uploadTypes} limit={attachmentLimit} remaining={Math.max(0, attachmentLimit - input.attachments.length - input.uploads.length)} onFiles={addFiles}>
         <CreationChatHeader title={selected?.document?.title || "新对话"}
             editor={edit?.location === "header" && edit.record.id === selectedId ? titleEditor() : undefined}
             onRename={selected?.runtimeKind === "durable" ? () => beginRename(selected, "header") : undefined}
@@ -1082,14 +1124,12 @@ export default function CreatePage() {
                         : explanation
                             ? { title: turn.generationPreparation ? "生成准备失败" : turn.reply.trim() ? "回复未完成" : "处理失败", message: explanation.reason }
                             : undefined;
-                    const compactionNote = assistantCompactionNote(turn.compactionReport);
                     // 三种模式共用一个执行流程；生成模式在最后接上提交和生成两步（规则见 assistant-process-model）。
                     const generation = creationTurnGeneration(turn, drafts.filter(detail => isTurnOrigin(turn, detail.run.originTurnId)), batchProgress, { submitting: pendingSlots, notStarted: generationNotStarted });
                     const process = !turnRecovering ? <CreationTurnProcess turn={turn} activities={chat.activities} running={textRunning && (optimistic || chat.connection === "connected" || chat.connection === "observing")}
                         syncing={chat.connection === "recovering" && (optimistic || chat.activeTurnId === turn.turnId)} startedAt={turnStartedAt(turn)} generation={generation}
                         waitingForAnswer={!turn.cancelled && !turn.error && Boolean(turn.questions?.some(question => question.status !== "cancelled" && question.status !== "superseded" && !(question.answer || assistantRecordedAnswer(chat.turns, turn.turnId, question.id))))} /> : null;
                     return <article className="creation-chat-turn" key={turnArticleKey(turn)}>
-                    {compactionNote ? <p className="creation-chat-hint" role="note">{compactionNote}</p> : null}
                     {showUserMessage(turn) ? <div className="creation-chat-user-group">
                         <AssistantMessageAttachments attachments={turn.attachments || []} />
                         <CreationUserMessage text={turn.userText || ""} attachments={turn.attachments} skills={turn.skills} />
@@ -1141,11 +1181,15 @@ export default function CreatePage() {
                         const live = creationGenerationConfig(config, kind, state.options, state.model);
                         const capability = modelCapabilityConfigFor(live, state.model);
                         // 图片方案没有建议参数时也要对齐 GIF 开关：静态方案会关掉此前打开的动图。
-                        const applied = kind === "image" ? capability.image && applyImageProposalOptions(capability.image, { ...state.options, size: live.size, quality: live.quality }, proposal.options) : proposal.options && capability.video && applyVideoProposalOptions(capability.video, proposal.options);
+                        const applied = kind === "image"
+                            ? capability.image && applyImageProposalOptions(capability.image, { ...state.options, size: live.size, quality: live.quality }, proposal.options)
+                            : proposal.options && capability.video && applyVideoProposalOptions(capability.video, proposal.options, live.vquality);
                         const skippedAll = proposal.options && !applied ? { options: {}, applied: [], skipped: proposalOptionLabels(proposal.options) } : undefined;
                         input.setCreation({ ...modeSettings, mode: kind, [kind]: { ...state, options: { ...state.options, ...applied?.options }, ...(kind === "image" && applied?.applied.includes("size") ? { sizeManuallySelected: true } : {}) } }); input.setText(proposal.prompt); input.setAttachments(turn.attachments || []);
                         const notice = proposalOptionsFeedback(applied || skippedAll || { options: {}, applied: [], skipped: [] });
-                        setFeedback(notice ? { text: notice, error: false } : null); jumpToLatest();
+                        setFeedback(null);
+                        if (notice) notify(notice, "info");
+                        jumpToLatest();
                         requestAnimationFrame(() => references.referenceInputRef.current?.focus());
                     }} /> : null}
                     {[
@@ -1157,32 +1201,21 @@ export default function CreatePage() {
                 {selectedLocal ? <div role="status" className="creation-chat-hint">输入草稿仍保留。{selectedLocal.conflictRemote ? <>工作区中另有一个版本，两个版本均保留。<Button size="small" type="text" aria-pressed={legacySource === "local"} onClick={() => setLegacySource("local")}>草稿版本</Button><Button size="small" type="text" aria-pressed={legacySource === "server"} onClick={() => setLegacySource("server")}>工作区版本</Button></> : null}</div> : null}
                 {legacy.map(item => <CreationMessageView key={item.id} item={item as unknown as CreationMessage} shotNumber={0} onEditUserMessage={() => void create()} onRetryFailure={() => void create()} onCreateVariant={() => void create()} onContinueCanvas={ids => { const path = creationCanvasHandoffPath(ids || []); if (path) navigate(path); }} openingCanvas={false} />)}
                 {legacy.length ? <p className="creation-chat-hint">这是原有创作记录。新建对话即可使用{creativeCopy.creationName}。</p> : null}
-                {/* A not-yet-admitted request has no turn to carry its status, so it is the only global notice. */}
-                {pendingTurn && chat.connection === "recovering" && !chat.turns.some(turn => turn.clientRequestId === pendingTurn.clientRequestId) ? <div className="creation-chat-notice" role="status">{chat.error || "正在确认请求是否已受理，请稍候。"}<Button size="small" icon={<RefreshCw size={13} />} onClick={() => void chat.refresh().catch(report)}>重新读取</Button></div> : null}
-                {chat.error && !hostNotice && chat.connection !== "recovering" ? <div className="creation-chat-notice" role="alert">{chat.error}<Button size="small" icon={<RefreshCw size={13} />} onClick={() => void chat.refresh().catch(report)}>重新读取</Button></div> : null}
                 <div ref={bottom} />
             </div>
         </div>
         {!selectedId || scope ? <div ref={composerAnchor} className={`creation-chat-input${modeIntro ? " is-mode-intro" : ""}`}>
-            {chat.supplementError ? <p className="creation-chat-error" role="alert">{chat.supplementError}</p> : null}
             {awayFromBottom ? <Button className="creation-chat-jump" size="small" icon={<ArrowDown size={13} />} onClick={jumpToLatest}>回到最新</Button> : null}
-            {/* 模式标签与参考 / 技能 / 输入框同一个锁定条件。 */}
-            <div className={`creation-composer-header${feedback ? " has-feedback" : ""}`}>
-                <CreationModeTabs value={mode} disabled={inputDisabled} onChange={mode => input.setCreation({ ...modeSettings, mode })} onActivate={() => references.referenceInputRef.current?.focus()} />
-                {feedback ? <div className={`creation-chat-feedback${feedback.error ? " is-error" : ""}`}>
-                    {feedback.error ? <CircleAlert size={16} aria-hidden /> : null}
-                    <span role={feedback.error ? "alert" : "status"} className={feedback.error ? "creation-chat-error" : "creation-chat-hint"}>{feedback.text}</span>
-                    <Button type="text" size="small" aria-label="关闭操作提示" icon={<X size={13} aria-hidden />} onClick={() => setFeedback(null)} />
-                </div> : null}
-            </div>
             <AssistantComposer layout="chat"
+                notice={notice} feedback={chat.feedback}
+                headerContent={<div className="creation-composer-header"><CreationModeTabs value={mode} disabled={inputDisabled} onChange={mode => input.setCreation({ ...modeSettings, mode })} onActivate={() => references.referenceInputRef.current?.focus()} /></div>}
                 contextUsage={chat.contextUsage} showContextUsage={showContextUsage}
                 showSendTooltip={false}
                 actionLabel={!textMode ? mode === "image" ? "生成图片" : "生成视频" : undefined}
                 placeholder={textMode ? creativeCopy.textPlaceholder : mode === "image" ? creativeCopy.imagePlaceholder : creativeCopy.videoPlaceholder}
                 placeholderSuggestions={placeholderSuggestions}
                 sendBusy={sendBusy} stopBusy={chat.stopping} stopDisabled={chat.connection === "sending"} stopLabel="停止回复" singleAction
-                modelContent={tools => textMode ? <div className="creation-media-toolbar">{tools}<AssistantModelPicker busy={sendBusy || chat.loading} popupClassName="creation-popup-surface" /></div> : <CreationMediaControls key={mode} config={config} settings={modeSettings} onChange={input.setCreation} onMissingConfig={settings} tools={tools} disabled={inputDisabled} />}
+                modelContent={tools => textMode ? <div className="creation-media-toolbar">{tools}<AssistantModelPicker busy={sendBusy || chat.loading} popupClassName="creation-popup-surface" /></div> : <CreationMediaControls key={mode} config={config} settings={modeSettings} onChange={input.setCreation} onMissingConfig={settings} tools={tools} disabled={inputDisabled} prompt={input.text} onPrompt={input.setText} attachments={input.attachments} />}
                 includeAssetLibrary={false} combineMaterialSources materialLabel="参考" onOpenReferences={() => { references.close(); libraryConversation.current = selectedId; setLibraryOpen(true); }} referenceLabel="资产库" referenceSectionLabel="已添加素材"
                 referenceInputRef={references.referenceInputRef} mentionMenuLayout="composer" mentionMenuClassName="creation-popup-surface" mentionExcludeKinds={["skill"]} mentionQuickActions skillsLabel="打开技能库" skillsText="技能" skillsOpen={references.open} onOpenSkills={() => references.setOpen(true)}
                 slashReferences={references.slashReferences} onSelectSlashReference={references.selectSlashReference} onSlashMenuOpen={() => void references.load()} slashLoading={references.loading} slashLoadError={references.error}
@@ -1197,14 +1230,7 @@ export default function CreatePage() {
                 </div> : null} onSend={() => void send()} onStop={() => { if (!mediaSubmitting.current) void chat.stop().catch(report); }} streaming={chat.busy && !mediaSending}
                 disabled={inputDisabled} sendDisabled={sendDisabled} inputBusy={input.uploads.length > 0 || inspiration.busy} references={references.references} onSelectReference={references.onSelectReference} selectedCount={0} selectionAttached={false} onDetachSelection={() => {}} hasAttachments={input.attachments.length > 0} onFiles={addFiles}
                 fileAccept={assistantAttachmentFileAccept(uploadTypes)} fileUploadDisabled={!uploadTypes.length}
-                headerContent={hostNotice ? <AssistantStatusBanner notice={hostNotice} busy={hostBusy} onAction={() => {
-                    if (hostNotice.action === "model-settings") { navigate(settingsPath("channels")); return; }
-                    void checkHost(host?.reason !== "host_busy").then(status => { if (status?.available) return chat.refresh(); }).catch(report);
-                }} /> : undefined} inputContent={<>
-                <CreationInputAttachments key={`${accountId}:${selectedId || "new"}`} input={input} disabled={inputDisabled} />
-                {input.error ? <p className="creation-chat-file-feedback" role="status">{input.error}{input.saveFailed ? <Button type="text" size="small" onClick={() => void input.flush().catch(report)}>重新保存输入</Button> : null}</p> : null}
-                {references.selectionError ? <p className="creation-chat-error" role="alert">{references.selectionError}</p> : null}
-            </>} />
+                inputContent={<CreationInputAttachments key={`${accountId}:${selectedId || "new"}`} input={input} disabled={inputDisabled} />} />
         </div> : null}
         {!selectedId && showInspiration ? <CreationInspirationGallery key={accountId} connectionLost={hostDown} creation={modeSettings} disabled={uploadDisabled || inspiration.busy || mediaSending || chat.busy || input.uploads.length > 0 || Boolean(input.pendingGeneration)} hasDraft={Boolean(input.text.trim() || input.attachments.length || input.skills.length)} onUse={inspiration.apply} /> : null}
         <AppDrawer className="creation-chat-history-drawer" classNames={{ body: "creation-chat-history-scroll" }} open={historyOpen} focusable={{ trap: !deleting }} keyboard={!edit && !deleting} onClose={() => { setHistoryOpen(false); setArchiveError(""); if (edit?.location === "history") setEdit(null); }} title="历史对话" size={360}><div className="creation-chat-history">
@@ -1250,7 +1276,7 @@ export default function CreatePage() {
                 if (!resourceId) throw new Error("素材文件尚未保存到工作区，请先从电脑导入");
                 return { resourceId, assetId: payload.assetId, kind: payload.kind === "text" ? "file" as const : payload.kind, name: payload.title, mimeType: payload.kind === "text" ? "text/plain" : payload.mimeType || `${payload.kind}/*`, bytes: payload.kind === "text" ? 0 : payload.bytes || 0, purpose: "analysis" as const };
             });
-            if (next.length + input.attachments.length > 16) throw new Error("每条消息最多添加 16 个附件");
+            if (next.length + input.attachments.length + input.uploads.length > attachmentLimit) throw new Error(attachmentLimitText);
             input.setAttachments(value => [...value, ...next.filter(item => !value.some(existing => existing.resourceId === item.resourceId))]);
         }} />
     </CreationFileDropZone>;

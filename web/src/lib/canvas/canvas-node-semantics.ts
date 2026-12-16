@@ -7,6 +7,14 @@ import {
 } from "@/types/canvas";
 import { normalizeVideoBoolean } from "@/lib/video-generation-options";
 
+export function isCanvasCharacterCard(node: CanvasNodeData | null | undefined): boolean {
+    return node?.metadata?.workflowKind === "character" && (node.type === CanvasNodeType.Text || Boolean(node.metadata.characterAssetId));
+}
+
+export function isManualCanvasCharacterCard(node: CanvasNodeData | null | undefined): boolean {
+    return isCanvasCharacterCard(node) && !node?.metadata?.characterAssetId;
+}
+
 function normalizeAudioSetting(metadata: CanvasNodeMetadata): CanvasNodeMetadata {
     const generateAudio = normalizeVideoBoolean(metadata.generateAudio);
     return metadata.generateAudio === generateAudio ? metadata : { ...metadata, generateAudio };
@@ -14,6 +22,13 @@ function normalizeAudioSetting(metadata: CanvasNodeMetadata): CanvasNodeMetadata
 
 export function isCanvasMediaNode(node: CanvasNodeData | null | undefined): boolean {
     return node?.type === CanvasNodeType.Image || node?.type === CanvasNodeType.Video || node?.type === CanvasNodeType.Audio;
+}
+
+export function canSaveCanvasNodeAsset(node: CanvasNodeData) {
+    if (isCanvasCharacterCard(node)) return false;
+    const content = node.metadata?.content?.trim();
+    if (node.type === CanvasNodeType.Text || node.type === CanvasNodeType.Markdown) return Boolean(content);
+    return isCanvasMediaNode(node) && Boolean(content || node.metadata?.storageKey?.trim());
 }
 
 function hasMediaResource(node: CanvasNodeData): boolean {
@@ -78,12 +93,15 @@ export function canvasMediaNodeSemanticLabel(node: CanvasNodeData | null | undef
 }
 
 export function canOpenCanvasNodePromptPanel(node: CanvasNodeData | null | undefined): boolean {
-    if (!node) return false;
+    if (!node || isCanvasCharacterCard(node)) return false;
     if (isCanvasMediaNode(node)) {
         return canvasMediaNodeRole(node) === "generator"
             || (canvasMediaNodeOrigin(node) === "generated" && Boolean((node.metadata?.composerContent || node.metadata?.prompt)?.trim()));
     }
     return node.type !== CanvasNodeType.Script
+        && node.type !== CanvasNodeType.Markdown
+        && node.type !== CanvasNodeType.Frame
+        && node.type !== CanvasNodeType.BatchTable
         && node.type !== CanvasNodeType.Drawing
         && node.type !== CanvasNodeType.Panorama
         && node.type !== "art-critique";

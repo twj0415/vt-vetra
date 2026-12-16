@@ -84,8 +84,7 @@ export async function executeImageGeneration({
     const generationMetadata = buildImageGenerationMetadata(generationType, generationConfig, count, referenceImages);
     const parentConfig = NODE_DEFAULT_SIZE[isConfigNode ? CanvasNodeType.Config : isImageNode ? CanvasNodeType.Image : CanvasNodeType.Text];
     const imageDefaults = NODE_DEFAULT_SIZE[CanvasNodeType.Image];
-    // 生成中占位框按设置比例显示，避免 16:9 任务显示成默认 340x240。
-    const requestedImageSize = nodeSizeFromRatio(generationConfig.size || "auto", imageDefaults.width, imageDefaults.height);
+    const requestedImageSize = nodeSizeFromRatio(generationConfig.size || "auto");
     const imageConfig = requestedImageSize || imageDefaults;
     // auto 图生图沿用来源节点尺寸；用户明确选择比例时必须以目标比例创建节点。
     const referenceNode = referenceImages.length === 1 ? canvasNodes.find((node) => node.id === referenceImages[0].id && node.type === CanvasNodeType.Image) : undefined;
@@ -111,6 +110,11 @@ export async function executeImageGeneration({
             ? resetGenerationTaskMetadata(sourceNode?.metadata, NODE_STATUS_LOADING)
             : clearInPlaceMediaOutputMetadata(sourceNode?.metadata)
         : {};
+    // 原地生成会沿用旧的结果字段。未应用画风时清掉旧快照，避免下次重试误读。
+    const resultStyle = {
+        styleProfileJson: styleMetadata.styleProfileJson,
+        styleExecutionPlan: styleMetadata.styleExecutionPlan,
+    };
     // 原地生成保留用户或助手起的名字，批量子节点在其后加序号。
     const keptTitle = reuseSourceNode && keepsCustomNodeTitle(sourceNode) ? sourceNode!.title.trim() : "";
     const rootNode: CanvasNodeData = {
@@ -135,7 +139,7 @@ export async function executeImageGeneration({
             ...(reuseSourceNode && count > 1 && sourceNode?.metadata?.content ? { content: sourceNode.metadata.content } : {}),
             ...generationMetadata,
             taskOutputIndex: undefined,
-            ...styleMetadata,
+            ...resultStyle,
             ...sizeMetadata,
             ...skillMetadata,
             imageBatchExpanded: count > 1 ? true : undefined,
@@ -160,7 +164,7 @@ export async function executeImageGeneration({
             batchRootId: rootId,
             ...generationMetadata,
             taskOutputIndex: nativeOutputCount ? index : undefined,
-            ...styleMetadata,
+            ...resultStyle,
             ...sizeMetadata,
             ...skillMetadata,
             generationErrorCode: undefined,

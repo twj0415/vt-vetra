@@ -87,6 +87,48 @@ func TestCanvasDeleteRemovesOnlyTargetAndConnectedEdges(t *testing.T) {
 	}
 }
 
+func TestCanvasUngroupPreservesMembersAndTheirConnections(t *testing.T) {
+	for _, kind := range []string{"storyboard", "reference_set"} {
+		t.Run(kind, func(t *testing.T) {
+			h := newHarness(t)
+			doc := editDocument(t, h)
+			nodes := doc["nodes"].([]any)
+			group := map[string]any{"workflowKind": kind, "frame": map[string]any{"collapsed": true}}
+			if kind == "reference_set" {
+				group["referenceAssetNodeIds"] = []string{"n2", "n1"}
+			}
+			for i, raw := range nodes {
+				node := raw.(map[string]any)
+				node["parentId"] = "group"
+				metadata := node["metadata"].(map[string]any)
+				if kind == "reference_set" {
+					metadata["referenceSetId"] = "group"
+				} else {
+					metadata["workflowKind"], metadata["shotIndex"] = "shot", i+1
+				}
+			}
+			doc["nodes"] = append(nodes, map[string]any{"id": "group", "type": "frame", "metadata": group})
+			doc["connections"] = []any{map[string]any{"id": "link", "fromNodeId": "n1", "toNodeId": "n2"}}
+			h.saveDocument(t, doc)
+			before := editDocument(t, h)
+			params := map[string]any{"canvasId": h.canvasID, "nodeId": "group", "expectedRevision": before["revision"]}
+			if _, err := h.execute(t, h.assistant(), "canvas.node.delete", "ungroup", params); err != nil {
+				t.Fatal(err)
+			}
+			after := editDocument(t, h)
+			members := before["nodes"].([]any)[:2]
+			for _, raw := range members {
+				node := raw.(map[string]any)
+				delete(node, "parentId")
+				delete(node["metadata"].(map[string]any), "referenceSetId")
+			}
+			if !reflect.DeepEqual(after["nodes"], members) || !reflect.DeepEqual(after["connections"], before["connections"]) {
+				t.Fatalf("unexpected ungroup result: %v", after)
+			}
+		})
+	}
+}
+
 func TestCanvasEdgeDeletePreservesBothNodesAndReadOnlyDeniesWrites(t *testing.T) {
 	h := newHarness(t)
 	created, err := h.execute(t, operations.ExternalCaller(false), "canvas.edge.create", "edge-for-unlink", map[string]any{"canvasId": h.canvasID, "fromNodeId": "n1", "toNodeId": "n2", "expectedRevision": h.revisionNow(t)})

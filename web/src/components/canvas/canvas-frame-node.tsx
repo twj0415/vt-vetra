@@ -1,10 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent as ReactMouseEvent } from "react";
-import { ChevronDown, ChevronRight, Video } from "lucide-react";
+import { ChevronDown, ChevronRight, Expand, Pencil, Video } from "lucide-react";
+import { useCanvasNodeActions } from "./canvas-node-action-context";
 
 import { CometCard } from "@/components/ui/aceternity/comet-card";
 import { CanvasFolderPreview } from "@/components/canvas/canvas-folder-preview";
-import { FRAME_HEADER_HEIGHT, FRAME_PADDING, isCanvasFolderNode } from "@/lib/canvas/canvas-frame";
+import { CanvasPreviewImage } from "@/components/canvas/canvas-node-content";
+import { FRAME_HEADER_HEIGHT, FRAME_PADDING, GROUP_TOP_INSET, isCanvasFolderNode, isCanvasGroup } from "@/lib/canvas/canvas-frame";
+import { normalizeHexColor } from "@/lib/canvas/canvas-appearance-values";
 import { canvasNodeVideoPreviewUrl } from "@/lib/canvas/canvas-media-preview";
 import { canvasThemes, type CanvasTheme } from "@/lib/canvas-theme";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
@@ -51,8 +54,13 @@ export const CanvasFrameNode = React.memo(function CanvasFrameNode({
     const theme = canvasThemes[useActiveTheme()];
     const collapsed = Boolean(data.metadata?.frame?.collapsed);
     const folder = isCanvasFolderNode(data);
+    const group = isCanvasGroup(data);
+    const background = data.metadata?.frame?.background;
+    const tint = typeof background?.color === "string" ? normalizeHexColor(background.color) : null;
+    const opacity = Math.max(0, Math.min(100, background?.opacity ?? 15));
     const [editing, setEditing] = useState(false);
     const [title, setTitle] = useState(data.title);
+    const { openNode } = useCanvasNodeActions();
     const resizeRef = useRef({
         active: false,
         corner: "bottom-right" as ResizeCorner,
@@ -71,7 +79,7 @@ export const CanvasFrameNode = React.memo(function CanvasFrameNode({
     useEffect(() => setTitle(data.title), [data.title]);
 
     const commitTitle = () => {
-        const next = title.trim() || (folder ? DEFAULT_NAMES.folder : DEFAULT_NAMES.frame);
+        const next = title.trim() || (group ? data.title : folder ? DEFAULT_NAMES.folder : DEFAULT_NAMES.frame);
         setTitle(next);
         setEditing(false);
         onTitleChange(data.id, next);
@@ -104,12 +112,12 @@ export const CanvasFrameNode = React.memo(function CanvasFrameNode({
             if (state.childBounds) {
                 if (fromLeft) left = Math.min(left, state.childBounds.left - FRAME_PADDING);
                 else right = Math.max(right, state.childBounds.right + FRAME_PADDING);
-                if (fromTop) top = Math.min(top, state.childBounds.top - FRAME_HEADER_HEIGHT - FRAME_PADDING);
+                if (fromTop) top = Math.min(top, state.childBounds.top - (group ? GROUP_TOP_INSET : FRAME_HEADER_HEIGHT + FRAME_PADDING));
                 else bottom = Math.max(bottom, state.childBounds.bottom + FRAME_PADDING);
             }
             state.onResize(state.nodeId, right - left, bottom - top, { x: left, y: top });
         },
-        [],
+        [group],
     );
 
     const handleResizeUp = useCallback(() => {
@@ -148,9 +156,16 @@ export const CanvasFrameNode = React.memo(function CanvasFrameNode({
     };
 
     const active = isSelected || isDropTarget;
+    const fill = tint ? `color-mix(in srgb, ${tint} ${opacity}%, transparent)` : active ? theme.frame.activeFill : theme.frame.fill;
     const linkedFolder = Boolean(data.metadata?.folder?.assetFolderId);
     const workflowLabel = frameWorkflowLabel(data.metadata?.workflowKind);
-    const headerInverseScale = scale < 0.5 ? 1 / Math.max(scale, 0.05) : 1;
+    const inverseScale = 1 / Math.max(scale, 0.05);
+    const headerScale = group || scale < 0.5 ? inverseScale : 1;
+    const headerInverseScale = group || collapsed ? Math.min(2, headerScale) : headerScale;
+    // 旧组可能只预留 60 个单位。远景下向上补足组名和首行标题的空间，避免改写保存的成员坐标。
+    const extraHeaderSpace = group && !collapsed && childBounds
+        ? Math.max(0, GROUP_TOP_INSET * headerInverseScale / 2 - (childBounds.top - data.position.y))
+        : 0;
     const compactFrameTitle = scale < 0.5 && workflowLabel === "分镜"
         ? data.title.split("｜", 1)[0]
         : data.title;
@@ -168,18 +183,20 @@ export const CanvasFrameNode = React.memo(function CanvasFrameNode({
             aria-label={folder && collapsed ? `${data.title}，文件夹，${childNodes.length} 项内容。按回车打开` : undefined}
             className={`absolute z-0 select-none${folder && collapsed ? " canvas-folder-node" : ""} ${dragOffset ? "cursor-grabbing" : "cursor-default"}`}
             style={{ transform: `translate(${data.position.x + (dragOffset?.x || 0)}px, ${data.position.y + (dragOffset?.y || 0)}px)`, width: data.width, height: data.height, contain: "layout style" }}
-            onMouseDown={(event) => onMouseDown(event, data.id)}
+            onMouseDown={(event) => { if (!readOnly) onMouseDown(event, data.id); }}
             onDoubleClick={(event) => {
-                if (!collapsed || (event.target instanceof Element && event.target.closest("button,input"))) return;
+                if (event.target instanceof Element && event.target.closest("button,input,[data-node-control]")) return;
                 event.stopPropagation();
-                onToggleCollapsed(data.id);
+                if (collapsed && !readOnly && !data.metadata?.locked) onToggleCollapsed(data.id);
+                else openNode?.(data, "group");
             }}
-            onContextMenu={(event) => onContextMenu(event, data.id)}
+            onContextMenu={(event) => { if (!readOnly) onContextMenu(event, data.id); }}
             onKeyDown={(event) => {
                 if (!folder || !collapsed || (event.target instanceof Element && event.target.closest("button,input"))) return;
                 if (event.key !== "Enter" && event.key !== " ") return;
                 event.preventDefault();
-                onToggleCollapsed(data.id);
+                if (readOnly || data.metadata?.locked) openNode?.(data, "group");
+                else onToggleCollapsed(data.id);
             }}
             onMouseEnter={() => onHoverStart?.(data.id)}
             onMouseLeave={() => onHoverEnd?.(data.id)}
@@ -191,8 +208,10 @@ export const CanvasFrameNode = React.memo(function CanvasFrameNode({
                 disabled
                 data-canvas-frame-hover-locked={!collapsed || editing || Boolean(dragOffset) || scale < 0.32 ? "true" : "false"}
                 style={{
-                    background: folder && collapsed ? "transparent" : active ? theme.frame.activeFill : theme.frame.fill,
-                    borderColor: folder && collapsed ? "transparent" : active ? theme.frame.activeStroke : theme.frame.stroke,
+                    top: extraHeaderSpace ? -extraHeaderSpace : undefined,
+                    height: extraHeaderSpace ? data.height + extraHeaderSpace : undefined,
+                    background: folder && collapsed ? "transparent" : fill,
+                    borderColor: folder && collapsed ? "transparent" : active ? theme.frame.activeStroke : tint ? `${tint}88` : theme.frame.stroke,
                     borderWidth: folder && collapsed ? 0 : 1 / Math.max(scale, 0.05),
                     boxShadow: (folder && collapsed) || (scale < 0.32 && !editing)
                         ? "none"
@@ -208,7 +227,7 @@ export const CanvasFrameNode = React.memo(function CanvasFrameNode({
                         childNodes={childNodes}
                         active={active}
                         isDropTarget={isDropTarget}
-                        readOnly={readOnly || linkedFolder}
+                        readOnly={readOnly || linkedFolder || Boolean(data.metadata?.locked)}
                         onToggleCollapsed={onToggleCollapsed}
                         onTitleChange={onTitleChange}
                         onStyleChange={onFolderStyleChange}
@@ -220,7 +239,7 @@ export const CanvasFrameNode = React.memo(function CanvasFrameNode({
                     className="pointer-events-auto absolute inset-x-0 top-0 z-10 flex items-center gap-2 px-2"
                     style={{
                         height: FRAME_HEADER_HEIGHT,
-                        width: scale < 0.5 ? data.width * scale : undefined,
+                        width: headerInverseScale !== 1 ? `${100 / headerInverseScale}%` : undefined,
                         color: theme.node.text,
                         transform: `scale(${headerInverseScale})`,
                         transformOrigin: "left top",
@@ -230,7 +249,8 @@ export const CanvasFrameNode = React.memo(function CanvasFrameNode({
                         type="button"
                         className="grid size-8 shrink-0 place-items-center rounded-md transition-colors hover:bg-black/5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 dark:hover:bg-white/10"
                         style={{ outlineColor: theme.frame.activeStroke }}
-                        aria-label={collapsed ? "展开背板" : "折叠背板"}
+                        aria-label={`${collapsed ? "展开" : "折叠"}${group ? "分组" : "背板"}`}
+                        disabled={readOnly || data.metadata?.locked}
                         aria-expanded={!collapsed}
                         onMouseDown={(event) => event.stopPropagation()}
                         onClick={(event) => {
@@ -243,6 +263,7 @@ export const CanvasFrameNode = React.memo(function CanvasFrameNode({
                     {editing ? (
                         <input
                             autoFocus
+                            aria-label={group ? "分组名称" : "背板名称"}
                             className="h-7 min-w-0 flex-1 rounded border bg-transparent px-2 text-sm font-semibold outline-none"
                             style={{ borderColor: theme.frame.activeStroke, color: theme.node.text }}
                             value={title}
@@ -260,15 +281,18 @@ export const CanvasFrameNode = React.memo(function CanvasFrameNode({
                     ) : (
                         <button
                             type="button"
-                            className="min-w-0 truncate text-left text-sm font-semibold"
+                            className="flex min-w-0 items-center gap-1 text-left text-sm font-semibold"
                             title={data.title}
-                            onDoubleClick={(event) => {
+                            aria-label={`编辑名称：${data.title}`}
+                            disabled={readOnly || linkedFolder || data.metadata?.locked}
+                            onMouseDown={(event) => event.stopPropagation()}
+                            onClick={(event) => {
                                 event.stopPropagation();
-                                if (readOnly) return;
                                 setEditing(true);
                             }}
                         >
-                            {compactFrameTitle}
+                            <span className="truncate">{compactFrameTitle}</span>
+                            {!readOnly && !linkedFolder && !data.metadata?.locked ? <Pencil className="size-3 shrink-0 opacity-60" /> : null}
                         </button>
                     )}
                     {workflowLabel ? (
@@ -283,9 +307,15 @@ export const CanvasFrameNode = React.memo(function CanvasFrameNode({
                     <span data-canvas-frame-count className="ml-auto shrink-0 pr-1 text-[var(--fs-label)] tabular-nums" style={{ color: theme.node.muted }}>
                         {childNodes.length}
                     </span>
+                    {openNode && (!group || readOnly) && (
+                        <button type="button" title="查看组内容" aria-label="查看组内容" className="grid size-8 shrink-0 place-items-center rounded-md hover:bg-foreground/5 focus-visible:outline-2"
+                            onMouseDown={event => event.stopPropagation()} onClick={() => openNode(data, "group")}>
+                            <Expand size={15} />
+                        </button>
+                    )}
                 </div>
 
-                {collapsed ? <FramePreview nodes={childNodes} frame={data} theme={theme} /> : null}
+                {collapsed ? <FramePreview nodes={childNodes} frame={data} theme={theme} headerHeight={FRAME_HEADER_HEIGHT * headerInverseScale} /> : null}
                     </>
                 )}
             </CometCard>
@@ -309,7 +339,7 @@ function frameWorkflowLabel(kind?: NonNullable<CanvasNodeData["metadata"]>["work
     return undefined;
 }
 
-function FramePreview({ nodes, frame, theme }: { nodes: CanvasNodeData[]; frame: CanvasNodeData; theme: CanvasTheme }) {
+function FramePreview({ nodes, frame, theme, headerHeight }: { nodes: CanvasNodeData[]; frame: CanvasNodeData; theme: CanvasTheme; headerHeight: number }) {
     const layout = useMemo(() => {
         if (!nodes.length) return [];
         const previewNodes = nodes.slice(0, 24);
@@ -319,27 +349,24 @@ function FramePreview({ nodes, frame, theme }: { nodes: CanvasNodeData[]; frame:
         const bottom = Math.max(...previewNodes.map((node) => node.position.y + node.height));
         const width = Math.max(right - left, 1);
         const height = Math.max(bottom - top, 1);
-        const previewWidth = Math.max(frame.width - 16, 1);
-        const previewHeight = Math.max(frame.height - FRAME_HEADER_HEIGHT - 8, 1);
-        const scale = Math.min(previewWidth / width, previewHeight / height);
-        const offsetX = (previewWidth - width * scale) / 2;
-        const offsetY = (previewHeight - height * scale) / 2;
+        // 用预览容器的实际内宽、内高等比缩放，避开标题及随画布缩放的边框。
+        const unit = `min(${100 / width}cqw, ${100 / height}cqh)`;
         return previewNodes.map((node) => ({
             node,
-            left: offsetX + (node.position.x - left) * scale,
-            top: offsetY + (node.position.y - top) * scale,
-            width: Math.max(node.width * scale, 12),
-            height: Math.max(node.height * scale, 10),
+            left: `calc(50% + ${node.position.x - left - width / 2} * ${unit})`,
+            top: `calc(50% + ${node.position.y - top - height / 2} * ${unit})`,
+            width: `calc(${node.width} * ${unit})`,
+            height: `calc(${node.height} * ${unit})`,
         }));
-    }, [frame.height, frame.width, nodes]);
+    }, [nodes]);
 
     return (
-        <div className="pointer-events-none absolute inset-x-2 bottom-2 overflow-hidden rounded-md" style={{ top: FRAME_HEADER_HEIGHT, background: theme.frame.preview }}>
+        <div className="pointer-events-none absolute inset-x-2 bottom-2 overflow-hidden rounded-md" style={{ top: headerHeight, containerType: "size", background: theme.frame.preview }}>
             {layout.length ? (
                 layout.map(({ node, ...style }) => {
                     const videoPreview = canvasNodeVideoPreviewUrl(node);
                     return <div key={node.id} className="absolute overflow-hidden rounded-[var(--r-xs)] border" style={{ ...style, background: theme.node.fill, borderColor: theme.node.stroke }}>
-                        {node.type === CanvasNodeType.Image && node.metadata?.content ? <img src={node.metadata.content} alt="" className="h-full w-full object-cover" loading="lazy" decoding="async" draggable={false} /> : null}
+                        {node.type === CanvasNodeType.Image ? <CanvasPreviewImage node={node} fit="cover" /> : null}
                         {videoPreview ? <img src={videoPreview} alt="" className="h-full w-full object-cover" loading="lazy" decoding="async" draggable={false} /> : null}
                         {node.type === CanvasNodeType.Video && !videoPreview ? <Video className="m-auto size-4 h-full opacity-40" /> : null}
                         {node.type === CanvasNodeType.Text ? <div className="line-clamp-3 p-1 text-[var(--fs-nano)] leading-[9px]" style={{ color: theme.node.text }}>{node.metadata?.content || node.title}</div> : null}
@@ -347,7 +374,7 @@ function FramePreview({ nodes, frame, theme }: { nodes: CanvasNodeData[]; frame:
                     </div>;
                 })
             ) : (
-                <div className="grid h-full place-items-center text-[var(--fs-label)]" style={{ color: theme.node.faint }}>空背板</div>
+                <div className="grid h-full place-items-center text-[var(--fs-label)]" style={{ color: theme.node.faint }}>{isCanvasGroup(frame) ? "空分组" : "空背板"}</div>
             )}
         </div>
     );

@@ -55,9 +55,9 @@ export function AssistantCompactAttachment({ name, kind, preview, expanded, feed
     removeDisabled?: boolean;
     fileNameInTrigger?: boolean;
 }) {
-    const showFileNameInTrigger = kind !== "image" && Boolean(expanded) && fileNameInTrigger;
+    const showFileNameInTrigger = Boolean(expanded) && fileNameInTrigger;
     const thumbnail = expanded ? <Popover trigger="click" placement="top" destroyOnHidden content={<div className="assistant-attachment-expanded">{expanded}</div>}>
-        <button type="button" className={`assistant-attachment-thumbnail${showFileNameInTrigger ? " assistant-attachment-file-trigger" : ""}`} aria-label={`预览 ${name}`}>
+        <button type="button" className={`assistant-attachment-thumbnail${showFileNameInTrigger ? " assistant-attachment-file-trigger" : ""}`} title={showFileNameInTrigger ? name : undefined} aria-label={`预览 ${name}`}>
             {preview}{showFileNameInTrigger ? <span className="assistant-attachment-name">{name}</span> : null}
         </button>
     </Popover> : <span className="assistant-attachment-file-icon">{preview}</span>;

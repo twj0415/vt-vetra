@@ -18,6 +18,23 @@ function render(turn = interrupted, options: { undone?: boolean; continue?: bool
 }
 
 describe("处理未完成仍保留可检查的结果", () => {
+    test("完成后只有一处过程入口，名称快照与明确引用仍保留，摘要不重复统计", () => {
+        const action = (id: string, toolName: string) => ({ type: "tool" as const, id, toolName, toolCallId: id, state: "completed" as const });
+        const html = render({ ...interrupted, error: null, errorReason: null, userText: "把 @[node:a] 放到 @[node:b] 旁边", selectedNodeIds: ["group", "a"],
+            referenceLabels: [{ token: "@[node:a]", kind: "image", title: "原图" }, { token: "@[node:b]", kind: "image", title: "参考图" }, { token: "@[node:group]", title: "角色组", kind: "frame", memberCount: 9 }],
+            createdAt: "2026-10-08T00:00:00Z", completedAt: "2026-10-08T00:00:08Z",
+            contentParts: [action("i1", "host_image_read"), action("i2", "host_image_read"), { type: "text", id: "s", text: "我先核对位置。" },
+                action("a", "canvas_nodes_create"), action("b", "canvas_node_bind_asset"), action("m", "canvas_node_move"),
+                { type: "thinking", id: "h", text: "内部草稿" }, { type: "text", id: "r", text: "已排好。" }],
+        });
+        expect(html).not.toContain("@[node:");
+        expect(html.match(/class="canvas-ref-chip"/g)).toHaveLength(3);
+        for (const text of ["原图", "参考图", "角色组", "9 个成员", "查看了 2 张图片", "将素材放入节点", "调整节点位置", "复制回复", "用时 8 秒"]) expect(html).toContain(text);
+        expect(html).not.toContain("内部草稿");
+        expect(html.indexOf("我先核对位置")).toBeLessThan(html.indexOf("将素材放入节点"));
+        expect(html.indexOf("思考过程")).toBeLessThan(html.indexOf("已排好。"));
+        expect(html).not.toContain("canvas-assistant-change-heading");
+    });
     test("超时保留回复、实际改动与撤销，并提供中性状态和继续入口", () => {
         const html = render();
         expect(html).toContain("两个草案已创建");
@@ -26,7 +43,7 @@ describe("处理未完成仍保留可检查的结果", () => {
         expect(html).toContain("尚未完成");
         expect(html).toContain("继续处理");
         expect(html).toContain('class="canvas-assistant-change"');
-        expect(html).toContain("查看处理详情");
+        expect(html).not.toContain("查看处理详情");
         expect(html).not.toContain("canvas-assistant-failed");
         expect(html).not.toContain("raw provider error");
     });
@@ -40,9 +57,9 @@ describe("处理未完成仍保留可检查的结果", () => {
         const html = render({ ...interrupted, error: null, errorReason: null, cancelled: true,
             contentParts: [{ type: "tool", id: "failed", toolCallId: "failed", toolName: "canvas.something.new", state: "failed" }],
         });
-        expect(html).toContain('class="canvas-assistant-change-heading"><strong>已新建 2 个节点</strong><span class="canvas-assistant-meta">本轮已停止</span>');
-        expect(buttons(html)).toContain("在画布上查看");
-        expect(buttons(html)).toContain("撤销这一轮");
+        expect(html).toContain('<strong>已新建 2 个节点</strong><span class="canvas-assistant-meta">本轮已停止</span>');
+        expect(html).toContain('aria-label="定位新增节点"');
+        expect(html).toContain('aria-label="撤销这一轮"');
         expect(html).toContain('aria-expanded="false"');
         expect(html.slice(html.indexOf('aria-label="处理过程详情"'))).toContain("未能修改画布");
         expect(html).not.toContain('title="未能修改画布"');
@@ -115,12 +132,12 @@ describe("技能标签只显示名称", () => {
     const hash = "352590bd".repeat(8);
     test("有名称时显示名称和版本", () => {
         const html = render({ ...interrupted, skills: [{ skillId: "s1", versionId: "cc4bb169", contentHash: hash, skillName: "短剧资产分批流程", version: "1" }] });
-        expect(html).toContain("技能：短剧资产分批流程 · 1");
+        expect(html).toContain('title="短剧资产分批流程 · 1"');
     });
     test("名称不可识别时说明已移除，不显示标识", () => {
         const html = render({ ...interrupted, skills: [{ skillId: "352590bd", versionId: "cc4bb169", contentHash: hash }],
             supplementInputs: [{ message: "补充", skills: [{ skillId: "352590bd", versionId: "cc4bb169", contentHash: hash }] }] });
-        expect(html).toContain("技能：已移除的技能");
+        expect(html).toContain("技能已不可识别");
         expect(html).not.toContain("352590bd");
         expect(html).not.toContain("cc4bb169");
     });

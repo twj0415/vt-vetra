@@ -129,6 +129,12 @@ describe("createImageNodeFromTextSource", () => {
         expect(created.imageNode.metadata?.status).not.toBe("loading");
         expect(created.connection).toEqual({ id: "conn-1", fromNodeId: "text-1", toNodeId: created.imageNode.id });
         expect(created.nextNodes.find((node) => node.id === "text-1")?.metadata?.status).toBe("success");
+        const portrait = createImageNodeFromTextSource({ sourceId: source.id, prompt: "一座桥", nodes: [source], connections: [], config: { size: "9:16" } });
+        expect(portrait.ok).toBe(true);
+        if (!portrait.ok) return;
+        expect(portrait.imageNode.position.x).toBe(source.position.x + source.width + 96);
+        expect(portrait.imageNode.position.y + portrait.imageNode.height / 2).toBe(source.position.y + source.height / 2);
+        expect(portrait.imageNode.width).toBe(405);
     });
 });
 

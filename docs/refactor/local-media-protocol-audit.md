@@ -84,7 +84,7 @@ true/false 是 manifest 的 requiresPublicMediaUrls；未声明在此字段上�
 | [gemini-veo](../../plugin-packages/google-gemini-veo/manifest.json) | false | 存在 Data URI 拆分，但 predictLongRunning 模板使用 image.inlineData；需核对所选 Veo API 版本，不标为已验证可用 |
 | [kling-video](../../plugin-packages/kling-video/manifest.json) | false | 通用 images/videos/audios JSON 模板；无供应商专用本地转换或上传，需按实际 endpoint/model 核对 |
 | [luma-dream-machine](../../plugin-packages/luma-dream-machine/manifest.json) | false | 错误放行本地 Data URI：官方当前文档明确要求 CDN 图片 URL，并使用 keyframes；当前为通用 images 模板 |
-| [minimax-video](../../plugin-packages/minimax-hailuo-video-v2/manifest.json) | false | 已在前一轮改为 2.0.1，解除强制 URL；已测本地图片→Data URI→content[]，秘塔实际兼容待用户生成验证 |
+| [minimax-video](../../plugin-packages/metaso/manifest.json) | false | 已在前一轮改为 2.0.1，解除强制 URL；已测本地图片→Data URI→content[]，秘塔实际兼容待用户生成验证 |
 | [newapi-channel-1](../../plugin-packages/newapi-media-task-v1/manifest.json) | true | manifest 为 true，但 media_policy.go 提前返回 false；实际不走该 URL 拦截，存在声明与执行矛盾 |
 | [newapi-channel-2](../../plugin-packages/newapi-video-generations-v1/manifest.json) | true | 前置强制 HTTPS；/v1/video/generations 包装需按实际网关合同确认 |
 | [novita-video](../../plugin-packages/novita-video/manifest.json) | true | 当前 /v3/video/create + image_url；官方另有 /v3/async/img2video + image_file(Base64)，不能只改开关冒充该接口 |

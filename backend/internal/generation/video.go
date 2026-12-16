@@ -570,7 +570,7 @@ func SeedanceTaskOptions(input Input) protocol.GenerationRequest {
 }
 
 func VideoImageRoleOrDefault(input Input, image Media, fallback string) string {
-	if metadataString(input.Metadata, "videoEditOperation") == "reference_to_video" {
+	if metadataString(input.Metadata, "videoEditOperation") == "reference_to_video" && (input.VideoCapability == nil || !input.VideoCapability.MixedFrameReferences) {
 		return "reference_image"
 	}
 	if id := metadataString(input.Metadata, "videoStartFrameNodeId"); id != "" && image.ID == id {

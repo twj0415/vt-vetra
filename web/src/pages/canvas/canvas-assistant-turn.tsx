@@ -1,6 +1,6 @@
-import { Button, Typography } from "antd";
+import { Button, Tooltip, Typography } from "antd";
 import { Crosshair, Undo2 } from "lucide-react";
-import { memo } from "react";
+import { Fragment, memo } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
@@ -8,7 +8,7 @@ import { ASSISTANT_PROPOSAL_UNDONE_TEXT, ASSISTANT_TURN_INCOMPLETE_TEXT, agentAs
 import { assistantFailureResolved, assistantResolvedFailureIds } from "@/lib/assistant-tool-resolution";
 import { assistantAnswerEchoed, assistantRecordedAnswer } from "@/lib/assistant-question-answers";
 
-import { ASSISTANT_UNDONE_INCOMPLETE_TEXT, assistantChangeSummary, assistantCompactionNote, assistantChangedNodeIds, assistantProposalActionLabel, assistantProposalText, assistantTurnCanContinue, assistantUnresolvedFailures, assistantUndoFailureText, assistantVisibleReply } from "./canvas-assistant-copy";
+import { ASSISTANT_UNDONE_INCOMPLETE_TEXT, assistantChangeSummary, assistantChangedNodeIds, assistantProposalActionLabel, assistantProposalText, assistantTurnCanContinue, assistantUnresolvedFailures, assistantUndoFailureText, assistantVisibleReply, canvasReplyContent } from "./canvas-assistant-copy";
 import { modelChannelLabel } from "@/lib/model-picker-options";
 import { dismissedProposalKey, type AssistantTurnStatus } from "./use-canvas-assistant";
 import { modelOptionName, resolveModelChannel, useEffectiveConfig } from "@/stores/use-config-store";
@@ -16,7 +16,8 @@ import { portraitPriceLines, seedancePortraitModel, seedancePortraitLabel } from
 import { portraitGenerationError } from "@/lib/model-selection";
 import { CanvasAssistantAttachments } from "./canvas-assistant-attachments";
 import { CanvasAssistantOutputs } from "./canvas-assistant-outputs";
-import { AssistantMessageContent } from "@/components/assistant/assistant-message-content";
+import { AssistantCopyButton } from "@/components/assistant/assistant-copy-button";
+import { canvasReferenceItem, selectedReferenceItems, type MessageReferences } from "./canvas-assistant-references";
 import { AssistantSkillChip } from "@/components/assistant/assistant-skills";
 import { assistantSkillMessageParts } from "@/lib/assistant-skill-mentions";
 import { AssistantProcess, type AssistantProcessProps } from "@/components/assistant/assistant-process";
@@ -27,6 +28,7 @@ import type { CreationQuestionAnswer } from "@/services/api/agent-assistant";
 
 type Props = {
     turn: AssistantTurn;
+    references?: MessageReferences;
     /** 整个会话的轮次：用来把回答对回原问题，并去掉只复述回答的用户消息。缺省只看本轮。 */
     turns?: AssistantTurn[];
     status?: AssistantTurnStatus;
@@ -56,12 +58,13 @@ export type CanvasAssistantLiveTurn = {
     running: boolean;
     startedAt?: string;
     notice?: string | null;
+    summary?: string;
     awaitingReceipt?: boolean;
-    supplements: { text: string; status: "sending" | "accepted" | "unconfirmed"; attachments?: AssistantAttachment[]; skills?: AssistantSkillSelection[] }[];
+    supplements: { text: string; status: "sending" | "accepted" | "unconfirmed"; attachments?: AssistantAttachment[]; skills?: AssistantSkillSelection[]; referenceLabels?: AssistantTurn["referenceLabels"] }[];
 };
 
 const conflictFieldLabels: Record<string, string> = {
-    dialogue: "建议台词", plotDescription: "建议剧情", durationSeconds: "建议时长",
+    dialogue: "建议台词", plotDescription: "建议剧情", durationSeconds: "建议时长", seconds: "建议时长（秒）", title: "建议名称", content: "建议内容",
     imageGenerationPrompt: "建议首帧", videoMotionPrompt: "建议视频描述",
 };
 
@@ -92,36 +95,43 @@ export const CanvasAssistantReply = memo(function CanvasAssistantReply({ text }:
     );
 });
 
-export function CanvasAssistantUserMessage({ text, skills = [], selectedCount, attachments = [] }: {
+export const CanvasAssistantUserMessage = memo(function CanvasAssistantUserMessage({ text, skills = [], selectedIds = [], attachments = [], references, labels, onLocate }: {
     text: string;
     skills?: AssistantSkillSelection[];
-    selectedCount: number;
+    selectedIds?: string[];
+    references?: MessageReferences;
+    labels?: AssistantTurn["referenceLabels"];
+    onLocate?: Props["onLocate"];
     attachments?: AssistantAttachment[];
 }) {
     const parts = assistantSkillMessageParts(text, skills);
-    const bubble = parts.length || selectedCount ? (
-        <div className="canvas-assistant-user">
-            <span style={{ whiteSpace: "pre-wrap" }}>{parts.map((part, index) => part.type === "skill"
-                ? <AssistantSkillChip key={`${part.skill.skillId}:${index}`} skill={part.skill} /> : part.text)}</span>
-            {selectedCount > 0 ? <span className="canvas-assistant-meta">带上了已选的 {selectedCount} 个节点</span> : null}
-        </div>
-    ) : null;
-    return attachments.length ? <div className="canvas-assistant-user-group">
-        <CanvasAssistantAttachments attachments={attachments} />
-        {bubble}
-    </div> : bubble;
-}
+    if (!parts.length && !selectedIds.length && !attachments.length) return null;
+    const snapshots = new Map(labels?.map(label => [label.token, label]));
+    const inlineNodes = new Set(Array.from(text.matchAll(/@\[node:([^\]\s]+)\]/g), match => match[1]));
+    const selection = selectedReferenceItems(selectedIds.filter(id => !inlineNodes.has(id)), references, { labels: snapshots, onLocate });
+    return <div className="canvas-assistant-user" data-foldable={selection.length + attachments.length > 6 || undefined}>
+        <CanvasAssistantAttachments attachments={attachments} selection={selection} />
+        {parts.length > 0 && <span className="canvas-assistant-user-text">{parts.map((part, index) => part.type === "skill"
+            ? <AssistantSkillChip key={`${part.skill.skillId}:${index}`} skill={part.skill} />
+            : part.text.split(/(@\[(?:node|asset):[^\]\s]+\])/g).map((value, offset) => <Fragment key={`${index}:${offset}`}>
+                {offset % 2 ? canvasReferenceItem(value, references, { label: snapshots.get(value), onLocate }).chip : value}
+            </Fragment>))}</span>}
+    </div>;
+});
 
 // 流式期间面板每帧重渲染一次；历史轮次的属性不变时跳过，避免整段 Markdown 反复解析。
-export const CanvasAssistantTurnView = memo(function CanvasAssistantTurnView({ turn, turns = [turn], status, handledProposals, proposalFeedback, runningProposalIds, canvasId, onLocate, onLocateRow, onUndo, onRunProposal, onDismissProposal, onContinue, onAnswer, onAnswerGroup, onCancelQuestions, answerDisabled, live }: Props) {
+export const CanvasAssistantTurnView = memo(function CanvasAssistantTurnView({ turn, references, turns = [turn], status, handledProposals, proposalFeedback, runningProposalIds, canvasId, onLocate, onLocateRow, onUndo, onRunProposal, onDismissProposal, onContinue, onAnswer, onAnswerGroup, onCancelQuestions, answerDisabled, live }: Props) {
     const config = useEffectiveConfig();
     const summary = assistantChangeSummary(turn.change);
-    const changedNodeIds = assistantChangedNodeIds(turn.change);
+    const localChange = turn.change?.canvasChanges?.length && canvasId ? turn.change.canvasChanges.find(item => item.canvasId === canvasId) : turn.change;
+    const changedNodeIds = assistantChangedNodeIds(localChange);
+    const createdNodeIds = assistantChangedNodeIds(localChange, true);
+    const locateLabel = createdNodeIds.length ? "定位新增节点" : "在画布上查看";
     const changedCanvasCount = new Set(turn.change?.canvasChanges?.map(item => item.canvasId) || []).size;
     const failedActions = assistantUnresolvedFailures(turn.toolCalls);
     const localCalls = (turn.toolCalls ?? []).filter(call => canvasId && call.args?.canvasId === canvasId);
-    const conflicts = localCalls.filter(call => call.errorReason === "revision_conflict"
-        && (call.tool === "canvas.node.update" || call.tool === "canvas.script.row.update"));
+    const conflicts = localCalls.filter((call, index) => call.errorReason === "revision_conflict" && !assistantFailureResolved(localCalls, index)
+        && (call.tool === "canvas.node.update" || call.tool === "canvas.nodes.update" || call.tool === "canvas.script.row.update"));
     const revisedRows = new Map<string, { nodeId: string; rowId: string }>();
     const failedRows = new Map<string, { nodeId: string; rowId: string }>();
     localCalls.forEach((call, index) => {
@@ -140,14 +150,20 @@ export const CanvasAssistantTurnView = memo(function CanvasAssistantTurnView({ t
         : agentAssistantFailureText(turn.errorReason ?? undefined, ASSISTANT_TURN_INCOMPLETE_TEXT);
     // 停止只影响回复；只有这一轮确实发起过生成，才提示生成仍在继续。
     const generationStarted = Boolean(turn.outputs?.length) || (turn.proposals || []).some(proposal => handledProposals.has(proposal.proposalId));
-    const compactionNote = assistantCompactionNote(turn.compactionReport);
     const answerEchoed = assistantAnswerEchoed(turn, turns);
     const stoppedGenerationNotice = "已提交的生成任务可能仍在处理，可以在任务里查看最终状态。";
     const incompleteLabel = canContinue ? "尚未完成" : "这一轮没有完成";
+    const { reply, stageNotes } = canvasReplyContent(turn);
+    const showReceipt = Boolean(summary && (!reply || turn.error || turn.cancelled || changedCanvasCount > 1 || failedActions.length));
+    const legacyTools = turn.toolCalls?.length && !turn.contentParts?.some(part => part.type === "tool");
     const processProps: AssistantProcessProps = {
+        canvas: true,
+        liveSummary: live?.summary,
+        stageNotes,
+        receipt: summary && !showReceipt && !undone ? <p className="assistant-process-foot">{summary}</p> : undefined,
         outcome: turn.cancelled ? "stopped" : turn.error ? "failed" : undefined,
-        parts: turn.contentParts,
-        tools: turn.contentParts === undefined ? processToolsFromCalls(turn.toolCalls) : undefined,
+        parts: legacyTools ? undefined : turn.contentParts,
+        tools: legacyTools ? processToolsFromCalls(turn.toolCalls) : undefined,
         plan: turn.plan,
         skillRouting: turn.skillRouting,
         loadedSkills: turn.loadedSkills?.map(skill => skill.skillName || DEFAULT_NAMES.skill),
@@ -155,7 +171,7 @@ export const CanvasAssistantTurnView = memo(function CanvasAssistantTurnView({ t
         running: Boolean(live?.running) && !live?.awaitingReceipt,
         syncing: Boolean(live?.awaitingReceipt),
         waitingForAnswer: !turn.error && !turn.cancelled && !undone && Boolean(turn.questions?.some(question => question.status !== "cancelled" && question.status !== "superseded" && !(question.answer || assistantRecordedAnswer(turns, turn.turnId, question.id)))),
-        startedAt: live?.startedAt ?? turn.createdAt,
+        startedAt: live?.startedAt ?? turn.attemptStartedAt ?? turn.createdAt,
         completedAt: turn.completedAt,
     };
 
@@ -164,29 +180,33 @@ export const CanvasAssistantTurnView = memo(function CanvasAssistantTurnView({ t
         <Button key={key} size="small" type="text" onClick={() => onLocateRow(nodeId, rowId)}>查看第 {index + 1} 处未完成的分镜</Button>
     )) : [];
     const hasFailedActions = failedActions.length > 0 || failedRows.size > 0;
+    const directResult = !live && reply && !turn.error && !turn.cancelled && !hasFailedActions && turn.toolCalls?.length === 1
+        && turn.toolCalls[0].toolCallId === `command-${turn.turnId}`;
     const continueAction = onContinue && !undone && (turn.error ? canContinue : hasFailedActions) ? <Button type={summary ? "text" : "default"} size="small" onClick={onContinue}>继续处理</Button> : null;
     const continueHint = continueAction && canContinue ? <span className="canvas-assistant-meta">在输入框里确认或补充要求后发送。</span> : null;
-    const detailsContent = turnFailure || failedRowLinks.length ? <div className="canvas-assistant-feedback">{turnFailure}{failedRowLinks}</div> : undefined;
     const resultState = turn.cancelled ? "本轮已停止" : turn.error ? incompleteLabel : hasFailedActions ? "部分操作未完成" : null;
     const undoTitle = changedCanvasCount > 1 ? "已撤销这一轮全部画布改动" : "已撤销画布改动";
 
     return (
         <div className="canvas-assistant-turn">
-            {compactionNote ? <p className="canvas-assistant-meta" role="note">{compactionNote}</p> : null}
-            <CanvasAssistantUserMessage text={answerEchoed ? "" : turn.userText} skills={answerEchoed ? undefined : turn.skills}
-                selectedCount={answerEchoed ? 0 : turn.selectedNodeIds?.length ?? 0} attachments={turn.attachments} />
-            {live?.awaitingReceipt ? <p className="canvas-assistant-meta" role="status">正在读取这次处理的最终结果，已有内容仍然保留。</p> : null}
+            {!answerEchoed && <CanvasAssistantUserMessage text={turn.userText} skills={turn.skills}
+                selectedIds={turn.selectedNodeIds} attachments={turn.attachments} references={references} labels={turn.referenceLabels} onLocate={onLocate} />}
             {live ? live.supplements.map((item, index) => <div key={`supplement:${index}`}>
-                <CanvasAssistantUserMessage text={item.text} skills={item.skills} selectedCount={0} attachments={item.attachments} />
+                <CanvasAssistantUserMessage text={item.text} skills={item.skills} attachments={item.attachments} references={references} labels={item.referenceLabels} onLocate={onLocate} />
                 <p className="canvas-assistant-meta" role="status" title={item.status === "accepted" ? "已收到补充要求，是否采用请看后续回复" : undefined}>{item.status === "accepted" ? "已收到" : item.status === "sending" ? "正在发送补充要求…" : "未能确认收到补充要求。请查看最新回复后再决定是否发送。"}</p>
             </div>) : turn.supplementInputs?.length ? turn.supplementInputs.map((input, index) => <div key={`supplement:${index}`}>
-                <CanvasAssistantUserMessage text={input.message} skills={input.skills} selectedCount={0} attachments={input.attachments} />
-            </div>) : (turn.supplements || []).map((text, index) => <CanvasAssistantUserMessage key={`supplement:${index}`} text={text} selectedCount={0} />)}
-            {!summary ? <AssistantProcess {...processProps} /> : null}
+                <CanvasAssistantUserMessage text={input.message} skills={input.skills} attachments={input.attachments} references={references} labels={input.referenceLabels} onLocate={onLocate} />
+            </div>) : (turn.supplements || []).map((text, index) => <CanvasAssistantUserMessage key={`supplement:${index}`} text={text} references={references} onLocate={onLocate} />)}
+            {!directResult && <AssistantProcess {...processProps} />}
             {live?.notice ? <p className="canvas-assistant-meta" role="status">{live.notice}</p> : null}
-            <AssistantMessageContent parts={turn.contentParts} reply={turn.reply} renderText={(text, id) => <CanvasAssistantReply key={id} text={text} />} />
+            {reply && <CanvasAssistantReply text={reply} />}
             {turn.outputs?.length ? <CanvasAssistantOutputs outputs={turn.outputs} /> : null}
-            {!turn.error && !turn.cancelled && onAnswer && onAnswerGroup && turn.questions?.length ? <CreationQuestionGroup questions={turn.questions} turnId={turn.turnId} answers={turn.questions.map(question => question.answer || assistantRecordedAnswer(turns, turn.turnId, question.id))} disabled={Boolean(answerDisabled)} expired={question => undone || question.status === "cancelled" || question.status === "superseded"} onAnswer={onAnswer} onAnswerGroup={onAnswerGroup} onCancel={onCancelQuestions ? groupId => onCancelQuestions(turn.turnId, groupId) : undefined} cancelDisabled={answerDisabled} hint="回答会保留并继续当前任务；付费生成仍需单独确认。" /> : null}
+            {!turn.error && !turn.cancelled && onAnswer && onAnswerGroup && turn.questions?.length ? <CreationQuestionGroup
+                collapseAnswers questions={turn.questions} turnId={turn.turnId}
+                answers={turn.questions.map(question => question.answer || assistantRecordedAnswer(turns, turn.turnId, question.id))}
+                disabled={Boolean(answerDisabled)} expired={question => undone || question.status === "cancelled" || question.status === "superseded"}
+                onAnswer={onAnswer} onAnswerGroup={onAnswerGroup} onCancel={onCancelQuestions ? groupId => onCancelQuestions(turn.turnId, groupId) : undefined}
+                cancelDisabled={answerDisabled} hint="回答会保留并继续当前任务；付费生成仍需单独确认。" /> : null}
             {!summary && turn.cancelled ? <p className="canvas-assistant-meta">{generationStarted ? `已停止后续执行。${stoppedGenerationNotice}` : "已停止。"}</p> : null}
             {!summary && turnFailure ? <div className={canContinue ? "canvas-assistant-incomplete" : "canvas-assistant-feedback"} role="status">
                 <strong>{incompleteLabel}</strong>
@@ -211,6 +231,7 @@ export const CanvasAssistantTurnView = memo(function CanvasAssistantTurnView({ t
                 const nodeId = typeof call.args?.nodeId === "string" ? call.args.nodeId : "";
                 const patch = call.args?.patch;
                 const fields = patch && typeof patch === "object" ? Object.entries(patch) : [];
+                const updates = call.tool === "canvas.nodes.update" && Array.isArray(call.args?.updates) ? call.args.updates : [];
                 return (
                     <details key={call.toolCallId ?? index} className="canvas-assistant-card">
                         <summary>画布已更新 · 查看助手建议</summary>
@@ -218,6 +239,11 @@ export const CanvasAssistantTurnView = memo(function CanvasAssistantTurnView({ t
                         {fields.filter(([key, value]) => ["title", "content"].includes(key) && typeof value === "string").map(([key, value]) => (
                             <ConflictText key={key} label={key === "title" ? "建议名称" : "建议内容"} value={String(value)} />
                         ))}
+                        {updates.map(({ nodeId, ...draft }, i) => <div key={nodeId}>
+                            <Button type="text" size="small" onClick={() => onLocate([nodeId])}>查看第 {i + 1} 个节点</Button>
+                            {Object.entries(draft).map(([key, value]) => typeof value === "string" && conflictFieldLabels[key]
+                                ? <ConflictText key={key} label={conflictFieldLabels[key]} value={value} /> : null)}
+                        </div>)}
                         {storyboardPatches(call).map(({ rowId, ...values }) => (
                             <div key={rowId}>
                                 {onLocateRow && nodeId ? <Button type="text" size="small" onClick={() => onLocateRow(nodeId, rowId)}>查看分镜当前稿</Button> : null}
@@ -228,27 +254,28 @@ export const CanvasAssistantTurnView = memo(function CanvasAssistantTurnView({ t
                 );
             })}
 
-            {summary ? (
+            {summary || (!live && reply) ? (
                 <div className="canvas-assistant-change">
-                    <div className="canvas-assistant-change-heading">
+                    {summary && (showReceipt || undone) && <div className="canvas-assistant-change-heading" role="status">
                         <strong>{undone ? undoTitle : summary}</strong>
                         {resultState ? <span className="canvas-assistant-meta">{resultState}</span> : null}
+                    </div>}
+                    {summary && turnFailure && <div className="canvas-assistant-feedback" role="status">{turnFailure}</div>}
+                    {summary && turn.cancelled && generationStarted ? <span className="canvas-assistant-meta">{stoppedGenerationNotice}</span> : null}
+                    {summary && !undone && changedCanvasCount > 1 ? <span className="canvas-assistant-meta">撤销会恢复这 {changedCanvasCount} 个画布本轮的全部改动。</span> : null}
+                    <div className="canvas-assistant-reply-actions" role="group" aria-label="回复操作">
+                        <AssistantCopyButton text={reply} />
+                        {summary && !undone && changedNodeIds.length > 0 && <Tooltip title={locateLabel}>
+                            <Button type="text" size="small" aria-label={locateLabel} icon={<Crosshair size={15} />} onClick={() => onLocate(createdNodeIds.length ? createdNodeIds : changedNodeIds)} />
+                        </Tooltip>}
+                        {summary && !undone && <Tooltip title="撤销这一轮">
+                            <Button type="text" size="small" aria-label="撤销这一轮" icon={<Undo2 size={15} />} loading={status?.undoing} onClick={() => onUndo(turn.turnId)} />
+                        </Tooltip>}
+                        {summary && continueAction}
                     </div>
-                    {turn.cancelled && generationStarted ? <span className="canvas-assistant-meta">{stoppedGenerationNotice}</span> : null}
-                    {!undone ? (
+                    {summary && !undone ? (
                         <>
-                            {changedCanvasCount > 1 ? <span className="canvas-assistant-meta">撤销会恢复这 {changedCanvasCount} 个画布本轮的全部改动。</span> : null}
-                            <div className="canvas-assistant-card-actions">
-                                {changedNodeIds.length > 0 ? (
-                                    <Button type="text" size="small" icon={<Crosshair className="size-3.5" />} onClick={() => onLocate(changedNodeIds)}>
-                                        在画布上查看
-                                    </Button>
-                                ) : null}
-                                <Button type="text" size="small" icon={<Undo2 className="size-3.5" />} loading={status?.undoing} onClick={() => onUndo(turn.turnId)}>
-                                    撤销这一轮
-                                </Button>
-                                {continueAction}
-                            </div>
+                            {failedRowLinks}
                             {continueHint}
                             {onLocateRow && revisedRows.size > 0 ? (
                                 <details>
@@ -259,7 +286,6 @@ export const CanvasAssistantTurnView = memo(function CanvasAssistantTurnView({ t
                             {status?.undoFailure ? <span className="canvas-assistant-meta">{changedCanvasCount > 1 && status.undoFailure === "canvas_changed" ? "其中一个画布后来又改过，这一轮未撤销。" : assistantUndoFailureText(status.undoFailure)}</span> : null}
                         </>
                     ) : null}
-                    <AssistantProcess {...processProps} details={{ label: "查看处理详情", content: detailsContent }} />
                 </div>
             ) : null}
 

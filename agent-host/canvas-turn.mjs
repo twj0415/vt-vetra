@@ -77,6 +77,8 @@ function asStringList(value) {
 export function collectTurnEffects(turn, opID, result, operationId) {
   if (!turn || !result || typeof result !== 'object') return turn;
   if (opID==='canvas.timeline.render') return turn;
+  if (opID === 'canvas.assets.import' && !result.created?.length) return turn;
+  if (typeof result.revision === 'number' && result.previousRevision === result.revision) return turn;
   if (turn.canvasId && result.canvasId && typeof result.revision==='number') {
     turn.canvasChanges ||= {};
     const target=turn.canvasChanges[result.canvasId] ||= {...newTurnAccumulator(),revisionBefore:result.canvasId===turn.canvasId ? turn.revisionBefore : result.revision-1};
@@ -87,11 +89,25 @@ export function collectTurnEffects(turn, opID, result, operationId) {
     turn.revisionAfter = result.revision;
     if (operationId) turn.operationIds.push(String(operationId));
   }
+  if (Array.isArray(result.updatedNodeIds)) {
+    turn.updatedNodeIds = [...new Set([...turn.updatedNodeIds, ...asStringList(result.updatedNodeIds)])];
+  }
   switch (opID) {
+    case 'canvas.nodes.arrange':
+    case 'canvas.nodes.configure':
+    case 'canvas.edges.create':
+    case 'canvas.character.save':
+    case 'canvas.script.create':
+    case 'canvas.batch.rows.append':
+      turn.createdNodeIds.push(...asStringList(result.createdNodeIds));
+      turn.createdEdgeIds.push(...asStringList(result.createdEdgeIds));
+      break;
     case 'canvas.timeline.update':
       if (result.timelineUpdated === true) turn.timelineUpdated = true;
       break;
     case 'canvas.nodes.create':
+    case 'canvas.assets.import':
+    case 'canvas.storyboard_group.create':
       for (const node of Array.isArray(result.created) ? result.created : []) {
         if (node && node.id) turn.createdNodeIds.push(String(node.id));
       }
@@ -157,7 +173,9 @@ export function sessionTitle(turns, loadedSkills = []) {
   const skillMention = /@\[skill:([^\]]+)\]/g;
   for (const turn of turns || []) {
     const original = String(turn?.userText || '');
-    const text = original.replace(skillMention, '').trim();
+    const labels = new Map((turn.referenceLabels || []).map(item => [item.token, item.title]));
+    const text = original.replace(skillMention, '').replace(/@\[(node|asset):[^\]]+\]/g, (token, kind) =>
+      labels.get(token) || (kind === 'node' ? '画布节点' : '素材')).trim();
     if (text) return text.slice(0, 40);
     for (const [, skillId] of original.matchAll(skillMention)) {
       const skillName = [...(turn.loadedSkills || []), ...(turn.skills || []), ...loadedSkills]

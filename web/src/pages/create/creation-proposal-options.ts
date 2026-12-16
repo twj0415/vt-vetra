@@ -135,7 +135,7 @@ function resolutionHeight(value: string) {
 }
 
 /** 视频同理：比例需在模型比例内，清晰度按分辨率高度取最接近档，时长取最接近的可选值。 */
-export function applyVideoProposalOptions(profile: VideoCapabilityConfig, intent: CreationProposalOptions): ProposalOptionsResult {
+export function applyVideoProposalOptions(profile: VideoCapabilityConfig, intent: CreationProposalOptions, currentResolution = profile.defaultResolution): ProposalOptionsResult {
     const result: ProposalOptionsResult = { options: {}, applied: [], skipped: [] };
     if (intent.aspectRatio) {
         if (profile.ratios.includes(intent.aspectRatio)) { result.options.size = intent.aspectRatio; result.applied.push(`比例 ${intent.aspectRatio}`); }
@@ -149,7 +149,7 @@ export function applyVideoProposalOptions(profile: VideoCapabilityConfig, intent
         else result.skipped.push(`清晰度${proposalQualityLabels[intent.quality]}`);
     }
     if (intent.seconds) {
-        const durations = profile.durationSupported === false ? [] : videoDurationOptions(profile);
+        const durations = profile.durationSupported === false ? [] : videoDurationOptions(profile, result.options.vquality || currentResolution);
         const chosen = durations.reduce<number | undefined>((best, value) => best === undefined || Math.abs(value - intent.seconds!) < Math.abs(best - intent.seconds!) ? value : best, undefined);
         if (chosen !== undefined) { result.options.videoSeconds = String(chosen); result.applied.push(`时长 ${chosen} 秒`); }
         else result.skipped.push(`时长 ${intent.seconds} 秒`);

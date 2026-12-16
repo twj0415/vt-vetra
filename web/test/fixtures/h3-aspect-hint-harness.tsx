@@ -6,21 +6,31 @@ import { App, ConfigProvider } from "antd";
 import { CanvasNodePromptPanel } from "../../src/components/canvas/canvas-node-prompt-panel";
 import { appQueryClient } from "../../src/lib/query-client";
 import type { CanvasResourceReference } from "../../src/lib/canvas/canvas-resource-references";
-import { useConfigStore } from "../../src/stores/use-config-store";
+import { createModelChannel, defaultConfig, useConfigStore } from "../../src/stores/use-config-store";
+import type { ModelCapabilityConfig } from "../../src/lib/model-capabilities";
+import manifest from "../../../plugin-packages/metaso/manifest.json";
 import { useCanvasThemeStore } from "../../src/stores/canvas/use-canvas-theme-store";
 import { CanvasNodeType, type CanvasNodeData } from "../../src/types/canvas";
 import { h3AspectConfig, h3Models, h3StyleModels } from "./h3-aspect-config";
 
 const dark = new URLSearchParams(location.search).get("theme") === "dark";
 useCanvasThemeStore.setState({ active: true, theme: dark ? "dark" : "light" });
-useConfigStore.getState().replaceConfig(h3AspectConfig());
+const metaso = new URLSearchParams(location.search).has("metaso");
+const model = metaso ? "MiniMax-H3" : "minimax-h3-max-turbo";
+if (metaso) {
+    const protocol = "metaso-video";
+    const provider = manifest.contributes.providers.find(provider => provider.id === protocol)!;
+    const capabilityConfig = provider.modelCapabilities!["MiniMax-H3"] as ModelCapabilityConfig;
+    const channel = createModelChannel({ id: "h3-custom", interfaceType: protocol, baseUrl: provider.baseUrl, models: [model], modelProfiles: [{ model, capability: "video", protocol, capabilityConfig }] });
+    useConfigStore.getState().replaceConfig({ ...defaultConfig, channels: [channel], model: `h3-custom::${model}`, videoModel: `h3-custom::${model}` });
+} else useConfigStore.getState().replaceConfig(h3AspectConfig());
 const image: CanvasResourceReference = { id: "fixture-image", nodeId: "frame", kind: "image", label: "图片1", title: "横屏首帧", active: true, previewUrl: "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="160" height="90"><rect width="160" height="90" fill="#87928f"/></svg>') };
 
 function Harness() {
-    const [references, setReferences] = useState<CanvasResourceReference[]>([image]);
+    const [references, setReferences] = useState<CanvasResourceReference[]>(metaso ? [] : [image]);
     const character: CanvasResourceReference = { ...image, id: "character", nodeId: "character", kind: "character", label: "角色1", title: "角色卡封面" };
-    const [node, setNode] = useState<CanvasNodeData>({ id: "video", type: CanvasNodeType.Video, title: "视频生成", position: { x: 0, y: 0 }, width: 360, height: 260, metadata: { model: "h3-custom::minimax-h3-max-turbo", composerContent: "人物走向镜头", videoStartFrameNodeId: "frame", size: "9:16", vquality: "768p", seconds: "15" } });
-    return <main style={{ padding: 16, maxWidth: 430, margin: "48px auto" }}>
+    const [node, setNode] = useState<CanvasNodeData>({ id: "video", type: CanvasNodeType.Video, title: "视频生成", position: { x: 0, y: 0 }, width: 360, height: 260, metadata: { model: `h3-custom::${model}`, composerContent: "人物走向镜头", videoStartFrameNodeId: metaso ? undefined : "frame", size: "9:16", vquality: "768p", seconds: metaso ? "6" : "15" } });
+    return <main style={{ padding: 16, maxWidth: 430, margin: metaso ? "58vh auto 0" : "48px auto" }}>
         <nav aria-label="验证场景" style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 16 }}>
             {h3Models.map((model) => <button key={model} onClick={() => setNode((current) => ({ ...current, metadata: { ...current.metadata, model: `h3-custom::${model}` } }))}>{model}</button>)}
             <button onClick={() => setNode((current) => ({ ...current, metadata: { ...current.metadata, model: `h3-custom::${h3StyleModels[0]}` } }))}>H3 手绘</button>

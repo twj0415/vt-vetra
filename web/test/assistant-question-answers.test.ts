@@ -21,3 +21,18 @@ test("普通消息和带附件的回答仍然显示", () => {
     const withAttachment = turn({ turnId: "answer", userText: "竖版", attachments: [cat], questionAnswer: { turnId: "ask", questionId: "q", optionId: "1", text: "竖版" } });
     expect(assistantAnswerEchoed(withAttachment, [withAttachment])).toBe(false);
 });
+
+test("回答中的继承附件、自由输入和整组确认只在原问题显示，补充要求和新附件保留", () => {
+    const ask = turn({ turnId: "ask", attachments: [cat], questions: [
+        { id: "length", question: "时长？", options: [] }, { id: "style", question: "光影？", options: [] },
+    ] });
+    const length = { turnId: "ask", questionId: "length", text: "按镜头决定" };
+    const style = { turnId: "ask", questionId: "style", text: "自动匹配" };
+    const single = turn({ turnId: "one", userText: length.text, questionAnswer: length, attachments: [cat] });
+    const group = turn({ turnId: "both", userText: "时长？\n按镜头决定\n\n光影？\n自动匹配", questionAnswers: [length, style], attachments: [cat] });
+    expect(assistantAnswerEchoed(single, [ask, single])).toBe(true);
+    expect(assistantAnswerEchoed(group, [ask, group])).toBe(true);
+    expect(assistantAnswerEchoed(group, [group])).toBe(false);
+    expect(assistantAnswerEchoed({ ...group, userText: "另加一段结尾" }, [ask])).toBe(false);
+    expect(assistantAnswerEchoed({ ...single, attachments: [{ ...cat, resourceId: "another" }] }, [ask])).toBe(false);
+});

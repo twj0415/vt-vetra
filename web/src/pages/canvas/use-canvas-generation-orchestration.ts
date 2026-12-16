@@ -8,6 +8,7 @@ import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
 import { captureUserScope, userScopeMatches } from "@/lib/user-scope-guard";
 
 import { promoteLegacyBatchTableSize } from "@/lib/canvas/canvas-batch-table";
+import type { CanvasBounds } from "@/lib/canvas/canvas-viewport";
 import { persistCanvasDocument } from "@/services/local-workspace-repository";
 import { cancelGenerationTask, type GenerationTask } from "@/services/api/task-center";
 import { canvasTaskConfirmation } from "./canvas-task-confirmation";
@@ -58,6 +59,8 @@ type UseCanvasGenerationOrchestrationOptions = {
     setDialogNodeId: Dispatch<SetStateAction<string | null>>;
     setGenerationHistoryOpen: Dispatch<SetStateAction<boolean>>;
     getCanvasCenter: () => Position;
+    getCanvasView?: () => CanvasBounds;
+    revealNewNodes?: (nodes: CanvasNodeData[]) => void;
 };
 
 export function useCanvasGenerationOrchestration({
@@ -79,6 +82,8 @@ export function useCanvasGenerationOrchestration({
     setDialogNodeId,
     setGenerationHistoryOpen,
     getCanvasCenter,
+    getCanvasView,
+    revealNewNodes,
 }: UseCanvasGenerationOrchestrationOptions) {
     const { message, modal } = App.useApp();
     const queryClient = useQueryClient();
@@ -265,6 +270,7 @@ export function useCanvasGenerationOrchestration({
                     projectId: owner.canvasId,
                     domainProjectId,
                     center: getCanvasCenter(),
+                    view: getCanvasView?.(),
                     nodes: nodesRef.current,
                     assets: useAssetStore.getState().assets,
                     readLiveNodes: () => readOwnedCanvasNodes({
@@ -280,6 +286,7 @@ export function useCanvasGenerationOrchestration({
                         setNodes((current) => insertedNodes.reduce((nodes, inserted) => rebaseInsertedCanvasNode(nodes, inserted), current));
                         setSelectedNodeIds(new Set([node.id]));
                         setGenerationHistoryOpen(false);
+                        revealNewNodes?.(insertedNodes);
                     },
                 });
             } catch (error) {
@@ -288,7 +295,7 @@ export function useCanvasGenerationOrchestration({
                 insertingHistory.current.exit();
             }
         },
-        [domainProjectId, getCanvasCenter, lifetime, message, nodesRef, projectId, setGenerationHistoryOpen, setNodes, setSelectedNodeIds],
+        [domainProjectId, getCanvasCenter, getCanvasView, lifetime, message, nodesRef, projectId, revealNewNodes, setGenerationHistoryOpen, setNodes, setSelectedNodeIds],
     );
 
     const reconcileImageBatchRootNode = useCallback(
@@ -343,8 +350,9 @@ export function useCanvasGenerationOrchestration({
             setSelectedNodeIds(new Set([created.imageNode.id]));
             setSelectedConnectionId(null);
             setDialogNodeId(created.imageNode.id);
+            revealNewNodes?.([created.imageNode]);
         },
-        [connectionsRef, effectiveConfig, message, nodesRef, setConnections, setDialogNodeId, setNodes, setSelectedConnectionId, setSelectedNodeIds],
+        [connectionsRef, effectiveConfig, message, nodesRef, revealNewNodes, setConnections, setDialogNodeId, setNodes, setSelectedConnectionId, setSelectedNodeIds],
     );
 
     return {

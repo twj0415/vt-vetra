@@ -1,11 +1,11 @@
 import type { ModelChannel, ModelCapability } from "@/stores/use-config-store";
 import { buildApiUrl } from "@/stores/use-config-store";
-import { defaultModelCapabilityConfig } from "@/lib/model-capabilities";
 import { inferProtocolCapabilityFromModel, modelProtocolCapability, type ModelProtocolDefinition } from "@/lib/model-protocols";
-import { catalogEndpointCapability, type ChannelModelCatalogItem } from "@/lib/channel-model-catalog";
+import { catalogEndpointCapability, changeModelProtocol, refreshModelCapabilities, type ChannelModelCatalogItem } from "@/lib/channel-model-catalog";
 
 export const MODEL_SERVICE_PRESETS = [
     { id: "compatible", name: "第三方模型服务", subtitle: "OpenAI 兼容 API · 中转服务", icon: "OpenAI", baseUrl: "", apiFormat: "openai" },
+    { id: "metaso", name: "秘塔", subtitle: "H3 图片 · 视频 · HappyWan · Seedance", icon: "", baseUrl: "https://metaso.cn/api/minimax", apiFormat: "openai" },
     { id: "openai", name: "OpenAI", subtitle: "文本 · 图片 · 视频", icon: "OpenAI", baseUrl: "https://api.openai.com/v1", apiFormat: "openai" },
     { id: "gemini", name: "Google Gemini", subtitle: "文本 · 图片 · Veo 视频", icon: "Gemini", baseUrl: "https://generativelanguage.googleapis.com", apiFormat: "gemini" },
     { id: "ark", name: "火山方舟", subtitle: "文本 · 即梦图片 · Seedance 视频", icon: "Volcengine", baseUrl: "https://ark.cn-beijing.volces.com/api/v3", apiFormat: "openai" },
@@ -14,12 +14,30 @@ export type ModelServicePresetId = typeof MODEL_SERVICE_PRESETS[number]["id"];
 
 export function servicePresetFor(channel: ModelChannel): ModelServicePresetId {
     try {
-        const host = new URL(channel.baseUrl).hostname;
+        const url = new URL(channel.baseUrl);
+        const host = url.hostname;
+        if (url.origin === "https://metaso.cn" && /^\/api\/minimax(?:\/v1)?\/?$/.test(url.pathname)) return "metaso";
         if (host === "api.openai.com") return "openai";
         if (host === "generativelanguage.googleapis.com") return "gemini";
         if (/^ark\.[a-z0-9-]+\.volces\.com$/.test(host) || host === "ark.ap-southeast.bytepluses.com") return "ark";
     } catch { /* An unfinished connection has no provider identity yet. */ }
     return "compatible";
+}
+
+export function metasoVideoUpgrades(channel: ModelChannel, protocols: ModelProtocolDefinition[]) {
+    if (servicePresetFor(channel) !== "metaso") return [];
+    const provider = protocols.find(item => item.value === "metaso-video" && item.enabled !== false);
+    if (!provider?.modelCapabilities) return [];
+    const upgrades = [];
+    for (const model of channel.models) {
+        if (!Object.hasOwn(provider.modelCapabilities, model)) continue;
+        const profile = channel.modelProfiles?.find(item => item.model === model);
+        if ((profile?.protocol || channel.interfaceType) !== "minimax-video") continue;
+        upgrades.push(refreshModelCapabilities({
+            ...profile, model, capability: "video", protocol: provider.value, authType: provider.authType, defaultOptions: undefined,
+        }, provider, undefined, true));
+    }
+    return upgrades;
 }
 
 // Endpoint metadata is a hint, only resolve to protocols the host actually offers.
@@ -28,19 +46,24 @@ export function serviceModelProfile(channel: ModelChannel, item: ChannelModelCat
     const fullvideoFull = ["sd-native-full-2.0", "sd-native-full-2.5", "原生不卡人脸-全参2.0", "原生不卡人脸-全参2.5"].includes(item.id);
     const inferredCapability = inferProtocolCapabilityFromModel(item.id);
     const modelIdentityCapability = inferredCapability === "text" ? undefined : inferredCapability;
-    const catalogCapability = item.modelType || catalogEndpointCapability(item) || (fullvideoFull ? "video" : undefined);
-    const knownCapability = explicitCapability || catalogCapability || modelIdentityCapability;
-    const capability = knownCapability || existing?.capability || inferredCapability;
+    const videoHint = fullvideoFull || item.videoCapabilities || item.options?.durationSeconds?.length || item.defaultParameters?.durationSeconds;
+    const catalogCapability = item.modelType || catalogEndpointCapability(item) || (videoHint ? "video" : undefined);
+    const preset = channel.apiFormat === "gemini" ? "gemini" : servicePresetFor(channel);
+    const template = protocols.find(p => p.enabled !== false && Object.hasOwn(p.modelCapabilities || {}, item.id) && (p.value === channel.interfaceType || (preset === "metaso" && p.value.startsWith("metaso-"))));
+    const savedMediaType = existing?.protocol && existing.capability !== "text" ? existing.capability : undefined;
+    const knownCapability = explicitCapability || template?.capability || catalogCapability || savedMediaType || modelIdentityCapability;
+    const capability = knownCapability || existing?.capability || modelProtocolCapability(channel.interfaceType, protocols) || inferredCapability;
     if (existing?.protocol && !explicitCapability) {
         const definition = protocols.find((protocol) => protocol.value === existing.protocol && protocol.enabled !== false);
         const protocolCapability = definition?.capability || modelProtocolCapability(existing.protocol, protocols);
         if (!knownCapability || !protocolCapability || protocolCapability === capability) {
+            if (definition?.modelCapabilities && !existing.capabilityConfig?.[capability]) return refreshModelCapabilities({ ...existing, capability, authType: definition.authType }, definition, item);
             if (definition && definition.authType !== existing.authType) return { ...existing, capability, authType: definition.authType };
             return existing.capability === capability ? existing : { ...existing, capability };
         }
     }
-    const preset = channel.apiFormat === "gemini" ? "gemini" : servicePresetFor(channel);
     const candidates: Record<ModelServicePresetId, Partial<Record<ModelCapability, string>>> = {
+        metaso: { video: "metaso-video", image: "metaso-h3-image" },
         compatible: { text: "chat-completion", image: "openai-image", audio: "openai-audio" },
         openai: { text: "openai-response", image: "openai-image", video: "newapi" },
         gemini: { text: "gemini-generate-content", image: "gemini-image", video: "gemini-veo" },
@@ -49,13 +72,18 @@ export function serviceModelProfile(channel: ModelChannel, item: ChannelModelCat
     const endpoints: Record<string, string> = { "responses": "openai-response", "openai-responses": "openai-response", "chat.completions": "chat-completion", "chat-completions": "chat-completion", "images.generations": "openai-image", "image-generation": "openai-image", "audio.speech": "openai-audio", "openai-video": "newapi", "openai-videos": "newapi", "video-generations-json": "video-generations-json", "volcengine-ark-video": "volcengine-ark-video" };
     const endpoint = item.supportedEndpointTypes?.map((value) => endpoints[value.trim().toLowerCase()]).find((id) => protocols.some((p) => p.value === id && p.capability === capability && p.enabled !== false));
     const inherited = protocols.find((p) => p.value === channel.interfaceType && p.capability === capability && p.enabled !== false)?.value;
-    let proposed = inherited || endpoint || candidates[preset][capability];
+    const matchingTemplate = template?.capability === capability ? template.value : undefined;
+    let proposed = matchingTemplate || inherited || endpoint || candidates[preset][capability];
     // Model names identify a family, not a provider's wire protocol. Ask the
     // user to select its contract unless the catalog explicitly declares it.
     if (fullvideoFull && capability === "video" && !inherited) proposed = item.supportedEndpointTypes?.includes("full-video") ? "full-video" : undefined;
     const definition = protocols.find((p) => p.value === proposed && p.capability === capability && p.enabled !== false);
-    const protocol = definition?.value;
-    return { ...existing, model: item.id, displayName: existing?.displayName || item.displayName, capability, protocol, authType: definition ? definition.authType : existing?.authType, capabilityConfig: existing?.capability === capability && existing.capabilityConfig ? existing.capabilityConfig : (capability === "image" || capability === "video") && protocol ? defaultModelCapabilityConfig(protocol, item.id) : undefined };
+    const profile = { ...existing, model: item.id, displayName: existing?.displayName || item.displayName, capability: existing?.capability || capability };
+    if (item.videoPricing !== undefined) profile.videoPricing = item.videoPricing;
+    if (existing && existing.protocol === definition?.value && existing.capability === capability) {
+        return refreshModelCapabilities({ ...profile, authType: definition?.authType }, definition, item);
+    }
+    return changeModelProtocol(profile, capability, definition, item);
 }
 
 export function channelAllowsEmptyAPIKey(channel: Pick<ModelChannel, "models" | "modelProfiles" | "interfaceType">, protocols?: ModelProtocolDefinition[]) {
