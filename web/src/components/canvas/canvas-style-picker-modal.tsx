@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Clock3, Copy, Palette, Pencil, Plus, Search, SlidersHorizontal, Star, Trash2, UserRound } from "lucide-react";
-import { App, Button, Input } from "antd";
+import { Check, Clock3, Copy, Eye, Palette, Pencil, Plus, Search, SlidersHorizontal, Star, Trash2, UserRound } from "lucide-react";
+import { App, Button } from "antd";
+import { CollectionSearch, FilterChips } from "@/components/layout/collection-page";
 import { AppDialog, appConfirm } from "@/components/ui/product/app-modal";
 import { nanoid } from "nanoid";
 
@@ -447,6 +448,7 @@ export function CanvasStylePickerModal({ open, value, currentProfile, startInEdi
     const theme = canvasThemes[useActiveTheme()];
     const localMode = workspaceCapabilities().local;
     const [detailPreset, setDetailPreset] = useState<CanvasStylePreset | null>(null);
+    const [pendingId, setPendingId] = useState<string>();
     const [tab, setTab] = useState<StyleCenterTab>("system");
     const [query, setQuery] = useState("");
     const [category, setCategory] = useState("全部");
@@ -461,20 +463,26 @@ export function CanvasStylePickerModal({ open, value, currentProfile, startInEdi
     const profileEntities = profilesQuery.data?.profiles || [];
 
     useEffect(() => {
-        if (!open) return;
+        if (!open) {
+            setDetailPreset(null);
+            setPendingId(undefined);
+            return;
+        }
+        setPendingId(value);
         setTab("system");
         setQuery("");
         setCategory("全部");
         setSystemFavoriteIds(readStyleIds(STORAGE_KEYS.canvasStyleFavorites));
         setRecentIds(readStyleIds(STORAGE_KEYS.canvasStyleRecent));
         setEditor(startInEditor && currentProfile?.source !== "user" && currentProfile ? { profile: editableCopy(currentProfile) } : null);
-    }, [currentProfile, scope, open, startInEditor]);
+    }, [currentProfile, scope, open, startInEditor, value]);
 
     const userItems = useMemo<UserStyleLibraryItem[]>(() => profileEntities.flatMap((entity) => {
         const preset = userStylePreset(entity);
         return preset ? [{ kind: "user" as const, preset, entity }] : [];
     }), [profileEntities]);
     const systemItems = useMemo<SystemStyleLibraryItem[]>(() => canvasStylePresets.map((preset) => ({ kind: "system", preset })), []);
+    const pendingItem = systemItems.find(item => item.preset.id === pendingId) ?? userItems.find(item => item.preset.id === pendingId);
     const categories = useMemo(() => ["全部", ...Array.from(new Set(canvasStylePresets.map((preset) => preset.category)))], []);
 
     useEffect(() => {
@@ -595,49 +603,60 @@ export function CanvasStylePickerModal({ open, value, currentProfile, startInEdi
                 rootClassName="canvas-style-picker-modal"
                 open={open}
                 title="风格中心"
-                subtitle="系统规范 · 个人风格 · 作品快照"
                 width="min(1240px, calc(100vw - 24px))"
                 onClose={onClose}
+                busy={applying}
+                extra={<Button size="small" icon={<Plus className="size-3.5" />} onClick={createNewStyle} disabled={applying}>新建风格</Button>}
+                footer={<>
+                    <div className="app-dialog-footer-note flex items-center gap-2 text-left" aria-live="polite">
+                        {pendingItem ? <>
+                            <img className="hidden h-9 w-16 rounded-[var(--r-md)] object-cover sm:block" src={pendingItem.preset.imageUrl} alt="" />
+                            <span className="truncate">{pendingId === value ? "当前" : "已选"} · {pendingItem.preset.title}</span>
+                        </> : <span>选择作品画风</span>}
+                    </div>
+                    <Button disabled={applying} onClick={onClose}>取消</Button>
+                    <Button type="primary" loading={applying} disabled={!pendingItem || pendingId === value} onClick={() => pendingItem && selectItem(pendingItem)}>应用到作品</Button>
+                </>}
                 bodyClassName="!p-0"
             >
-                <div className="canvas-style-center-shell flex min-h-0 flex-col overflow-hidden" style={{ color: theme.node.text, background: theme.node.panel }}>
-                    <div className="flex min-h-16 flex-col gap-3 border-b px-4 py-3 sm:flex-row sm:items-center sm:justify-end sm:px-5" style={{ borderColor: theme.node.stroke }}>
-                        <div className="flex min-w-0 gap-2 sm:items-center">
-                            <Input allowClear className="style-center-search min-w-0 flex-1" prefix={<Search className="size-3.5 text-foreground/35" />} value={query} placeholder="搜索风格、题材或媒介" onChange={(event) => setQuery(event.target.value)} />
-                            <Button type="primary" className="shrink-0" icon={<Plus className="size-3.5" />} onClick={createNewStyle}>新建风格</Button>
-                        </div>
-                    </div>
+                <div className="canvas-style-center-shell flex min-h-0 flex-col overflow-hidden">
                     <div className="style-center-workspace grid min-h-0 flex-1">
-                        <div className="style-center-toolbar min-w-0 border-b px-3 py-2 sm:px-4" style={{ borderColor: theme.node.stroke }}>
-                            <nav className="style-center-primary-nav flex gap-1" aria-label="风格中心视图">
-                                <StyleCenterNavItem active={tab === "system"} icon={<Palette className="size-3.5" />} label="系统风格" count={systemItems.length} onClick={() => setTab("system")} />
-                                <StyleCenterNavItem active={tab === "mine"} icon={<UserRound className="size-3.5" />} label="我的风格" count={userItems.length} onClick={() => setTab("mine")} />
-                                <StyleCenterNavItem active={tab === "favorites"} icon={<Star className="size-3.5" />} label="收藏" onClick={() => setTab("favorites")} />
-                                <StyleCenterNavItem active={tab === "recent"} icon={<Clock3 className="size-3.5" />} label="最近使用" onClick={() => setTab("recent")} />
-                            </nav>
+                        <div className="style-center-toolbar min-w-0 px-3 pt-3 sm:px-4">
+                            <FilterChips<StyleCenterTab>
+                                label="风格中心视图"
+                                className="style-center-primary-nav"
+                                mode="tabs"
+                                value={tab}
+                                onChange={setTab}
+                                options={[
+                                    { value: "system", label: "系统风格", icon: <Palette />, count: systemItems.length },
+                                    { value: "mine", label: "我的风格", icon: <UserRound />, count: userItems.length },
+                                    { value: "favorites", label: "收藏", icon: <Star /> },
+                                    { value: "recent", label: "最近使用", icon: <Clock3 /> },
+                                ]}
+                            />
+                            <CollectionSearch value={query} label="搜索风格" placeholder="搜索风格、题材或媒介" onChange={setQuery} />
                             {tab === "system" ? (
-                                <div className="mt-2 border-t pt-2" style={{ borderColor: theme.node.stroke }}>
-                                    <nav className="style-center-category-nav flex gap-1" aria-label="系统风格分类">
-                                        {categories.map((item) => <button key={item} type="button" aria-current={category === item ? "page" : undefined} className={`style-center-category-item h-9 shrink-0 rounded-md px-2.5 text-left text-xs outline-none transition-colors focus-visible:ring-2 ${category === item ? "is-active font-medium" : ""}`} onClick={() => setCategory(item)}>{item}</button>)}
-                                    </nav>
-                                </div>
+                                <FilterChips
+                                    className="style-center-category-nav"
+                                    label="系统风格分类"
+                                    options={categories.map(value => ({ value, label: value }))}
+                                    value={category}
+                                    onChange={setCategory}
+                                />
                             ) : null}
                         </div>
                         <main className="flex min-h-0 min-w-0 flex-col">
-                            <div className="flex h-11 shrink-0 items-center justify-between gap-3 border-b px-3 sm:px-4" style={{ borderColor: theme.node.stroke }}>
-                                <div className="min-w-0 truncate text-xs font-medium">{styleCenterViewTitle(tab, category)}</div>
-                                <div className="shrink-0 text-[var(--fs-tiny)] tabular-nums" style={{ color: theme.node.muted }}>{visibleItems.length} 个风格</div>
-                            </div>
+                            <span className="sr-only" role="status">{styleCenterViewTitle(tab, category)}，{visibleItems.length} 个风格</span>
                             <div className="style-center-grid thin-scrollbar min-h-0 flex-1 content-start overflow-y-auto p-3 sm:p-4">
                             {visibleItems.map((item) => (
                                 <StyleCenterCard
                                     key={`${item.kind}-${item.preset.id}`}
                                     item={item}
-                                    active={item.preset.id === value}
+                                    active={item.preset.id === pendingId}
                                     applying={applying}
                                     favorite={item.kind === "user" ? item.entity.favorite : systemFavoriteIds.includes(item.preset.id)}
-                                    theme={theme}
-                                    onApply={() => selectItem(item)}
+                                    onPick={() => setPendingId(item.preset.id)}
                                     onDetail={() => setDetailPreset(item.preset)}
                                     onFavorite={() => item.kind === "user" ? favoriteMutation.mutate({ id: item.entity.id, favorite: !item.entity.favorite }) : toggleSystemFavorite(item.preset.id)}
                                     onCopy={() => copyPreset(item.preset)}
@@ -651,7 +670,7 @@ export function CanvasStylePickerModal({ open, value, currentProfile, startInEdi
                     </div>
                 </div>
             </AppDialog>
-            <CanvasStyleDetailModal open={Boolean(detailPreset)} preset={detailPreset} selected={detailPreset?.id === value} onClose={() => setDetailPreset(null)} onSelect={(preset) => { setDetailPreset(null); const item = [...systemItems, ...userItems].find((candidate) => candidate.preset.id === preset.id); if (item) selectItem(item); }} />
+            <CanvasStyleDetailModal open={Boolean(detailPreset)} preset={detailPreset} onClose={() => setDetailPreset(null)} onSelect={(preset) => { setPendingId(preset.id); setDetailPreset(null); }} />
             <StyleProfileEditorModal open={Boolean(editor)} initialProfile={editor?.profile || null} saving={saveMutation.isPending} onClose={() => setEditor(null)} onSave={(profile, apply) => saveMutation.mutate({ profile, apply })} />
         </>
     );
@@ -695,25 +714,25 @@ function changeLocalStyleProfiles(scope: string, update: (items: UserStyleProfil
     return write;
 }
 
-function StyleCenterCard({ item, active, applying, favorite, theme, onApply, onDetail, onFavorite, onCopy, onEdit, onDelete }: { item: StyleLibraryItem; active: boolean; applying: boolean; favorite: boolean; theme: (typeof canvasThemes)[keyof typeof canvasThemes]; onApply: () => void; onDetail: () => void; onFavorite: () => void; onCopy: () => void; onEdit?: () => void; onDelete?: () => void }) {
+function StyleCenterCard({ item, active, applying, favorite, onPick, onDetail, onFavorite, onCopy, onEdit, onDelete }: { item: StyleLibraryItem; active: boolean; applying: boolean; favorite: boolean; onPick: () => void; onDetail: () => void; onFavorite: () => void; onCopy: () => void; onEdit?: () => void; onDelete?: () => void }) {
     const { preset } = item;
     return (
-        <article className={`style-center-card group flex min-w-0 flex-col overflow-hidden rounded-md border ${active ? "is-active" : ""}`} style={{ background: theme.canvas.background, borderColor: active ? theme.node.activeStroke : theme.node.stroke, boxShadow: active ? `inset 0 0 0 1px ${theme.node.activeStroke}` : undefined }}>
-            <div className="relative overflow-hidden border-b" style={{ borderColor: theme.node.stroke }}>
-                <button type="button" className="style-center-card-cover block w-full overflow-hidden outline-none focus-visible:ring-2 focus-visible:ring-inset" style={{ "--tw-ring-color": theme.node.activeStroke } as CSSProperties} onClick={onDetail} aria-label={`查看${preset.title}规范`}>
+        <article className={`style-center-card group min-w-0 ${active ? "is-active" : ""}`}>
+            <div className="relative">
+                <button type="button" className="style-center-card-cover overflow-hidden" aria-pressed={active} disabled={applying} onClick={onPick} aria-label={`选择${preset.title}`}>
                     <img src={preset.imageUrl} width="640" height="360" loading="lazy" decoding="async" alt={`${preset.title}画风示意`} className="h-full w-full object-cover motion-safe:transition-transform" />
+                    {active ? <span className="style-center-check"><Check size={16} aria-hidden /></span> : null}
                 </button>
                 <button type="button" className={`style-center-favorite-action absolute right-2 top-2 grid size-8 place-items-center rounded-md outline-none focus-visible:ring-2 ${favorite ? "is-active" : ""}`} onClick={onFavorite} aria-label={favorite ? "取消收藏" : "收藏"} title={favorite ? "取消收藏" : "收藏"}><Star className="size-3.5" fill={favorite ? "currentColor" : "none"} /></button>
             </div>
-            <div className="flex min-h-0 flex-1 flex-col px-3 pt-3">
-                <h3 className="truncate text-sm font-semibold" title={preset.title}>{preset.title}</h3>
-                <span className="mt-1 truncate text-[var(--fs-tiny)]" style={{ color: theme.node.muted }}>{item.kind === "user" ? "我的风格" : preset.category}</span>
-            </div>
-            <footer className="mt-2 flex min-h-11 items-center gap-1 border-t px-2" style={{ borderColor: theme.node.stroke }}>
+            <footer className="mt-1 flex items-center">
+                <h3 className="min-w-0 flex-1 truncate text-sm font-medium" title={preset.title}>
+                    <button type="button" className="block w-full truncate text-left" disabled={applying} onClick={onPick}>{preset.title}</button>
+                </h3>
+                <IconAction label={`查看${preset.title}规范`} onClick={onDetail}><Eye className="size-4" /></IconAction>
                 <IconAction label="复制并编辑" onClick={onCopy}><Copy className="size-3.5" /></IconAction>
                 {onEdit ? <IconAction label="编辑风格" onClick={onEdit}><Pencil className="size-3.5" /></IconAction> : null}
                 {onDelete ? <IconAction label="删除风格" danger onClick={onDelete}><Trash2 className="size-3.5" /></IconAction> : null}
-                <Button type="default" size="small" className={`style-center-apply-button ml-auto ${active ? "is-current" : ""}`} disabled={active || applying} icon={active ? <Check className="size-3.5" /> : <Palette className="size-3.5" />} onClick={onApply}>{active ? "当前" : "应用"}</Button>
             </footer>
         </article>
     );
@@ -721,10 +740,6 @@ function StyleCenterCard({ item, active, applying, favorite, theme, onApply, onD
 
 function IconAction({ label, danger = false, onClick, children }: { label: string; danger?: boolean; onClick: () => void; children: ReactNode }) {
     return <button type="button" className={`style-center-icon-action grid size-8 place-items-center rounded-md outline-none focus-visible:ring-2 ${danger ? "is-danger" : ""}`} onClick={onClick} aria-label={label} title={label}>{children}</button>;
-}
-
-function StyleCenterNavItem({ active, icon, label, count, onClick }: { active: boolean; icon: ReactNode; label: string; count?: number; onClick: () => void }) {
-    return <button type="button" aria-current={active ? "page" : undefined} className={`style-center-nav-item flex h-11 min-w-fit items-center gap-2 rounded-md px-2.5 text-xs outline-none transition-colors focus-visible:ring-2 lg:w-full ${active ? "is-active font-medium" : ""}`} onClick={onClick}>{icon}<span className="whitespace-nowrap">{label}</span>{count !== undefined ? <span className="ml-auto tabular-nums opacity-55">{count}</span> : null}</button>;
 }
 
 function styleCenterViewTitle(tab: StyleCenterTab, category: string) {

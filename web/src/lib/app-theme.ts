@@ -1,12 +1,14 @@
 import type { ThemeConfig } from "antd";
 import { theme as antdTheme } from "antd";
 
-import { getSkinAntOverrides, normalizeSkinID } from "@/lib/skin-themes";
+import { DEFAULT_CLASSIC_SKIN, getSkinAntOverrides, normalizeSkinID } from "@/lib/skin-themes";
+
+const defaultControls = DEFAULT_CLASSIC_SKIN.tokens.components;
 
 // 主操作、普通选择和开关是不同交互语义，必须各自维护成对的背景/前景色。
 const controlTheme = {
     light: {
-        solidBg: "#171717",
+        solidBg: "#000000",
         solidHoverBg: "#303030",
         solidActiveBg: "#404040",
         solidFg: "#ffffff",
@@ -45,10 +47,10 @@ const controlTheme = {
         tableSelectedHoverBg: "rgba(17, 17, 17, 0.08)",
     },
     dark: {
-        solidBg: "#f5f5f5",
-        solidHoverBg: "#ffffff",
-        solidActiveBg: "#e5e5e5",
-        solidFg: "#171717",
+        solidBg: "#ffffff",
+        solidHoverBg: "#e5e5e5",
+        solidActiveBg: "#cccccc",
+        solidFg: "#000000",
         checkBg: "#f5f5f5",
         checkHoverBg: "#ffffff",
         checkActiveBg: "#e5e5e5",
@@ -89,6 +91,7 @@ const controlTheme = {
 export function getAntThemeConfig(dark: boolean, skinID: unknown = "classic"): ThemeConfig {
     const baseColor = dark ? controlTheme.dark : controlTheme.light;
     const skin = getSkinAntOverrides(skinID, dark ? "dark" : "light");
+    const inputRadius = skin.inputRadius ?? defaultControls.inputRadius;
     const color = {
         ...baseColor,
         solidBg: skin.primary || baseColor.solidBg,
@@ -184,13 +187,13 @@ export function getAntThemeConfig(dark: boolean, skinID: unknown = "classic"): T
             colorBorderSecondary: dark ? "rgba(255, 255, 255, 0.1)" : "rgba(17, 17, 17, 0.09)",
             boxShadowSecondary:
                 skin.shadowStyle === "none" ? "none" : skin.shadowStyle === "strong" ? (dark ? "0 28px 84px rgba(0, 0, 0, 0.68)" : "0 26px 72px rgba(15, 23, 42, 0.22)") : "var(--elevation-hairline), var(--elevation-overlay)",
-            borderRadius: skin.borderRadius || 6,
-            borderRadiusLG: skin.borderRadiusLG || 8,
-            borderRadiusSM: skin.borderRadiusSM || 5,
+            borderRadius: skin.borderRadius ?? defaultControls.buttonRadius,
+            borderRadiusLG: skin.borderRadiusLG ?? defaultControls.cardRadius,
+            borderRadiusSM: skin.borderRadiusSM ?? 8,
             lineWidth: skin.borderWidth || 1,
-            controlHeight: skin.controlHeight || 36,
-            controlHeightLG: skin.controlHeightLarge || 42,
-            controlHeightSM: skin.controlHeightSmall || 30,
+            controlHeight: skin.controlHeight ?? defaultControls.controlHeight,
+            controlHeightLG: skin.controlHeightLarge ?? defaultControls.controlHeightLarge,
+            controlHeightSM: skin.controlHeightSmall ?? defaultControls.controlHeightSmall,
             fontFamily: "var(--font-sans)",
             fontSize: 13,
             fontSizeSM: 12,
@@ -208,7 +211,7 @@ export function getAntThemeConfig(dark: boolean, skinID: unknown = "classic"): T
                 dangerShadow: "none",
                 dangerColor: color.dangerForeground,
                 fontWeight: skin.buttonFontWeight || 500,
-                borderRadius: skin.buttonRadius || skin.borderRadius || 6,
+                borderRadius: skin.buttonRadius ?? defaultControls.buttonRadius,
                 paddingInline: 14,
                 paddingInlineLG: 16,
                 paddingInlineSM: 10,
@@ -227,7 +230,7 @@ export function getAntThemeConfig(dark: boolean, skinID: unknown = "classic"): T
                 defaultActiveBorderColor: color.controlBorder,
             },
             Input: {
-                borderRadius: skin.inputRadius || skin.borderRadiusSM || 5,
+                borderRadius: inputRadius,
                 paddingInline: 11,
                 activeBg: skin.controlSurface || elevatedBackground,
                 hoverBg: skin.controlHover || elevatedBackground,
@@ -236,7 +239,7 @@ export function getAntThemeConfig(dark: boolean, skinID: unknown = "classic"): T
                 activeShadow: focusShadow,
             },
             InputNumber: {
-                borderRadius: skin.inputRadius || skin.borderRadiusSM || 5,
+                borderRadius: inputRadius,
                 activeBg: skin.controlSurface || elevatedBackground,
                 hoverBg: skin.controlHover || elevatedBackground,
                 activeBorderColor: interactiveBorder,
@@ -297,7 +300,7 @@ export function getAntThemeConfig(dark: boolean, skinID: unknown = "classic"): T
                 darkItemSelectedColor: controlTheme.dark.menuText,
             },
             Select: {
-                borderRadius: skin.inputRadius || skin.borderRadiusSM || 5,
+                borderRadius: inputRadius,
                 // 必须与 Input 的字段底色同源（Input 用根 token colorBgContainer），
                 // 否则同一表单里下拉框会比输入框深一档。
                 selectorBg: skin.controlSurface || elevatedBackground,
@@ -330,7 +333,7 @@ export function getAntThemeConfig(dark: boolean, skinID: unknown = "classic"): T
                 itemActiveColorHover: color.solidFg,
             },
             Segmented: {
-                borderRadius: skin.inputRadius || skin.borderRadiusSM || 5,
+                borderRadius: inputRadius,
                 trackBg: subtleBackground,
                 trackPadding: 3,
                 itemColor: color.controlDisabledFg,
@@ -342,7 +345,7 @@ export function getAntThemeConfig(dark: boolean, skinID: unknown = "classic"): T
             },
             // 确认框沿用原有主题；内容弹窗的表面与圆角由 .app-overlay 提供。
             Modal: {
-                borderRadiusLG: skin.overlayRadius || skin.borderRadiusLG || 8,
+                borderRadiusLG: skin.overlayRadius ?? defaultControls.overlayRadius,
                 headerBg: "transparent",
                 contentBg: elevatedBackground,
                 footerBg: "transparent",
@@ -395,7 +398,8 @@ export function getAntThemeConfig(dark: boolean, skinID: unknown = "classic"): T
  * 管理后台使用更高密度的控件节奏；只在 AdminShell 内挂载，避免改变创作端的视觉契约。
  */
 /** 用户端与后台共享业务控件，但使用独立的产品尺寸和柔和表面。 */
-export function getWorkspaceAntThemeConfig(): ThemeConfig {
+export function getWorkspaceAntThemeConfig(activeSkin = DEFAULT_CLASSIC_SKIN): ThemeConfig {
+    const controls = activeSkin.id === "classic" ? defaultControls : activeSkin.tokens.components;
     return {
         token: {
             colorBgBase: "var(--user-page-bg)",
@@ -411,15 +415,15 @@ export function getWorkspaceAntThemeConfig(): ThemeConfig {
             colorBorderSecondary: "var(--user-border)",
             controlItemBgHover: "var(--user-surface-hover)",
             controlItemBgActive: "var(--user-selected-bg)",
-            borderRadius: 12, borderRadiusLG: 16, borderRadiusSM: 8,
-            controlHeight: 38, controlHeightSM: 30, controlHeightLG: 44,
+            borderRadius: controls.buttonRadius, borderRadiusLG: controls.cardRadius, borderRadiusSM: 8,
+            controlHeight: controls.controlHeight, controlHeightSM: controls.controlHeightSmall, controlHeightLG: controls.controlHeightLarge,
             motionDurationFast: "0.12s", motionDurationMid: "0.18s", motionDurationSlow: "0.24s",
             motionEaseInOut: "cubic-bezier(0.16, 1, 0.3, 1)",
             motionEaseOut: "cubic-bezier(0.16, 1, 0.3, 1)",
         },
         components: {
             Button: {
-                borderRadius: 12, borderRadiusSM: 8, borderRadiusLG: 14, fontWeight: 500,
+                borderRadius: controls.buttonRadius, borderRadiusSM: 8, borderRadiusLG: 12, fontWeight: controls.buttonFontWeight,
                 colorPrimary: "var(--user-action-bg)", colorPrimaryHover: "var(--user-action-bg-hover)",
                 colorPrimaryActive: "var(--user-action-bg-active)", primaryColor: "var(--user-action-foreground)",
                 defaultBg: "var(--user-surface-muted)", defaultColor: "var(--user-ink)", defaultBorderColor: "transparent",
@@ -428,9 +432,9 @@ export function getWorkspaceAntThemeConfig(): ThemeConfig {
                 defaultShadow: "none", primaryShadow: "none", dangerShadow: "none",
                 paddingInline: 14, paddingInlineSM: 10,
             },
-            Input: { borderRadius: 12, activeShadow: "none", activeBorderColor: "var(--user-focus-ring)", hoverBorderColor: "var(--user-border-strong)", paddingInline: 12 },
+            Input: { borderRadius: controls.inputRadius, activeShadow: "none", activeBorderColor: "var(--user-focus-ring)", hoverBorderColor: "var(--user-border-strong)", paddingInline: 12 },
             InputNumber: { activeShadow: "none", activeBorderColor: "var(--user-focus-ring)", hoverBorderColor: "var(--user-border-strong)" },
-            Select: { borderRadius: 12, activeBorderColor: "var(--user-focus-ring)", activeOutlineColor: "transparent", selectorBg: "var(--user-input-bg)", optionSelectedBg: "var(--user-selected-bg)", optionSelectedColor: "var(--user-selected-foreground)", optionActiveBg: "var(--user-surface-hover)", optionPadding: "9px 12px" },
+            Select: { borderRadius: controls.inputRadius, activeBorderColor: "var(--user-focus-ring)", activeOutlineColor: "transparent", selectorBg: "var(--user-input-bg)", optionSelectedBg: "var(--user-selected-bg)", optionSelectedColor: "var(--user-selected-foreground)", optionActiveBg: "var(--user-surface-hover)", optionPadding: "7px 12px" },
             // 与 --modal-radius 同值：AppDialog 和直接使用的 antd Modal 圆角一致。
             Modal: { borderRadiusLG: 12 },
             Drawer: { colorBgElevated: "var(--user-overlay-bg)" },

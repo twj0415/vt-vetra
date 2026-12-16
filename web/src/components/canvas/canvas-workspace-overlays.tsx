@@ -97,6 +97,7 @@ export function CanvasSelectionToolbar({ anchorRef, containerRef, count, childre
 }
 
 export const CANVAS_MAIN_DOCK_CLEARANCE = 80;
+const PANEL_TOP_CLEARANCE = 64;
 
 export function CanvasNodePanelOverlay({ node, viewport, containerRef, panelWidth, panelMinWidth = 660, panelMaxWidth = 920, panelWidthScale = 1.5, panelHeight = 190, dragOffset, isDragging = false, allowOverflow = false, keepBelowNode = false, avoidBottomDock = false, className, children }: { node: CanvasNodeData; viewport: ViewportTransform; containerRef: RefObject<HTMLDivElement | null>; panelWidth?: number; panelMinWidth?: number; panelMaxWidth?: number; panelWidthScale?: number; panelHeight?: number; dragOffset?: Position | null; isDragging?: boolean; allowOverflow?: boolean; keepBelowNode?: boolean; avoidBottomDock?: boolean; className?: string; children: ReactNode }) {
     const panelRef = useRef<HTMLDivElement>(null);
@@ -115,7 +116,9 @@ export function CanvasNodePanelOverlay({ node, viewport, containerRef, panelWidt
         let liveViewport = viewport;
         let liveDragOffset = dragOffset;
         let insets = { left: 0, right: 0 };
-        let viewportSize = { width: container.clientWidth, height: container.clientHeight };
+        const editor = container.closest<HTMLElement>("[data-canvas-editor]");
+        const viewportSize = { width: container.clientWidth, height: container.clientHeight, bottomReserve: CANVAS_MAIN_DOCK_CLEARANCE };
+        let measuredHeight = panelHeight;
         const update = (nextViewport: ViewportTransform) => {
             liveViewport = nextViewport;
             const start = Math.max(16, insets.left);
@@ -124,14 +127,38 @@ export function CanvasNodePanelOverlay({ node, viewport, containerRef, panelWidt
             panel.style.width = `${nextWidth}px`;
             const nodeElement = container.querySelector<HTMLElement>(`[data-node-id="${CSS.escape(node.id)}"]`);
             const position = nodeElement
-                ? getAttachedNodePanelPosition(nodeElement, container, nextWidth, panelHeight, keepBelowNode, avoidBottomDock)
-                : getNodePanelPosition(node, nextViewport, viewportSize, nextWidth, panelHeight, liveDragOffset, keepBelowNode, avoidBottomDock);
+                ? getAttachedNodePanelPosition(nodeElement, container, viewportSize, nextWidth, measuredHeight, keepBelowNode, avoidBottomDock)
+                : getNodePanelPosition(node, nextViewport, viewportSize, nextWidth, measuredHeight, liveDragOffset, keepBelowNode, avoidBottomDock);
             panel.style.transform = `translate3d(${clamp(position.left, start, end - nextWidth)}px, ${position.top}px, 0)`;
         };
+        // 引用、参数和提示词都可以改变面板高度，平移时复用最近一次实测值。
+        const panelResize = new ResizeObserver(() => {
+            measuredHeight = panel.offsetHeight || panelHeight;
+            update(liveViewport);
+        });
+        panelResize.observe(panel);
+        const measureAvailableArea = () => {
+            viewportSize.width = container.clientWidth;
+            viewportSize.height = container.clientHeight;
+            // 工具条分行时视图控制会上移，不能只按一行的高度留白。
+            if (avoidBottomDock && editor) {
+                const bottom = container.getBoundingClientRect().bottom;
+                viewportSize.bottomReserve = CANVAS_MAIN_DOCK_CLEARANCE;
+                for (const bar of editor.querySelectorAll(".canvas-view-controls, .canvas-command-bar")) {
+                    const rect = bar.getBoundingClientRect();
+                    if (rect.height) viewportSize.bottomReserve = Math.max(viewportSize.bottomReserve, bottom - rect.top + 12);
+                }
+            }
+            const reserve = avoidBottomDock ? PANEL_TOP_CLEARANCE + viewportSize.bottomReserve : 32;
+            panel.style.setProperty("--node-panel-max-height", `${Math.max(1, viewportSize.height - reserve)}px`);
+            measuredHeight = panel.offsetHeight || panelHeight;
+            update(liveViewport);
+        };
+        const dockPosition = new MutationObserver(measureAvailableArea);
+        if (avoidBottomDock && editor) dockPosition.observe(editor, { attributes: true, attributeFilter: ["style"] });
         const stopWatching = observeCanvasOcclusion(container, next => {
             insets = next;
-            viewportSize = { width: container.clientWidth, height: container.clientHeight };
-            update(liveViewport);
+            measureAvailableArea();
         });
         const unsubscribeViewport = subscribeCanvasGraphicsViewportPreview(container, update);
         const unsubscribeDrag = subscribeCanvasNodeDragPreview(container, (preview) => {
@@ -139,6 +166,8 @@ export function CanvasNodePanelOverlay({ node, viewport, containerRef, panelWidt
             update(liveViewport);
         });
         return () => {
+            panelResize.disconnect();
+            dockPosition.disconnect();
             stopWatching();
             unsubscribeViewport();
             unsubscribeDrag();
@@ -151,7 +180,7 @@ export function CanvasNodePanelOverlay({ node, viewport, containerRef, panelWidt
             data-canvas-no-zoom
             data-canvas-node-panel
             className={`thin-scrollbar absolute max-w-[calc(100%_-_24px)] ${allowOverflow ? "overflow-visible" : "overflow-y-auto"}${className ? ` ${className}` : ""}`}
-            style={{ left: 0, top: 0, transform: `translate3d(${initialPosition.left}px, ${initialPosition.top}px, 0)`, width: initialWidth, maxHeight: allowOverflow ? "none" : "calc(100% - 84px)", zIndex }}
+            style={{ left: 0, top: 0, transform: `translate3d(${initialPosition.left}px, ${initialPosition.top}px, 0)`, width: initialWidth, maxHeight: allowOverflow ? "none" : "var(--node-panel-max-height, calc(100% - 84px))", zIndex }}
             onMouseDown={(event) => event.stopPropagation()}
             onPointerDownCapture={bringToFront}
             onFocusCapture={bringToFront}
@@ -286,44 +315,39 @@ function getConnectionMenuPosition(position: Position, viewport: ViewportTransfo
     };
 }
 
-function constrainNodePanelPosition(left: number, top: number, viewportSize: { width: number; height: number }, panelWidth: number, panelHeight: number, preferredTop: number, keepBelowNode = false, avoidBottomDock = false) {
+type PanelViewport = { width: number; height: number; bottomReserve?: number };
+
+function constrainNodePanelPosition(left: number, top: number, viewportSize: PanelViewport, panelWidth: number, panelHeight: number, preferredTop: number, keepBelowNode = false, avoidBottomDock = false) {
     const gap = 16;
-    // Keep the compact composer below the node on short viewports; LibTV
-    // reserves only a small gap above the bottom controls.
-    const bottomReserve = avoidBottomDock ? CANVAS_MAIN_DOCK_CLEARANCE : 16;
+    const minTop = avoidBottomDock ? PANEL_TOP_CLEARANCE : gap;
+    const bottomReserve = avoidBottomDock ? viewportSize.bottomReserve ?? CANVAS_MAIN_DOCK_CLEARANCE : 16;
     const maxLeft = Math.max(gap, viewportSize.width - panelWidth - gap);
-    const maxTop = Math.max(gap, viewportSize.height - panelHeight - bottomReserve);
+    const maxTop = Math.max(minTop, viewportSize.height - panelHeight - bottomReserve);
+    const above = preferredTop - panelHeight - gap;
+    const flip = !keepBelowNode && top > maxTop && above >= minTop;
     return {
         left: clamp(left, gap, maxLeft),
-        top: keepBelowNode
-            ? (avoidBottomDock ? Math.min(top, maxTop) : top)
-            : clamp(top > maxTop ? Math.max(gap, preferredTop - panelHeight - gap) : top, gap, maxTop),
+        top: clamp(flip ? above : top, minTop, maxTop),
+        placement: flip ? "above" as const : "below" as const,
     };
 }
 
-function getAttachedNodePanelPosition(nodeElement: HTMLElement, container: HTMLElement, panelWidth: number, panelHeight: number, keepBelowNode = false, avoidBottomDock = false) {
+function getAttachedNodePanelPosition(nodeElement: HTMLElement, container: HTMLElement, viewportSize: PanelViewport, panelWidth: number, panelHeight: number, keepBelowNode = false, avoidBottomDock = false) {
     const gap = 16;
     const nodeRect = nodeElement.getBoundingClientRect();
     const containerRect = container.getBoundingClientRect();
-    const viewportSize = { width: container.clientWidth, height: container.clientHeight };
     const left = nodeRect.left - containerRect.left + nodeRect.width / 2 - panelWidth / 2;
     const preferredTop = nodeRect.top - containerRect.top;
     const top = nodeRect.bottom - containerRect.top + gap;
-    return {
-        ...constrainNodePanelPosition(left, top, viewportSize, panelWidth, panelHeight, preferredTop, keepBelowNode, avoidBottomDock),
-        placement: "below" as const,
-    };
+    return constrainNodePanelPosition(left, top, viewportSize, panelWidth, panelHeight, preferredTop, keepBelowNode, avoidBottomDock);
 }
 
-export function getNodePanelPosition(node: CanvasNodeData, viewport: ViewportTransform, viewportSize: { width: number; height: number }, panelWidth: number, panelHeight: number, dragOffset?: Position | null, keepBelowNode = false, avoidBottomDock = false) {
+export function getNodePanelPosition(node: CanvasNodeData, viewport: ViewportTransform, viewportSize: PanelViewport, panelWidth: number, panelHeight: number, dragOffset?: Position | null, keepBelowNode = false, avoidBottomDock = false) {
     const gap = 16;
     const offsetX = dragOffset?.x || 0;
     const offsetY = dragOffset?.y || 0;
     const nodeCenterX = viewport.x + (node.position.x + offsetX + node.width / 2) * viewport.k;
     const nodeTop = viewport.y + (node.position.y + offsetY) * viewport.k;
     const nodeBottom = viewport.y + (node.position.y + offsetY + node.height) * viewport.k;
-    return {
-        ...constrainNodePanelPosition(nodeCenterX - panelWidth / 2, nodeBottom + gap, viewportSize, panelWidth, panelHeight, nodeTop, keepBelowNode, avoidBottomDock),
-        placement: "below" as const,
-    };
+    return constrainNodePanelPosition(nodeCenterX - panelWidth / 2, nodeBottom + gap, viewportSize, panelWidth, panelHeight, nodeTop, keepBelowNode, avoidBottomDock);
 }

@@ -1,7 +1,8 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ChangeEvent } from "react";
 import { getCanvasHydrationHealth,subscribeCanvasHydrationHealth } from "@/services/canvas-hydration-health";
 import { useNavigate, useSearchParams } from "react-router";
-import { App, Button, Dropdown, Input, Modal } from "antd";
+import { App, Button, Dropdown, Input } from "antd";
+import { AppDialog } from "@/components/ui/product/app-modal";
 import { Download, Folder, FolderPlus, MoreHorizontal, Pencil, Plus, Trash2, Upload } from "lucide-react";
 
 import { CollectionCount, CollectionPage, CollectionSearch } from "@/components/layout/collection-page";
@@ -152,12 +153,15 @@ export default function CanvasPage() {
     // tile again makes an empty folder look like it contains itself.
     const visibleFolders = folderFilter === "all" ? folders : [];
     const activeFolder = folderFilter === "all" ? undefined : folders.find((folder) => folder.id === folderFilter);
-    const saveFolderRename = () => {
-        const nextName = folderName.trim() || DEFAULT_NAMES.folder;
-        const id = editingFolderId;
+    const closeFolderDialog = () => {
         setFolderName("");
         setEditingFolderId(null);
         setFolderDialogOpen(false);
+    };
+    const saveFolderRename = () => {
+        const nextName = folderName.trim() || DEFAULT_NAMES.folder;
+        const id = editingFolderId;
+        closeFolderDialog();
         if (!id) return;
         void renameCanvasLibraryFolder(id, nextName).catch((error) => {
             message.error(getErrorMessage(error, "文件夹没有保存成功"));
@@ -298,7 +302,6 @@ export default function CanvasPage() {
                                 <div className="canvas-create-project-icon"><Plus /></div>
                                 <strong>开始创作</strong>
                             </article>
-                            <p className="canvas-create-project-subtitle">创建新的视频作品</p>
                         </div>
                         {visibleFolders.map((folder) => <CanvasLibraryFolderTile key={folder.id} folder={folder} onOpen={() => setFolderFilter(folder.id)} onRename={() => { setFolderName(folder.name); setEditingFolderId(folder.id); setFolderDialogOpen(true); }} onDelete={() => setDeletingFolder({ id: folder.id, name: folder.name, scope: captureUserScope() })} onCoverChange={(dataUrl) => {
                             void persistCanvasFolderCover(folder.id, dataUrl).then(() => {
@@ -357,19 +360,18 @@ export default function CanvasPage() {
             </div>
 
             <input ref={inputRef} type="file" accept="application/zip,.zip" className="hidden" onChange={(event) => void importCanvas(event.target.files?.[0])} />
-            <Modal
-                className="canvas-folder-dialog"
-                wrapClassName="canvas-folder-dialog-wrap"
+            <AppDialog
+                size="compact"
                 title="重命名文件夹"
                 open={folderDialogOpen}
-                okText="保存"
-                okButtonProps={{ type: "default" }}
-                cancelText="取消"
-                onCancel={() => { setFolderDialogOpen(false); setEditingFolderId(null); setFolderName(""); }}
-                onOk={saveFolderRename}
+                onClose={closeFolderDialog}
+                footer={<>
+                    <Button onClick={closeFolderDialog}>取消</Button>
+                    <Button type="primary" onClick={saveFolderRename}>保存</Button>
+                </>}
             >
-                <Input autoFocus value={folderName} placeholder="例如：短片作品" onFocus={(event) => event.currentTarget.select()} onChange={(event) => setFolderName(event.target.value)} onPressEnter={saveFolderRename} />
-            </Modal>
+                <Input autoFocus aria-label="文件夹名称" value={folderName} placeholder="例如：短片作品" onFocus={(event) => event.currentTarget.select()} onChange={(event) => setFolderName(event.target.value)} onPressEnter={saveFolderRename} />
+            </AppDialog>
             <RecycleBinDialog open={historyOpen} onClose={() => setHistoryOpen(false)} />
             {deletingFolder ? <CanvasDeleteConfirmation scope={deletingFolder.scope} title={`删除文件夹「${deletingFolder.name}」？`}
                 description={`将删除此文件夹及其中 ${localProjects.filter((project) => project.folderId === deletingFolder.id).length} 个画布，画布里的节点和连线也会一起移除。`}

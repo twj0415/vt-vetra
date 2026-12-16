@@ -127,15 +127,18 @@ export function useCanvasSelectionController({
         setSelectedNodeIds(restoredSelection);
     }, [resetSelectionBox, selectedNodeIdsRef, setSelectedNodeIds]);
 
-    const deselectCanvas = useCallback(() => {
+    const replaceCanvasSelection = useCallback((nodeIds: string[]) => {
         cancelPendingConnectionCreate();
-        cancelSelectionBox();
-        const emptySelection = new Set<string>();
-        selectedNodeIdsRef.current = emptySelection;
-        setSelectedNodeIds(emptySelection);
+        resetSelectionBox();
+        const selection = new Set(nodeIds);
+        selectedNodeIdsRef.current = selection;
+        setSelectedNodeIds(selection);
         setSelectedConnectionId(null);
-        onDeselect();
-    }, [cancelPendingConnectionCreate, cancelSelectionBox, onDeselect, selectedNodeIdsRef, setSelectedConnectionId, setSelectedNodeIds]);
+        if (selection.size) onNodeInteractionStart(true);
+        else onDeselect();
+    }, [cancelPendingConnectionCreate, resetSelectionBox, onDeselect, onNodeInteractionStart, selectedNodeIdsRef, setSelectedConnectionId, setSelectedNodeIds]);
+
+    const deselectCanvas = useCallback(() => replaceCanvasSelection([]), [replaceCanvasSelection]);
 
     const handleCanvasMouseDown = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
         cancelPendingConnectionCreate();
@@ -439,6 +442,7 @@ export function useCanvasSelectionController({
         alignmentGuides,
         cancelSelectionBox,
         deselectCanvas,
+        replaceCanvasSelection,
         dragPreview,
         frameDropTargetId,
         handleCanvasMouseDown,

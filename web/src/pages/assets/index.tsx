@@ -1,7 +1,7 @@
 import { ArrowDownUp, AudioLines, Box, Check, CheckCheck, Clapperboard, Copy, Download, FileText, FolderOpen, FolderPlus, Image as ImageIcon, Maximize2, MoreHorizontal, Pause, PencilLine, Play, Plus, Trash2, Upload, Volume2, VolumeX, X, ZoomIn, ZoomOut, type LucideIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { App, Button, Drawer, Dropdown, Form, Input, Popover, Progress, Select, Space, Tag, Typography } from "antd";
+import { App, Button, Dropdown, Form, Input, Popover, Progress, Select, Space, Tag, Typography } from "antd";
 import type { MenuProps } from "antd";
 import { useNavigate, useSearchParams } from "react-router";
 
@@ -25,6 +25,7 @@ import {
 } from "@/components/assets/asset-view-session";
 import { Switch } from "@/components/ui/base/switch";
 import { AppDialog } from "@/components/ui/product/app-modal";
+import { AppDrawer } from "@/components/ui/product/app-drawer";
 import { ownedResourceIdFromMediaRef } from "@/services/api/resources";
 import { useResourceVideoPlayback } from "@/hooks/use-resource-video-playback";
 import { downloadOwnedOrBrowserMedia, reportOwnedMediaSave } from "@/services/desktop-media-save";
@@ -196,14 +197,6 @@ function AssetsPageSession() {
         document.addEventListener("pointerdown", dismiss);
         return () => document.removeEventListener("pointerdown", dismiss);
     }, [folderDeleteConfirmId]);
-
-    useEffect(() => {
-        const button = document.querySelector<HTMLElement>(".assets-new-button");
-        if (!button) return;
-        button.style.setProperty("background-color", "#fff", "important");
-        button.style.setProperty("color", "#171717", "important");
-        button.style.setProperty("border-color", "rgba(255,255,255,.82)", "important");
-    });
 
     const [formKind, setFormKind] = useState<AssetKind>("text");
     const [imageDraft, setImageDraft] = useState<ImageDraft>(null);
@@ -1368,6 +1361,10 @@ function AssetCard({
     const [menuOpen, setMenuOpen] = useState(false);
     const [renaming, setRenaming] = useState(false);
     const [renameDraft, setRenameDraft] = useState(asset.title);
+    const startRename = () => {
+        setRenameDraft(asset.title);
+        setRenaming(true);
+    };
     const renameInFlight = useRef(false);
     const finishRename = async () => {
         if (renameInFlight.current) return;
@@ -1389,7 +1386,7 @@ function AssetCard({
         onCancelDelete();
     };
     const menuItems: MenuProps["items"] = [
-        { key: "rename", icon: <PencilLine className="size-3.5" />, label: "重命名", onClick: () => { setRenameDraft(asset.title); setRenaming(true); } },
+        { key: "rename", icon: <PencilLine className="size-3.5" />, label: "重命名", onClick: startRename },
         ...(asset.kind === "text" ? [{ key: "copy", icon: <Copy className="size-3.5" />, label: "复制文本", onClick: () => void onCopy(asset) }] : []),
         ...(asset.kind === "image" || asset.kind === "video" || asset.kind === "audio" || asset.kind === "model" ? [{ key: "download", icon: <Download className="size-3.5" />, label: "下载", onClick: () => onDownload(asset) }] : []),
         { key: "move", icon: <FolderOpen className="size-3.5" />, label: "移动到分类", children: folderOptions.map((folder) => ({ key: folder.value || "uncategorized", label: folder.label, onClick: () => onMoveToFolder(folder.value) })) },
@@ -1428,9 +1425,16 @@ function AssetCard({
                 setMenuOpen(false);
                 onCancelDelete();
             }} />
-            <div role="button" tabIndex={0} onKeyDown={event => { if (!renaming && (event.key === "Enter" || event.key === " ")) onOpen(); }} className="asset-collection-body is-compact block w-full px-2.5 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--workspace-accent)]" onClick={() => { if (!renaming) onOpen(); }}>
+            <div className="asset-collection-body is-compact w-full">
                 <div className="asset-card-meta">
-                    {renaming ? <input autoFocus aria-label="素材名称" className="asset-inline-title" value={renameDraft} onFocus={event => event.target.select()} onClick={event => event.stopPropagation()} onChange={event => setRenameDraft(event.target.value)} onBlur={() => void finishRename()} onKeyDown={event => { event.stopPropagation(); if (event.key === "Enter") { event.preventDefault(); void finishRename(); } if (event.key === "Escape") { event.preventDefault(); setRenameDraft(asset.title); setRenaming(false); } }} /> : <h2 className="truncate text-[var(--fs-body)] font-semibold text-foreground" title={asset.title}>{asset.title}</h2>}
+                    {renaming ? <input autoFocus aria-label="素材名称" className="asset-inline-title" value={renameDraft} onFocus={event => event.target.select()} onClick={event => event.stopPropagation()} onChange={event => setRenameDraft(event.target.value)} onBlur={() => void finishRename()} onKeyDown={event => { event.stopPropagation(); if (event.key === "Enter") { event.preventDefault(); void finishRename(); } if (event.key === "Escape") { event.preventDefault(); setRenameDraft(asset.title); setRenaming(false); } }} /> : (
+                        <div className="flex w-full min-w-0 items-center gap-1">
+                            <h2 className="flex-1 truncate text-[var(--fs-body)] font-semibold text-foreground">
+                                <button type="button" className="block w-full truncate text-left" title={asset.title} onClick={onOpen}>{asset.title}</button>
+                            </h2>
+                            <button type="button" aria-label={`重命名素材 ${asset.title}`} onClick={startRename} className="product-icon-button asset-rename-button"><PencilLine /></button>
+                        </div>
+                    )}
                     <span className="asset-collection-date tabular-nums">{formatAssetTime(asset.updatedAt)}</span>
                 </div>
             </div>
@@ -1729,9 +1733,9 @@ function GenerationHistorySurface({
         >
             {pendingDelete.length === 1 ? `删除「${pendingDelete[0].title}」后将无法恢复。` : `删除已选择的 ${pendingDelete.length} 个素材后将无法恢复。`}仍被画布或任务引用的文件会保留，其余文件将同步清理。
         </AppDialog>
-        <Drawer className="assets-generation-preview-drawer" open={Boolean(previewAsset)} title={previewAsset?.title || "生成结果预览"} onClose={() => setPreviewAsset(null)} size="default">
+        <AppDrawer className="assets-generation-preview-drawer" open={Boolean(previewAsset)} title={previewAsset?.title || "生成结果预览"} onClose={() => setPreviewAsset(null)} size="default">
             {previewAsset ? <div className="generation-history-preview"><AssetMediaPreview asset={previewAsset} alt={previewAsset.title} className="generation-history-preview-media" fallback={<GenerationHistoryMissingPreview asset={previewAsset} />} /><div className="generation-history-preview-meta"><strong>{previewAsset.title}</strong><span>{previewAsset.kind === "video" ? "视频" : previewAsset.kind === "audio" ? "音频" : "图片"} · 本地生成</span><span>来源：{previewAsset.source || "生成任务"}</span>{typeof previewAsset.metadata?.taskId === "string" ? <span>任务 ID：{previewAsset.metadata.taskId}</span> : null}{typeof previewAsset.metadata?.generationEffectKey === "string" ? <span>生成标识：{previewAsset.metadata.generationEffectKey}</span> : null}</div></div> : null}
-        </Drawer>
+        </AppDrawer>
         </>
     );
 }
@@ -1863,7 +1867,7 @@ function AssetDrawer({ asset, onClose, onCopy, onDownload }: { asset: LibraryAss
     const mediaUrl = playable?.asset === asset ? playable?.url : undefined;
     const facts = asset ? assetArchiveFacts(asset) : [];
     return (
-        <Drawer className="library-drawer asset-detail-drawer" title={null} closable={false} open={Boolean(asset)} size="large" onClose={onClose}>
+        <AppDrawer className="library-drawer asset-detail-drawer" title={null} closable={false} open={Boolean(asset)} size="large" onClose={onClose}>
             {asset ? (
                 <div className="space-y-4">
                     <div className="asset-archive-header">
@@ -1928,7 +1932,7 @@ function AssetDrawer({ asset, onClose, onCopy, onDownload }: { asset: LibraryAss
                     </div>
                 </div>
             ) : null}
-        </Drawer>
+        </AppDrawer>
     );
 }
 

@@ -105,10 +105,10 @@
 }
 
 /* 操作行：左边搜索/筛选，右边页面动作，同一行。
-   控件高度只有一个来源：--user-control-height（38px）。
+   筛选、搜索、工具按钮共用紧凑控件高度。
    antd controlHeight 是 36、页面里又各自写过 32/34，都在这里被覆盖掉。 */
 .collection-page-toolbar {
-    --collection-control-h: var(--user-control-height, 38px);
+    --collection-control-h: var(--user-control-height-sm);
     display: flex;
     flex: 0 0 auto;
     flex-wrap: wrap;
@@ -177,12 +177,12 @@
     box-shadow: none;
 }
 
-/* 图标按钮：统一 34px 方形，提示走 Tooltip。 */
+/* 图标按钮与同行筛选控件等高，提示走 Tooltip。 */
 .collection-icon-button {
     display: inline-grid;
     box-sizing: border-box;
-    width: var(--collection-control-h, 38px);
-    height: var(--collection-control-h, 38px);
+    width: var(--collection-control-h, var(--user-control-height-sm));
+    height: var(--collection-control-h, var(--user-control-height-sm));
     flex-shrink: 0;
     place-items: center;
     border: 1px solid var(--user-border);
@@ -228,18 +228,18 @@
 }
 
 /* 工具栏内唯一搜索控件 */
-.app-collection-page .collection-search.ant-input-affix-wrapper {
+.collection-search.ant-input-affix-wrapper {
     box-sizing: border-box;
     display: inline-flex;
-    width: 260px;
+    width: var(--user-search-width);
     max-width: 100%;
-    height: var(--collection-control-h, 38px);
+    height: var(--collection-control-h, var(--user-control-height-sm));
     align-items: center;
     border-radius: var(--user-radius-control);
     vertical-align: middle;
 }
 
-.app-collection-page .collection-search.ant-input-affix-wrapper > .ant-input {
+.collection-search.ant-input-affix-wrapper > .ant-input {
     background: transparent;
 }
 
@@ -255,7 +255,7 @@
 .collection-chips > button {
     display: inline-flex;
     box-sizing: border-box;
-    height: var(--collection-control-h, 38px);
+    height: var(--collection-control-h, var(--user-control-height-sm));
     flex: 0 0 auto;
     align-items: center;
     gap: var(--space-1-half);
@@ -279,9 +279,8 @@
 }
 
 .collection-chips > button:is([aria-pressed="true"], [aria-selected="true"]) {
-    border-color: var(--user-border-strong);
-    background: var(--user-surface-muted);
-    color: var(--user-ink);
+    background: var(--user-selected-bg);
+    color: var(--user-selected-foreground);
 }
 
 .collection-chip-icon {
@@ -460,29 +459,6 @@
     gap: var(--space-5) var(--space-4);
 }
 
-.app-user-workspace.app-product-workspace .app-collection-page .workspace-entry-card {
-    min-height: 0;
-    overflow: hidden;
-    border: 1px solid var(--user-border);
-    border-radius: var(--user-radius-card);
-    background: var(--user-surface);
-    padding: var(--space-2);
-    transition: border-color var(--product-state) var(--product-ease);
-}
-
-.app-user-workspace.app-product-workspace .app-collection-page .workspace-entry-card:hover {
-    border-color: var(--user-border-strong);
-}
-
-.app-user-workspace.app-product-workspace .app-collection-page .canvas-create-project-card {
-    aspect-ratio: 3 / 2;
-}
-
-.app-user-workspace.app-product-workspace .app-collection-page .canvas-create-project-card {
-    border-radius: var(--user-radius-card);
-    border-color: var(--user-border);
-}
-
 /* 分页贴底 */
 .collection-page-footer {
     flex: 0 0 auto;
@@ -511,8 +487,8 @@
 }
 
 @media (max-width: 720px) {
-    /* 选择器要和上面的 260px 规则同级，否则窄屏仍是固定宽度。 */
-    .app-collection-page .collection-search.ant-input-affix-wrapper {
+    /* 与桌面搜索框规则同级，窄屏铺满可用宽度。 */
+    .collection-search.ant-input-affix-wrapper {
         width: 100%;
     }
 
@@ -544,6 +520,24 @@
     .collection-chips::-webkit-scrollbar {
         display: none;
     }
+}
+
+/* 风格中心的长分类列表始终在一行内滚动，保留预览高度。 */
+.style-center-toolbar .collection-chips {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--user-border-strong) transparent;
+}
+.style-center-toolbar .collection-chips::-webkit-scrollbar { display: block; }
+.style-center-toolbar .collection-chips > button:focus-visible { outline-offset: -2px; }
+@media (max-width: 800px) {
+    .style-center-toolbar .collection-search.ant-input-affix-wrapper { width: 100%; }
+}
+@media (max-width: 520px) {
+    .style-center-primary-nav .collection-chip-icon,
+    .style-center-primary-nav .collection-chip-count { display: none; }
+    .style-center-primary-nav.collection-chips > button { padding-inline: var(--space-2); }
 }
 
 @media (prefers-reduced-motion: reduce) {

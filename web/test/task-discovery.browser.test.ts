@@ -237,6 +237,10 @@ for (const dark of [false, true]) for (const reducedMotion of ["reduce", "no-pre
         const popup = page.locator(".ant-select-dropdown:visible");
         const assertInViewport = async (target: typeof popup) => {
             await target.waitFor();
+            // rc-trigger 在定位后才开始缩放，等浮层有实际尺寸且位置稳定再测边界。
+            const element = await target.elementHandle();
+            await page.waitForFunction(node => node.getBoundingClientRect().width > 0, element, { timeout: 3000 });
+            await element.waitForElementState("stable", { timeout: 3000 });
             const bounds = (await target.boundingBox())!;
             expect(bounds.width).toBeGreaterThan(0);
             expect(bounds.height).toBeGreaterThan(0);

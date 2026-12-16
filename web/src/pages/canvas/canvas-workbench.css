@@ -30,7 +30,7 @@
     --canvas-rail-height: 40px;
     --canvas-inset-x: 12px;
     --canvas-inset-y: 12px;
-    --node-radius: var(--r-lg);
+    --canvas-placeholder-icon: #b1b1b1;
     --dock-surface: var(--canvas-chrome-surface);
     --dock-border: var(--canvas-chrome-border);
     --canvas-topbar-shadow: var(--canvas-chrome-shadow);
@@ -45,7 +45,6 @@
     --canvas-side-rail-radius: var(--dock-radius);
     --canvas-side-panel-width: 320px;
     --canvas-side-panel-radius: 20px;
-    --canvas-side-panel-bottom: calc(var(--canvas-inset-y) + 52px);
     --canvas-side-panel-surface: var(--canvas-agent-surface);
     --canvas-side-active: rgb(20 20 20 / 8%);
     --canvas-side-card: rgb(20 20 20 / 3%);
@@ -55,6 +54,7 @@
 
 .dark .canvas-workbench-theme:not([data-canvas-theme="light"]),
 .canvas-workbench-theme[data-canvas-theme="dark"] {
+    --canvas-placeholder-icon: #525252;
     --canvas-agent-shadow: var(--elevation-overlay);
     --canvas-node-shadow: 0 2px 8px rgb(0 0 0 / 12%);
     --canvas-node-selected-shadow: 0 12px 30px rgb(0 0 0 / 46%);
@@ -197,9 +197,12 @@
 @media (max-width: 760px) {
     .canvas-selection-commands > button > span { display: none; }
 }
+.canvas-workbench-theme [data-canvas-editor] {
+    --canvas-side-panel-bottom: calc(var(--canvas-inset-y) + 52px + var(--canvas-view-controls-lift, 0px));
+}
 .canvas-workbench-theme .canvas-main-toolbar > .canvas-floating-dock {
     min-height: var(--canvas-rail-height);
-    margin-left: calc(2 * var(--canvas-main-toolbar-shift, 0px));
+    margin-left: var(--canvas-main-toolbar-shift, 0px);
 }
 .canvas-workbench-theme .canvas-view-controls {
     bottom: calc(var(--canvas-inset-y) + var(--canvas-view-controls-lift, 0px));
@@ -209,6 +212,39 @@
 .canvas-workbench-theme .canvas-minimap {
     bottom: calc(var(--canvas-inset-y) + var(--canvas-rail-height) + var(--canvas-view-controls-lift, 0px) + var(--space-2));
 }
+
+.canvas-empty-media {
+    container: empty-media / size;
+    position: relative;
+    width: 100%;
+    height: 100%;
+    display: grid;
+    place-items: center;
+}
+.canvas-empty-media-icon { color: var(--canvas-placeholder-icon, currentColor); }
+.canvas-empty-media-icon svg { width: min(72px, 30cqmin); height: auto; stroke-width: 1.35; }
+.canvas-empty-media-actions { display: none; }
+@container empty-media (min-width: 228px) and (min-height: 132px) {
+    .canvas-empty-media-icon { transform: translateY(-12%); }
+    .canvas-empty-media-actions {
+        display: flex;
+        position: absolute;
+        left: var(--space-3);
+        bottom: var(--space-3);
+        align-items: center;
+        gap: var(--space-2);
+        font-size: var(--fs-caption);
+    }
+}
+.canvas-empty-media-actions button {
+    border-radius: var(--r-md);
+    padding: var(--space-1) var(--space-2);
+    color: var(--canvas-chrome-ink);
+    background: var(--canvas-composer-control-surface);
+    cursor: pointer;
+}
+.canvas-empty-media-actions button:hover { background: var(--canvas-chrome-hover); }
+.canvas-empty-media-actions button:focus-visible { outline: 2px solid var(--canvas-node-active-stroke); outline-offset: 2px; }
 
 /* Keep canvas chrome as compact, single-line overlays. */
 .canvas-workbench-theme .canvas-topbar-cluster {
@@ -248,6 +284,7 @@
     padding: 10px;
     margin: 0 var(--canvas-agent-composer-inset) var(--space-3);
     border-radius: var(--canvas-agent-composer-radius);
+    border: 1px solid var(--canvas-chrome-border);
     background: var(--canvas-agent-input);
 }
 .canvas-workbench-theme .canvas-assistant-composer-chat > .canvas-assistant-composer-footer {
@@ -275,9 +312,9 @@
     gap: 4px;
 }
 .canvas-workbench-theme .canvas-assistant-composer-chat .canvas-assistant-send.ant-btn {
-    width: 30px;
-    min-width: 30px;
-    height: 30px;
+    width: var(--user-control-height-sm);
+    min-width: var(--user-control-height-sm);
+    height: var(--user-control-height-sm);
 }
 
 .canvas-freeform-empty { pointer-events: none; position: absolute; inset: 0; z-index: var(--z-toolbar); display: grid; place-items: center; padding: var(--space-4); }
@@ -300,10 +337,6 @@
 
 @media (prefers-reduced-motion: reduce) {
     .canvas-workbench-theme .canvas-node-shell { transition: none; }
-}
-@media (max-width: 1023px) {
-    /* 窄于桌面宽度时左下视图控制抬高到主工具条上方，面板底部跟着让位。 */
-    .canvas-workbench-theme { --canvas-side-panel-bottom: calc(var(--canvas-inset-y) + var(--space-16) + 52px); }
 }
 @media (max-width: 720px) {
     .canvas-workbench-theme {

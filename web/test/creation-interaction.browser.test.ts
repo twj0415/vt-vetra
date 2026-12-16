@@ -346,6 +346,24 @@ test("assistant onboarding: a missing selection keeps the first draft at home ev
     } finally { await page.close(); }
 });
 
+test("创作首页模式切换、输入区与小屏边界", async () => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
+    try {
+        await page.goto(server.url + "?home&dark");
+        const composer = page.locator(".creation-chat.is-home .canvas-assistant-composer-chat");
+        await composer.waitFor();
+        expect((await composer.boundingBox())!.width).toBe(880);
+        expect((await composer.boundingBox())!.height).toBe(152);
+        const tabs = page.locator(".creation-mode-tabs");
+        expect((await tabs.boundingBox())!.height).toBe(38);
+        await page.screenshot({ path: import.meta.dir + "/../../.local/cache/creation-interaction/home-dark.png", animations: "disabled" });
+        await page.setViewportSize({ width: 390, height: 844 });
+        await tabs.getByRole("tab", { name: /图片/ }).click();
+        expect(await composer.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+        await page.screenshot({ path: import.meta.dir + "/../../.local/cache/creation-interaction/home-narrow.png", animations: "disabled" });
+    } finally { await page.close(); }
+});
+
 test("assistant onboarding: first send uses the visible default without saving an override", async () => {
     const page = await browser.newPage();
     page.setDefaultTimeout(7000);

@@ -51,7 +51,7 @@ Vetra 是一个本地优先的通用 AI 创作平台。本页提供使用、开�
 - [模型配置持久化](local-model-config-persistence.md)
 - [后端数据库](content/docs/backend/backend-database.mdx)
 - [代码地图](content/docs/backend/code-map.mdx)
-- [UI 设计系统](ui-design-system.md)
+- [UI 设计系统](ui-design-system.md)涵盖全站配色、控件尺寸、页面复用、画布与风格中心的交互规范。
 
 ## 开发与接口
 

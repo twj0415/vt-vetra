@@ -33,15 +33,17 @@ export function canvasReferenceItem(token: string, references?: MessageReference
     label?: AssistantReferenceLabel;
     onLocate?: (ids: string[]) => void;
     onRemove?: () => void;
+    onSelectMembers?: (ids: string[]) => void;
 } = {}): ReferenceItem {
     const reference = references?.get(token);
-    const { label, onLocate, onRemove } = options;
+    const { label, onLocate, onRemove, onSelectMembers } = options;
     const isNode = token.startsWith("@[node:");
     const memberCount = label?.memberCount ?? reference?.memberCount;
     const kind = memberCount != null ? "frame" : reference?.sourceType === "script" ? "script" : reference?.kind || label?.kind || "text";
     const title = label?.title || reference?.title || reference?.label || (isNode ? "画布节点" : "素材");
     const Icon = icons[kind] ?? FileText;
-    const covers = reference?.memberIds?.flatMap(id => {
+    const memberIds = reference?.memberIds;
+    const covers = memberIds?.flatMap(id => {
         const member = references?.get(canvasNodeMentionToken(id));
         return member && ["image", "video", "character"].includes(member.kind) ? [member] : [];
     }).slice(0, 3);
@@ -51,7 +53,7 @@ export function canvasReferenceItem(token: string, references?: MessageReference
     const canPreview = reference && (["image", "video", "character"].includes(reference.kind) || (kind === "text" && reference.text && reference.text !== title));
     const source = isNode ? "画布" : "资产库";
     const description = `${source} · ${title}${memberCount != null ? ` · ${memberCount} 个成员` : ""}${!reference ? " · 当前不可用" : ""}`;
-    const content = <>{preview}<span className="canvas-ref-title">{title}</span>{memberCount != null && <span className="canvas-ref-count">{memberCount}</span>}</>;
+    const content = <>{preview}<span className="canvas-ref-title">{title}</span></>;
     const trigger = locate || canPreview ? <button type="button" className="canvas-ref-trigger" title={description}
         aria-label={`${locate ? "定位" : "预览"} ${title}`} onClick={locate}>{content}</button>
         : <span className="canvas-ref-trigger" title={description}>{content}</span>;
@@ -60,7 +62,10 @@ export function canvasReferenceItem(token: string, references?: MessageReference
         chip: <span className="canvas-ref-chip" data-source={source}>
             {canPreview && reference ? <Popover trigger={locate ? ["hover", "focus"] : "click"} placement="top" destroyOnHidden
                 content={<NodePreview reference={reference} />}>{trigger}</Popover> : trigger}
-            {onRemove && <Tooltip title="从这条消息移除"><Button type="text" size="small" className="canvas-ref-remove" aria-label={`移除 ${title}`} onClick={onRemove} icon={<X size={13} aria-hidden />} /></Tooltip>}
+            {onSelectMembers && memberIds?.length ? <Tooltip title="选中组内全部节点">
+                <button type="button" className="canvas-ref-count" aria-label={`选中组内 ${memberIds.length} 个节点`} onClick={() => onSelectMembers(memberIds)}>{memberIds.length}</button>
+            </Tooltip> : memberCount != null && <span className="canvas-ref-count">{memberCount}</span>}
+            {onRemove && <Tooltip title="取消选中此节点"><Button type="text" size="small" className="canvas-ref-remove" aria-label={`移除 ${title}`} onClick={onRemove} icon={<X size={13} aria-hidden />} /></Tooltip>}
         </span>,
     };
 }
@@ -69,10 +74,11 @@ export function selectedReferenceItems(ids: string[], references?: MessageRefere
     labels?: ReadonlyMap<string, AssistantReferenceLabel>;
     onLocate?: (ids: string[]) => void;
     onRemove?: (id: string) => void;
+    onSelectMembers?: (ids: string[]) => void;
 } = {}) {
     return ids.map(id => {
         const token = canvasNodeMentionToken(id);
-        return canvasReferenceItem(token, references, { label: options.labels?.get(token), onLocate: options.onLocate,
+        return canvasReferenceItem(token, references, { label: options.labels?.get(token), onLocate: options.onLocate, onSelectMembers: options.onSelectMembers,
             onRemove: options.onRemove ? () => options.onRemove?.(id) : undefined });
     });
 }
@@ -128,11 +134,11 @@ function twoRowCount(row: HTMLDivElement) {
 }
 
 /** 小批量直接换行；中等批量按可用宽度留出两行；大批量只挂载封面和展开后的可见页。 */
-export function CanvasReferenceShelf({ items, editing = false, candidate = false }: { items: ReferenceItem[]; editing?: boolean; candidate?: boolean }) {
+export function CanvasReferenceShelf({ items, editing = false }: { items: ReferenceItem[]; editing?: boolean }) {
     const row = useRef<HTMLDivElement>(null);
     const [capacity, setCapacity] = useState(items.length);
     const [expanded, setExpanded] = useState(false);
-    const medium = !candidate && items.length > 6 && items.length <= 16;
+    const medium = items.length > 6 && items.length <= 16;
     useLayoutEffect(() => {
         const container = row.current;
         if (!medium || !container) return;
@@ -145,14 +151,14 @@ export function CanvasReferenceShelf({ items, editing = false, candidate = false
         return () => observer.disconnect();
     }, [medium, items.length]);
     if (!items.length) return null;
-    const large = candidate ? items.length > 1 : items.length > 16;
+    const large = items.length > 16;
     const fold = medium && items.length > capacity;
     const visibleCount = fold && !expanded ? capacity : items.length;
     const hiddenIssue = !expanded && (large ? items : items.slice(visibleCount)).find(item => item.issue)?.issue;
     const singleKind = large && items.every(item => item.kind === items[0].kind);
     const totalText = singleKind && items[0].kind === "image" ? `${items.length} 张图片` : `${items.length} 项引用`;
     return <div className={`canvas-ref-shelf${editing ? " canvas-assistant-composer-attachments" : ""}`} role="group"
-        aria-label={candidate ? "画布选区" : editing ? "参考附件" : "随消息发送的引用"} data-canvas-wheel-scroll>
+        aria-label={editing ? "参考附件" : "随消息发送的引用"} data-canvas-wheel-scroll>
         {large ? <>
             <button type="button" className="canvas-ref-summary" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
                 <span className="canvas-ref-stack" aria-hidden>{items.slice(0, 3).map(item => <span key={item.key}>{item.preview}</span>)}</span>

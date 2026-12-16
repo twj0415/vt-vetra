@@ -145,7 +145,7 @@ export type PendingCreationGeneration = {
     imageSizeManuallySelected?: boolean;
     preferences: { requestId: string; model: string; count: number; options: Record<string, string> };
 };
-export type AssistantInputDraft = { text: string; attachments: AssistantAttachment[]; skills: AssistantSkillSelection[]; selectedNodeIds?: string[]; skillMode?: "default" | "disabled" | "explicit"; clientRequestId?: string; creation?: CreationInputSettings; pendingGeneration?: PendingCreationGeneration };
+export type AssistantInputDraft = { text: string; attachments: AssistantAttachment[]; skills: AssistantSkillSelection[]; skillMode?: "default" | "disabled" | "explicit"; clientRequestId?: string; creation?: CreationInputSettings; pendingGeneration?: PendingCreationGeneration };
 export async function readAssistantInputDraft(canvasId: string, expected: CapturedUserScope) {
     const key = `${expected.userScope}:${canvasId}`;
     await draftWrites.get(key)?.catch(() => undefined);

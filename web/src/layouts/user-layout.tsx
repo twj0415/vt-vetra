@@ -1,4 +1,4 @@
-import { useLayoutEffect, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, type ReactNode } from "react";
 import { useLocation } from "react-router";
 import { ConfigProvider } from "antd";
 
@@ -7,11 +7,12 @@ import { cn } from "@/lib/utils";
 import { getWorkspaceAntThemeConfig } from "@/lib/app-theme";
 import "@/styles/workspace-product.css";
 import { isCanvasEditorPath } from "@/constants/routes";
-
-const workspaceTheme = getWorkspaceAntThemeConfig();
+import { useAppearanceStore } from "@/stores/use-appearance-store";
 
 export default function UserLayout({ children }: { children: ReactNode }) {
     const { pathname } = useLocation();
+    const skin = useAppearanceStore(state => state.appearance.activeSkin);
+    const workspaceTheme = useMemo(() => getWorkspaceAntThemeConfig(skin), [skin]);
     // 画布编辑器有自己的外壳与主题；其余路由都属于用户工作台。
     const productWorkspace = !isCanvasEditorPath(pathname);
     const spatialWorkbench = productWorkspace;

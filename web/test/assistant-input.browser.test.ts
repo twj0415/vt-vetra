@@ -412,7 +412,98 @@ test("canvas history keeps inline references, the process and the reply together
     } finally { await page.close(); }
 }, 20000);
 
-test("selected images pack from the left, reflow on resize and can be detached together", async () => {
+test("输入文字后单击、改选、多选和框选立即更新引用，移除标签同步取消选中", async () => {
+    const page = await browser.newPage({ viewport: { width: 1080, height: 740 }, reducedMotion: "reduce" });
+    page.setDefaultTimeout(5000);
+    await page.goto(new URL("?canvas", server.url).toString());
+    const composer = page.locator(".canvas-assistant-composer");
+    const editor = composer.getByRole("textbox", { name: "给助手的消息" });
+    const first = page.locator('[data-node-id="n1"]');
+    const second = page.locator('[data-node-id="n2"]');
+    const removeFirst = composer.getByRole("button", { name: "移除 画布人像" });
+    const removeSecond = composer.getByRole("button", { name: "移除 未保存的画布图片" });
+    await editor.fill("调整布局");
+    await first.click();
+    await removeFirst.waitFor();
+    await second.click();
+    await removeSecond.waitFor();
+    expect(await removeFirst.count()).toBe(0);
+    await first.click({ modifiers: ["Shift"] });
+    await removeFirst.waitFor();
+    expect(await removeSecond.count()).toBe(1);
+    await removeSecond.click();
+    expect(await second.getAttribute("aria-pressed")).toBe("false");
+    expect(await first.getAttribute("aria-pressed")).toBe("true");
+    await first.click({ modifiers: ["Control"] });
+    await composer.locator(".canvas-assistant-materials").waitFor({ state: "detached" });
+    await page.mouse.move(10, 10);
+    await page.mouse.down();
+    await page.mouse.move(340, 170, { steps: 5 });
+    await page.mouse.up();
+    await removeFirst.waitFor();
+    await removeSecond.waitFor();
+    await removeFirst.click();
+    await removeSecond.click();
+    expect(await second.getAttribute("aria-pressed")).toBe("false");
+    expect(await composer.locator(".canvas-assistant-materials").count()).toBe(0);
+    await first.click();
+    await removeFirst.waitFor();
+    await editor.press("Enter");
+    await page.locator(".canvas-assistant-user").getByRole("button", { name: "定位 画布人像" }).waitFor();
+    await second.click();
+    await removeSecond.waitFor();
+    await page.locator(".canvas-assistant-user").getByRole("button", { name: "定位 画布人像" }).click();
+    expect(await removeSecond.count()).toBe(1);
+    expect(chats[0].message).toBe("调整布局");
+    expect(chats[0].selectedNodeIds).toEqual(["n1"]);
+}, 20000);
+
+test("点击空白处只清除选区，保留正文中的 @ 引用和手动添加的附件", async () => {
+    const page = await browser.newPage({ viewport: { width: 1080, height: 740 }, reducedMotion: "reduce" });
+    page.setDefaultTimeout(5000);
+    await page.goto(new URL("?canvas", server.url).toString());
+    const composer = page.locator(".canvas-assistant-composer");
+    const editor = composer.getByRole("textbox", { name: "给助手的消息" });
+    await editor.fill("参考");
+    await editor.press("End");
+    await page.keyboard.insertText("@");
+    await page.locator(".canvas-resource-mention-menu .canvas-resource-mention-item").filter({ hasText: "画布人像" }).click();
+    await editor.locator(".canvas-resource-inline-mention").waitFor();
+    await page.locator('input[type="file"]').setInputFiles({ name: "guide.jpg", mimeType: "image/jpeg", buffer: jpeg });
+    await waitForDraft(page, draft => draft.attachments.length === 1);
+    await page.locator('[data-node-id="n1"]').click();
+    const remove = composer.getByRole("button", { name: "移除 画布人像" });
+    await remove.waitFor();
+    await page.mouse.click(20, 210);
+    await remove.waitFor({ state: "detached" });
+    expect(await editor.locator(".canvas-resource-inline-mention").count()).toBe(1);
+    await composer.getByRole("button", { name: "发送", exact: true }).click();
+    await page.getByText("已读取提供的参考素材。", { exact: true }).waitFor();
+    expect(chats[0].selectedNodeIds).toEqual([]);
+    expect(chats[0].message).toContain("@[node:n1]");
+    expect(chats[0].attachments.map((item: { name: string }) => item.name)).toEqual(["guide.jpg"]);
+}, 20000);
+
+test("继续处理在画布上选中仍存在的节点，改选后发送当前选区", async () => {
+    turns.push({ turnId: "paused", userText: "整理画面", selectedNodeIds: ["n1", "deleted"], reply: "", toolCalls: [], proposals: [],
+        error: "timeout", errorReason: "turn_timeout", cancelled: false, createdAt: "2026-10-08" });
+    const page = await browser.newPage({ viewport: { width: 1080, height: 740 }, reducedMotion: "reduce" });
+    page.setDefaultTimeout(5000);
+    await page.goto(new URL("?canvas", server.url).toString());
+    const composer = page.locator(".canvas-assistant-composer");
+    await composer.getByRole("textbox", { name: "给助手的消息" }).waitFor();
+    await page.getByRole("button", { name: "继续处理" }).click();
+    await composer.getByRole("button", { name: "移除 画布人像" }).waitFor();
+    expect(await page.locator('[data-node-id="n1"]').getAttribute("aria-pressed")).toBe("true");
+    expect(await composer.locator(".canvas-ref-chip").count()).toBe(1);
+    await page.locator('[data-node-id="n2"]').click();
+    await composer.getByRole("button", { name: "发送", exact: true }).click();
+    await page.getByText("已读取提供的参考素材。", { exact: true }).waitFor();
+    expect(chats[0].message).toContain("整理画面");
+    expect(chats[0].selectedNodeIds).toEqual(["n2"]);
+}, 20000);
+
+test("selected images pack from the left, reflow on resize and clear with the canvas selection", async () => {
     const page = await browser.newPage({ viewport: { width: 540, height: 690 }, reducedMotion: "reduce" });
     page.setDefaultTimeout(5000);
     try {
@@ -440,16 +531,15 @@ test("selected images pack from the left, reflow on resize and can be detached t
         await more.click();
         expect(await tags.count()).toBe(9);
         await editor.fill("只回复文字");
-        await composer.getByRole("button", { name: "移除全部节点引用" }).click();
-        await composer.getByRole("button", { name: "加入引用" }).waitFor();
-        await composer.getByRole("group", { name: "画布选区" }).getByText("9 张图片").waitFor();
+        await page.evaluate(() => (window as any).assistantInputFixture.select([]));
+        await composer.locator(".canvas-assistant-materials").waitFor({ state: "detached" });
         await composer.getByRole("button", { name: "发送", exact: true }).click();
         await page.getByText("已读取提供的参考素材。", { exact: true }).waitFor();
         expect(chats[0].selectedNodeIds).toEqual([]);
     } finally { await page.close(); }
 }, 20000);
 
-test("large canvas selections are searchable and frozen into drafts independently of attachments", async () => {
+test("large selections follow the canvas while editing and only the sent message keeps a snapshot", async () => {
     const page = await browser.newPage({ viewport: { width: 390, height: 660 }, reducedMotion: "reduce" });
     page.setDefaultTimeout(5000);
     try {
@@ -468,28 +558,27 @@ test("large canvas selections are searchable and frozen into drafts independentl
         await composer.getByRole("button", { name: "移除 镜头100" }).click();
         await composer.getByRole("button", { name: "100 张图片" }).click();
         await editor.fill("按原顺序排版");
-        await waitForDraft(page, draft => draft.selectedNodeIds?.length === 100 && draft.text === "按原顺序排版");
+        const saved = await waitForDraft(page, draft => draft.text === "按原顺序排版");
+        expect(saved).not.toHaveProperty("selectedNodeIds");
         await page.reload();
-        await composer.getByRole("button", { name: "100 张图片" }).waitFor();
+        await editor.getByText("按原顺序排版").waitFor();
+        expect(await composer.locator(".canvas-assistant-materials").count()).toBe(0);
         await page.evaluate(() => (window as any).assistantInputFixture.select(["group"]));
-        await composer.getByRole("group", { name: "画布选区" }).getByRole("button", { name: "定位 第一组" }).waitFor();
-        await composer.getByRole("button", { name: "追加", exact: true }).click();
-        await composer.getByRole("button", { name: "101 项引用" }).waitFor();
-        await composer.getByRole("button", { name: "撤销引用更改" }).click();
-        await composer.getByRole("button", { name: "替换", exact: true }).click();
         await composer.getByRole("button", { name: "移除 第一组" }).waitFor();
-        await composer.getByRole("button", { name: "撤销引用更改" }).click();
+        expect(await composer.locator(".canvas-ref-count").innerText()).toBe("101");
+        await composer.getByRole("button", { name: "选中组内 101 个节点" }).click();
+        await summary.click();
+        await composer.getByRole("textbox", { name: "搜索引用" }).fill("镜头100");
+        await composer.getByRole("button", { name: "移除 镜头100" }).click();
+        await composer.getByRole("button", { name: "100 张图片" }).click();
         await composer.getByRole("button", { name: "发送", exact: true }).click();
         const bubble = page.locator(".canvas-assistant-user");
         await bubble.getByRole("button", { name: "100 张图片" }).waitFor();
         expect(chats[0].selectedNodeIds).toEqual(ids.slice(0, 100));
         expect(chats[0].attachments ?? []).toHaveLength(0);
-        await composer.getByRole("button", { name: "定位 第一组" }).waitFor();
-        expect(await composer.locator(".canvas-ref-count").innerText()).toBe("101");
-        await composer.getByRole("button", { name: "改为引用组内 101 个节点" }).click();
-        await composer.getByRole("button", { name: "101 张图片" }).waitFor();
-        await composer.getByRole("button", { name: "撤销引用更改" }).click();
+        await page.evaluate(() => (window as any).assistantInputFixture.select(["group"]));
         await composer.getByRole("button", { name: "移除 第一组" }).waitFor();
+        expect(await bubble.getByRole("button", { name: "100 张图片" }).count()).toBe(1);
         await page.addStyleTag({ content: await productCss() });
         await page.evaluate(() => document.body.classList.add("app-user-workspace"));
         for (const theme of ["dark", "light"]) {

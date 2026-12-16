@@ -1,3 +1,31 @@
+import type { CanvasNodeData } from "@/types/canvas";
+
+/** 定位引用时高亮可见的外层节点，明确选中成员时才展开对应的组和批次。 */
+export function assistantNodeTargets(ids: string[], nodeById: ReadonlyMap<string, CanvasNodeData>) {
+    const visibleIds = new Set<string>();
+    const collapsedFrames = new Set<string>();
+    const collapsedBatches = new Set<string>();
+    for (const id of ids) {
+        const node = nodeById.get(id);
+        if (!node) continue;
+        const rootId = node.metadata?.batchRootId;
+        const batch = rootId ? nodeById.get(rootId) : undefined;
+        let target = node;
+        if (batch && !batch.metadata?.imageBatchExpanded) {
+            collapsedBatches.add(batch.id);
+            target = batch;
+        }
+        const parentId = target.parentId ?? node.parentId;
+        const frame = parentId ? nodeById.get(parentId) : undefined;
+        if (frame?.metadata?.frame?.collapsed) {
+            collapsedFrames.add(frame.id);
+            target = frame;
+        }
+        visibleIds.add(target.id);
+    }
+    return { visibleIds, collapsedFrames, collapsedBatches };
+}
+
 /**
  * 助手刚改过的节点在画布上短暂点亮。
  *

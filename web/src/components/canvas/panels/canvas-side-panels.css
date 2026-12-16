@@ -14,6 +14,10 @@
     flex-direction: column;
     gap: 4px;
     width: var(--canvas-side-rail-width);
+    max-height: calc(100% - var(--canvas-side-top) - var(--canvas-side-panel-bottom));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: none;
     padding: 4px;
     border: 1px solid var(--canvas-chrome-border);
     border-radius: var(--canvas-side-rail-radius);
@@ -21,6 +25,11 @@
     box-shadow: var(--canvas-chrome-shadow);
     backdrop-filter: blur(var(--canvas-agent-blur));
 }
+.canvas-side-rail > * { flex-shrink: 0; }
+.canvas-side-rail-add { display: grid; width: 32px; height: 32px; place-items: center; margin: 2px auto; border-radius: var(--user-radius-control); background: var(--canvas-composer-submit-action); color: var(--canvas-composer-submit-action-fg); cursor: pointer; }
+.canvas-side-rail-add svg { width: 18px; height: 18px; }
+.canvas-side-rail-add:is(:hover, [aria-expanded="true"]) { opacity: .85; }
+.canvas-side-rail-add:focus-visible { outline: 2px solid var(--canvas-node-active-stroke); outline-offset: 1px; }
 .canvas-side-rail-separator { width: 24px; height: 1px; margin: 2px auto; background: var(--canvas-chrome-border); }
 /* 顶部品牌 logo：点击回主页；与顶栏原 logo 同样式（浅底反色）。 */
 .canvas-side-rail-brand { display: grid; height: 36px; place-items: center; border-radius: 10px; transition: background-color var(--motion-dur-fast) ease; }

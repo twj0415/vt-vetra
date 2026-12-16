@@ -152,7 +152,7 @@ beforeAll(async () => {
             }
             if (path === "/api/asset-folders") return json({ folders: [] });
             if (/^\/api\/resources\/[^/]+(?:\/playback)?$/.test(path)) return json({ resource: {
-                id: path.split("/")[3], kind: "video", provider: "local", playbackStatus: "ready",
+                id: path.split("/")[3], kind: "video", mimeType: "video/mp4", provider: "local", playbackStatus: "ready",
             } });
             if (/^\/api\/resources\/[^/]+\/file$/.test(path)) return new Response(new Uint8Array(8), { headers: { "Content-Type": "video/mp4" } });
             if (path.startsWith("/api/")) return json([]);

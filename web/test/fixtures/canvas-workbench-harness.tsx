@@ -1,4 +1,5 @@
 import "../../src/styles/globals.css";
+import "../../src/styles/collection-page.css";
 import "../../src/styles/workspace-product.css";
 import { useCallback, useEffect, useRef, useState, type ComponentProps } from "react";
 import { createRoot } from "react-dom/client";
@@ -29,6 +30,7 @@ import { CanvasOverlayLayerProvider } from "../../src/components/canvas/canvas-o
 import { CanvasConnectionCreateMenu, CanvasNodePanelOverlay } from "../../src/components/canvas/canvas-workspace-overlays";
 import { canOpenCanvasNodePromptPanel } from "../../src/lib/canvas/canvas-node-semantics";
 import { CanvasToolbar } from "../../src/components/canvas/canvas-toolbar";
+import { CanvasStylePickerModal } from "../../src/components/canvas/canvas-style-picker-modal";
 import { CanvasTopBar } from "../../src/pages/canvas/canvas-project-top-bar";
 import { CanvasCharacterCardEditor, type CanvasCharacterCardFields } from "../../src/pages/canvas/canvas-character-card-editor";
 import { useCanvasUpload } from "../../src/pages/canvas/use-canvas-upload";
@@ -348,6 +350,8 @@ function Harness() {
     const [width, setWidth] = useState(400);
     const [draft, setDraft] = useState("");
     const [created, setCreated] = useState("");
+    const [addSlot, setAddSlot] = useState<HTMLDivElement | null>(null);
+    const [styleOpen, setStyleOpen] = useState(false);
     const [characterEditor, setCharacterEditor] = useState<"add" | "edit">();
     const [character, setCharacter] = useState<CanvasNodeData>();
     const openCharacterEditor = () => setCharacterEditor("add");
@@ -426,8 +430,9 @@ function Harness() {
                     {query.has("selection") && <SelectionFixture openMenu={setContextMenu} />}
                     {query.has("chrome") ? <>
                         <CanvasTopBar workspaceView="workflow" onWorkspaceViewChange={noop} versionsOpen={false} onToggleVersions={noop} title="未命名工作区" titleDraft="未命名工作区" isTitleEditing={false} onTitleDraftChange={noop} onStartTitleEditing={noop} onFinishTitleEditing={noop} onCancelTitleEditing={noop} canUndo={false} canRedo={false} onCreateCanvas={noop} onDeleteProject={noop} onSave={noop} onForceSave={noop} onImportImage={noop} onImportLibTV={noop} onImportTapNow={noop} onUndo={noop} onRedo={noop} mediaPerformanceMode="auto" onMediaPerformanceModeChange={noop} onOpenSearch={noop} onOpenVersions={() => setCreated("canvas-versions")} onEnterFocusMode={noop} localOnly />
-                        <CanvasToolbar selectedCount={0} workspaceMode="professional" canvasTool={canvasTool} onToolChange={setCanvasTool} isProjectLinked={false} canUndo={false} canRedo={false} appearance={{ mode: theme }} backgroundMode="dots" showImageInfo={false} onAddImage={() => setCreated("image")} onAddVideo={() => setCreated("video")} onAddAudio={() => setCreated("audio")} onAddText={() => setCreated("text")} onAddCharacter={openCharacterEditor} onChooseStyle={noop} onAddFolder={noop} onAddDrawing={noop} onAddExtensionNode={noop} onAddWorkflow={noop} onUndo={noop} onRedo={noop} onUpload={noop} onDelete={noop} onClear={noop} onDeselect={noop} onAppearanceChange={noop} onSaveAppearanceDefault={noop} onBackgroundModeChange={noop} snapToGrid={false} onSnapToGridChange={noop} showConnections onShowConnectionsChange={noop} onShowImageInfoChange={noop} onOpenMyAssets={noop} onOpenProjectCharacters={noop} onOpenGenerationHistory={noop} />
-                        <CanvasSidePanels panel={sidePanel} onPanelChange={setSidePanel} compact={false} theme={theme} projectId="workbench-fixture" nodes={[]} selectedNodeIds={noSelection} activeTasks={[]} personalAssets={[]} readOnly={false} actions={sidePanelActions} />
+                        <CanvasToolbar addSlot={addSlot} selectedCount={0} workspaceMode="professional" canvasTool={canvasTool} onToolChange={setCanvasTool} isProjectLinked={false} canUndo={false} canRedo={false} appearance={{ mode: theme }} backgroundMode="dots" showImageInfo={false} onAddImage={() => setCreated("image")} onAddVideo={() => setCreated("video")} onAddText={() => setCreated("text")} onAddAudio={() => setCreated("audio")} onAddCharacter={openCharacterEditor} onChooseStyle={noop} onAddFolder={noop} onAddDrawing={noop} onAddExtensionNode={noop} onAddWorkflow={noop} onUndo={noop} onRedo={noop} onUpload={noop} onDelete={noop} onClear={noop} onDeselect={noop} onAppearanceChange={noop} onSaveAppearanceDefault={noop} onBackgroundModeChange={noop} snapToGrid={false} onSnapToGridChange={noop} showConnections onShowConnectionsChange={noop} onShowImageInfoChange={noop} onOpenMyAssets={noop} onOpenProjectCharacters={noop} onOpenGenerationHistory={noop} />
+                        <CanvasSidePanels addSlotRef={setAddSlot} onChooseStyle={() => setStyleOpen(true)} panel={sidePanel} onPanelChange={setSidePanel} compact={false} theme={theme} projectId="workbench-fixture" nodes={[]} selectedNodeIds={noSelection} activeTasks={[]} personalAssets={[]} readOnly={false} actions={sidePanelActions} />
+                        {styleOpen && <CanvasStylePickerModal open onClose={() => setStyleOpen(false)} onSelect={preset => { setCreated(preset.title); setStyleOpen(false); }} />}
                     </> : null}
                     {query.has("chrome") ? <InfiniteCanvas
                         containerRef={containerRef}
@@ -455,13 +460,14 @@ function Harness() {
                         <CanvasNodeToolbar {...nodeToolbarActions} node={node} viewport={viewport} containerRef={containerRef} promptPanelNodeId={query.has("composer") ? node.id : undefined}
                             onOpenNode={(target, action) => setCreated(`${action}:${target.id}`)} onImagePreset={(_, preset) => setCreated(preset)} onOpenVersions={() => setShowMediaVersions(true)} onSplit={(_, { rows, columns }) => setCreated(`${rows}x${columns}`)} />
                         {query.has("composer") ? (
-                            <div style={{ position: "absolute", top: 410, left: 90, width: "min(720px, calc(100% - 105px))", zIndex: 8 }}>
+                            <CanvasNodePanelOverlay node={node} viewport={viewport} containerRef={containerRef} panelWidth={668} panelHeight={236} allowOverflow avoidBottomDock>
                                 {blankImage ? <UploadableImageComposer node={node} onNodeChange={setNode} onCommand={setCreated} /> : (
-                                    <CanvasNodePromptPanel projectId="workbench-fixture" node={node} isRunning={false} onPromptChange={noop} onGenerate={noop}
+                                    <CanvasNodePromptPanel projectId="workbench-fixture" node={node} isRunning={false} onGenerate={noop}
+                                        onPromptChange={(_, composerContent) => setNode(current => ({ ...current, metadata: { ...current.metadata, composerContent } }))}
                                         onConfigChange={(_, patch) => setNode(current => ({ ...current, metadata: { ...current.metadata, ...patch } }))}
-                                        onImagePreset={(_, preset) => setCreated(preset)} />
+                                        onChooseStyle={() => setStyleOpen(true)} onImagePreset={(_, preset) => setCreated(preset)} />
                                 )}
-                            </div>
+                            </CanvasNodePanelOverlay>
                         ) : null}
                         <div className="canvas-view-controls absolute left-[var(--canvas-inset-x)] flex items-end" style={{ zIndex: 12 }}>
                             <CanvasZoomControlsSurface colorTheme={theme} scale={viewport.k} onScaleChange={k => setViewport(value => ({ ...value, k }))} onFitContent={noop} snapToGrid={false} onSnapToGridChange={noop} showConnections onToggleConnections={noop} isMiniMapOpen={false} onToggleMiniMap={noop} containerRef={containerRef} />

@@ -11,11 +11,28 @@ import {
     assistantUndoFailureText,
     assistantUnresolvedFailures,
 } from "@/pages/canvas/canvas-assistant-copy";
+import { assistantNodeTargets } from "@/pages/canvas/canvas-assistant-highlight";
+import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
 import { assistantActivityLabel } from "@/lib/assistant-activity-copy";
 import { creativeCopy } from "@/constants/creative-copy";
 import { ASSISTANT_UNAVAILABLE_FALLBACK, assistantStatusNotice } from "@/lib/assistant-status";
 import { ASSISTANT_DEFAULT_WIDTH, ASSISTANT_MAX_WIDTH, ASSISTANT_MIN_WIDTH, clampAssistantWidth, dismissedProposalKey } from "@/pages/canvas/use-canvas-assistant";
 import { agentAssistantFailureText, type AssistantTurnChange } from "@/services/api/agent-assistant";
+
+test("定位历史引用时高亮折叠的外层分组，选中组内多个节点只需展开每个容器一次", () => {
+    const image = { type: CanvasNodeType.Image, title: "图片", position: { x: 0, y: 0 }, width: 120, height: 80 };
+    const nodes: CanvasNodeData[] = [
+        { ...image, id: "frame", type: CanvasNodeType.Frame, metadata: { frame: { collapsed: true, expandedWidth: 640, expandedHeight: 480 } } },
+        { ...image, id: "batch", parentId: "frame", metadata: { isBatchRoot: true, imageBatchExpanded: false } },
+        { ...image, id: "a", metadata: { batchRootId: "batch" } },
+        { ...image, id: "b", metadata: { batchRootId: "batch" } },
+        { ...image, id: "c" },
+    ];
+    const targets = assistantNodeTargets(["a", "b", "deleted", "c"], new Map(nodes.map(node => [node.id, node])));
+    expect([...targets.visibleIds]).toEqual(["frame", "c"]);
+    expect([...targets.collapsedFrames]).toEqual(["frame"]);
+    expect([...targets.collapsedBatches]).toEqual(["batch"]);
+});
 
 describe("助手不可用原因映射成一句用户语加一个出路", () => {
     test("没配置模型时给出开始创作的入口", () => {

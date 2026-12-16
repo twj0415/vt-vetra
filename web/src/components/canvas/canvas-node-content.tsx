@@ -53,7 +53,7 @@ import { SvgNodeContent } from "./nodes/svg-node";
 import { ArtCritiqueNodeContent } from "./nodes/ai-art-critique-node";
 import { MediaConversionNodeContent } from "./nodes/media-conversion-node";
 import { MEDIA_CONVERSION_NODE_TYPE } from "@/lib/media-conversion/contracts";
-import { isCanvasCharacterCard } from "@/lib/canvas/canvas-node-semantics";
+import { canOpenCanvasNodePromptPanel, isCanvasCharacterCard } from "@/lib/canvas/canvas-node-semantics";
 import { CanvasCharacterReferenceNodeContent } from "./canvas-character-reference-node";
 
 export type CanvasNodeContentProps = {
@@ -470,7 +470,9 @@ function ImageNodeContent(props: CanvasNodeContentProps) {
 
 function EmptyImageContent({ node, theme, isBatchRoot, batchCount, batchPreviewNodes, batchExpanded, batchOpening, batchRecovering, onToggleBatch }: CanvasNodeContentProps) {
     const isCharacterReference = node.metadata?.workflowKind === "character" && node.metadata?.characterView === "multi";
-    const content = (
+    const content = !isCharacterReference && node.type === CanvasNodeType.Image ? (
+        <EmptyMediaContent node={node} theme={theme} icon={<ImageIcon />} label="图片" />
+    ) : (
         <div className="flex h-full w-full flex-col items-center justify-center gap-3 overflow-hidden" style={{ color: theme.node.placeholder }}>
             <div className="flex size-14 items-center justify-center rounded-[var(--r-lg)]" style={{ background: theme.toolbar.activeBg }}>
                 <ImageIcon className="size-6 opacity-30" aria-hidden />
@@ -530,7 +532,7 @@ function VideoNodeContent({ node, theme, mediaActive = false, onMediaPlayRequest
         };
     }, [node.id, node.metadata?.naturalHeight, node.metadata?.naturalWidth, subtitleEntries.length, updateMediaNode, url, compatible]);
 
-    if (!node.metadata?.content) return <EmptyVideoContent theme={theme} />;
+    if (!node.metadata?.content) return <EmptyMediaContent node={node} theme={theme} icon={<Video />} label="视频" />;
 
     const sourceRatio = (videoSize?.width || node.metadata?.naturalWidth || node.width) / Math.max(1, videoSize?.height || node.metadata?.naturalHeight || node.height);
     const fitHeight = Math.min(node.height, node.width / Math.max(0.01, sourceRatio));
@@ -606,7 +608,7 @@ function ToggleLine({ label, value, onChange }: { label: string; value: boolean;
 }
 
 function AudioNodeContent({ node, theme }: CanvasNodeContentProps) {
-    if (!node.metadata?.content && !node.metadata?.storageKey) return <EmptyAudioContent theme={theme} />;
+    if (!node.metadata?.content && !node.metadata?.storageKey) return <EmptyMediaContent node={node} theme={theme} icon={<Music2 />} label="音频" />;
     return <CanvasAudioPlayer node={node} theme={theme} />;
 }
 
@@ -682,19 +684,22 @@ function InactiveMediaCard({ icon, title, hint, theme }: { icon: ReactNode; titl
     return <div className="flex size-full flex-col items-center justify-center gap-2 rounded-[var(--node-radius)] px-4 text-center" style={{ background: theme.node.fill, color: theme.node.muted }}><span className="opacity-40">{icon}</span><span className="max-w-full truncate text-xs font-medium" title={title}>{title}</span><span className="text-[var(--fs-tiny)] opacity-50">{hint}</span></div>;
 }
 
-function EmptyVideoContent({ theme }: { theme: CanvasTheme }) {
-    return <EmptyMediaContent icon={<Video className="size-7 opacity-35" aria-hidden />} label="空视频节点" color={theme.node.placeholder} />;
-}
-
-function EmptyAudioContent({ theme }: { theme: CanvasTheme }) {
-    return <EmptyMediaContent icon={<Music2 className="size-7 opacity-35" aria-hidden />} label="空音频节点" color={theme.node.placeholder} />;
-}
-
-function EmptyMediaContent({ icon, label, color }: { icon: ReactNode; label: string; color: string }) {
+function EmptyMediaContent({ node, theme, icon, label }: Pick<CanvasNodeContentProps, "node" | "theme"> & { icon: ReactNode; label: string }) {
+    const { openPromptPanel, upload } = useCanvasNodeActions();
+    const canCompose = openPromptPanel && canOpenCanvasNodePromptPanel(node);
+    const editable = !node.metadata?.locked && (canCompose || upload);
     return (
-        <div className="flex h-full w-full flex-col items-center justify-center gap-3" style={{ color }}>
-            {icon}
-            <span className="text-sm">{label}</span>
+        <div className="canvas-empty-media" style={{ color: theme.node.muted }}>
+            <span className="canvas-empty-media-icon" role="img" aria-label={`空${label}节点`}>{icon}</span>
+            {editable ? (
+                <div className="canvas-empty-media-actions" data-canvas-no-drag data-canvas-no-zoom
+                    onPointerDown={event => event.stopPropagation()} onMouseDown={event => event.stopPropagation()}
+                    onClick={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()}>
+                    <span>尝试</span>
+                    {upload ? <button type="button" onClick={() => upload(node)}>上传{label}</button> : null}
+                    {canCompose ? <button type="button" onClick={() => openPromptPanel(node)}>输入提示词</button> : null}
+                </div>
+            ) : null}
         </div>
     );
 }

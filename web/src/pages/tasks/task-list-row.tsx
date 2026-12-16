@@ -41,17 +41,21 @@ export function TaskListRow({
     const retryDisabled = taskRetryBlocked(task);
     const progress = typeof task.progress === "number" && Number.isFinite(task.progress) && task.progress >= 0 && task.progress <= 100 ? task.progress : null;
     const showProgress = isActive && progress !== null && generationTaskShowsProgress(task);
+    const title = task.prompt?.trim().replace(/^#{1,6}\s+/, "");
+    const status = generationTaskStatusLabel(task);
+    const stage = generationTaskStageLabel(task);
+    const showStage = isActive && stage !== status;
     return (
         <article className={`product-collection-card task-record-row group${isAttention ? " is-attention" : ""}`}>
             <TaskPreviewThumbnail task={task} onOpen={onPreview} />
             <div className="task-record-main">
                 <div className="task-record-heading">
-                    <span className={`task-record-status ${isAttention ? "is-failed" : isActive ? "is-active" : "is-success"}`}>
+                    <span className="task-record-status">
                         <i className={isAttention ? "task-record-dot is-failed" : isActive ? statusDotClassName(task.status === "queued" ? "queued" : "running") : statusDotClassName(task.status)} />
-                        {generationTaskStatusLabel(task)}
+                        {status}
                     </span>
                     <button type="button" className="task-record-title" title={task.prompt} onClick={onOpen}>
-                        {task.prompt || "未命名任务"}
+                        {title || "未命名任务"}
                     </button>
                 </div>
                 <div className="task-record-meta">
@@ -64,9 +68,9 @@ export function TaskListRow({
                         {context.projectName ? ` · ${context.projectName}` : ""}
                     </span>
                 </div>
-                {isActive ? (
+                {showStage || showProgress ? (
                     <div className="task-record-progress" role="status" aria-live="polite">
-                        <span>{generationTaskStageLabel(task)}</span>
+                        {showStage ? <span>{stage}</span> : null}
                         {showProgress ? <>
                             <span>{progress}%</span>
                             <i role="progressbar" aria-label="生成进度" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress ?? undefined}>

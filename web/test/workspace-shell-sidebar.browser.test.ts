@@ -102,7 +102,10 @@ for (const width of [390, 1440]) for (const dark of [false, true]) test(`workspa
         const checkBrandTypography = async () => {
             expect((await sidebar.boundingBox())!.width).toBe(width > 1023 ? 184 : 264);
             const wordmark = brand.locator(".app-workspace-brand-wordmark");
-            expect(await wordmark.evaluate(element => getComputedStyle(element).fontSize)).toBe("22px");
+            expect(await wordmark.evaluate(element => getComputedStyle(element).fontSize)).toBe("20px");
+            const active = sidebar.locator('[data-nav-id="create"][aria-current="page"]');
+            expect((await active.boundingBox())!.height).toBe(36);
+            expect((await active.locator(".app-workspace-nav-icon svg").first().boundingBox())!.width).toBe(16);
             expect(await wordmark.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
             const screenshotDir = import.meta.dir + "/../../.local/cache/workspace-brand";
             mkdirSync(screenshotDir, { recursive: true });

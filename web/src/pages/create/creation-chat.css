@@ -52,10 +52,12 @@
    （过渡写在面板基础规则上）；回到第一个标签时稍等 thumb 接近左缘再变直，避免先露出一个空的直角。 */
 .creation-chat:not(.is-home) .creation-chat-input:has(.creation-mode-tabs[data-active-mode="text"]) .canvas-assistant-composer-chat { border-top-left-radius: 0; transition: box-shadow var(--motion-dur-fast-calc) ease, border-top-left-radius var(--motion-dur-fast-calc) var(--motion-ease-out) calc(var(--motion-delay-md) * var(--motion-scale)); }
 /* 首页：模式标签是输入框上方居中的独立胶囊分段控件，不与面板相连；thumb 改成全圆角的浅底胶囊，去掉耳朵和描边衔接。 */
-.creation-chat.is-home .creation-mode-tabs { display: flex; width: max-content; max-width: 100%; margin: 0 auto var(--space-5); padding: 4px; gap: 0; border-radius: var(--r-full); background: var(--user-input-bg); box-shadow: 0 0 0 1px var(--composer-line), var(--elevation-card); clip-path: none; }
-.creation-chat.is-home .creation-mode-tabs-thumb { top: 4px; bottom: 4px; height: auto; border-radius: var(--r-full); background: var(--footer-chip-bg); box-shadow: none; clip-path: none; }
+.creation-chat.is-home .creation-mode-tabs { display: flex; width: max-content; max-width: 100%; margin: 0 auto var(--space-4); padding: 3px; gap: 0; border-radius: var(--r-full); background: var(--user-surface-muted); clip-path: none; }
+.creation-chat.is-home .creation-mode-tabs-thumb { top: 3px; bottom: 3px; height: auto; border-radius: var(--r-full); background: var(--user-action-bg); box-shadow: none; clip-path: none; }
+.creation-chat.is-home .creation-mode-tabs button[data-active], .creation-chat.is-home .creation-mode-tabs button[data-active] > svg { color: var(--user-action-foreground); }
 .creation-chat.is-home .creation-mode-tabs-thumb::before, .creation-chat.is-home .creation-mode-tabs-thumb::after { display: none; }
-.creation-chat.is-home .creation-mode-tabs button { justify-content: center; min-width: 96px; height: 36px; padding: 0 var(--space-4); border-radius: var(--r-full); }
+.creation-chat.is-home .creation-mode-tabs button { justify-content: center; min-width: min(96px, 27vw); height: var(--user-control-height-sm); padding: 0 var(--space-3); border-radius: var(--r-full); }
+@media (pointer: coarse) { .creation-chat.is-home .creation-mode-tabs button { height: 44px; } }
 /* 对话中（有悬停能力的设备）：模式标签平时藏在输入框背后，只露出当前模式 thumb 顶部 8px；
    鼠标进入输入区、键盘焦点进入标签，或刚进入对话（is-mode-intro，1 秒）时升起。
    标签用负 margin 叠在面板顶部，不占布局高度；升起时先在面板背后滑动，到位后才提到面板之上，与面板连成一块；
@@ -129,13 +131,13 @@
 .creation-chat-header nav > .ant-btn { box-shadow: none; }
 .creation-chat-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable both-edges; }
 .creation-chat-thread { width: 100%; max-width: var(--creation-content-width); margin: 0 auto; padding: var(--space-10) var(--space-6) var(--space-6); }
-/* 首页只有欢迎语和输入框，内容宽收窄到 808px；进入对话后沿用根规则的 960px，给消息和生成结果留出版面。 */
-.creation-chat.is-home { --creation-content-width: 808px; overflow-y: auto; overscroll-behavior: contain; }
+/* 首页编辑区净宽 880px，两侧各留 24px。 */
+.creation-chat.is-home { --creation-content-width: 928px; overflow-y: auto; overscroll-behavior: contain; }
 .creation-chat.is-home .creation-chat-scroll { flex: none; overflow: visible; scrollbar-gutter: auto; }
-.creation-chat.is-home .creation-chat-thread { padding-top: clamp(48px, 14dvh, 136px); padding-bottom: var(--space-8); }
+.creation-chat.is-home .creation-chat-thread { padding-top: clamp(36px, 11dvh, 112px); padding-bottom: var(--space-6); }
 .creation-chat-welcome { text-align: center; }
-.creation-chat-welcome h2 { margin: 0; font-size: clamp(28px, 2.6vw, var(--fs-display)); font-weight: 500; letter-spacing: 0; line-height: 1.4; text-wrap: balance; }
-.creation-chat-welcome-description { margin: var(--space-3) 0 0; color: var(--user-ink-muted); font-size: var(--fs-body); line-height: 1.8; text-wrap: balance; }
+.creation-chat-welcome h2 { margin: 0; font-size: clamp(18px, 1.5vw, 20px); font-weight: 500; line-height: 1.4; text-wrap: balance; }
+.creation-chat-welcome-description { margin: var(--space-2) 0 0; color: var(--user-ink-muted); font-size: var(--typ-caption); line-height: 1.6; text-wrap: balance; }
 /* 欢迎语轮播：各条叠放在同一网格单元，高度取最长一条；离开的一条淡出结束后再隐藏，与新一条交叉淡入。 */
 .creation-chat-welcome-rotator { display: grid; }
 .creation-chat-welcome-slide { grid-area: 1 / 1; opacity: 0; visibility: hidden; transition: opacity var(--motion-dur-slow-calc) var(--motion-ease-out), visibility 0s linear var(--motion-dur-slow-calc); }
@@ -144,11 +146,11 @@
     .creation-chat-welcome-slide, .creation-chat-welcome-slide[data-active] { transition: none; }
 }
 .creation-chat.is-home .creation-chat-input { padding-top: 0; padding-bottom: 40px; }
-.creation-chat.is-home .canvas-assistant-composer-chat { min-height: 136px; }
+.creation-chat.is-home .canvas-assistant-composer-chat { min-height: 152px; border-radius: var(--r-3xl); }
 .creation-chat.is-home .canvas-assistant-composer-footer { margin-top: auto; }
 .creation-chat-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: min(440px, 54dvh); padding: 48px 0; text-align: center; }
 .creation-chat-empty-icon { display: grid; place-items: center; width: 52px; height: 52px; margin-bottom: 24px; border: 1px solid var(--border); border-radius: var(--radius-lg); color: var(--muted-foreground); background: var(--card); }
-.creation-chat-empty h2 { margin: 0 0 14px; font-size: clamp(24px, 2.5vw, 32px); font-weight: 500; letter-spacing: 0; line-height: 1.4; }
+.creation-chat-empty h2 { margin: 0 0 var(--space-2); font-size: var(--fs-title); font-weight: 500; line-height: 1.4; }
 .creation-chat-empty p { max-width: 480px; margin: 0 0 24px; color: var(--muted-foreground); font-size: var(--fs-body); line-height: 1.9; }
 .creation-chat-turn { margin-bottom: 34px; }
 .creation-chat-user-group { display: flex; flex-direction: column; align-items: flex-end; gap: 10px; min-width: 0; margin-bottom: 26px; }
@@ -204,13 +206,12 @@
 .creation-chat-input { position: relative; flex-shrink: 0; width: 100%; max-width: var(--creation-content-width); margin: 0 auto; padding: var(--space-2) var(--space-6) var(--space-5); }
 /* 书写面板：无边框，靠底色、外圈描边和抬升投影与页面区分（左上角与模式标签连成一块，见 .creation-mode-tabs）。
    投影只用 --elevation-*：两套主题都是黑影；用 --user-ink 混出来的影在深色下会变成白色发光。
-   底栏每个控件都是同一规格的浅底胶囊（图标 + 文字），主操作是右下角的实心胶囊。 */
+   底栏使用紧凑控件，主操作在右下角。 */
 .creation-chat .canvas-assistant-composer-chat { position: relative; isolation: isolate; width: 100%; max-height: min(440px, 50dvh); overflow-y: auto; margin: 0; padding: var(--space-4) var(--space-3) var(--space-3) var(--space-4); gap: var(--space-2); border: 0; border-radius: var(--r-lg); background: var(--user-input-bg); box-shadow: 0 0 0 1px var(--composer-line), var(--elevation-card); transition: box-shadow var(--motion-dur-fast-calc) ease, border-top-left-radius var(--motion-dur-base-calc) var(--motion-ease-out); }
 .creation-chat .canvas-assistant-composer-chat:focus-within { box-shadow: 0 0 0 1px var(--composer-line-focus), var(--elevation-card-hover); }
-/* 面板外圈描边（模式标签共用）：浅色主题下面板白、页面近白，靠一圈极淡描边兜底轮廓；深色靠底色区分，静止时不画。
-   取与页面底色混合后的不透明色，标签描边和面板外圈在接缝处叠画也不会加深。 */
+/* 对话模式下，标签描边与面板共用一条细线。 */
 .creation-chat { --composer-line: color-mix(in srgb, var(--user-ink) 10%, var(--user-page-bg)); --composer-line-focus: color-mix(in srgb, var(--user-ink) 17%, var(--user-page-bg)); }
-.dark .creation-chat { --composer-line: transparent; --composer-line-focus: color-mix(in srgb, var(--user-ink) 16%, var(--user-page-bg)); }
+.dark .creation-chat { --composer-line: var(--user-border); --composer-line-focus: var(--user-border-strong); }
 .creation-chat .canvas-assistant-input { position: relative; flex-shrink: 0; min-height: 60px; padding: 0 var(--space-1); }
 /* 图片/视频模式只在右侧多一列优化按钮：编辑器的高度、内边距、字号、行高全部沿用文本模式，三种模式切换时文字位置、大小和输入区高度保持一致。 */
 .creation-chat .canvas-assistant-input.has-overlay { display: flex; align-items: stretch; }
@@ -242,11 +243,8 @@
 .creation-chat .canvas-assistant-composer-footer { justify-content: space-between; flex-shrink: 0; min-height: 40px; gap: var(--space-3); }
 .creation-chat .assistant-attachment-compact { background: var(--user-surface-raised); }
 .creation-chat .canvas-assistant-composer-settings { flex-wrap: wrap; gap: var(--space-2); min-width: 0; }
-/* 底栏控件统一规格：34px 高、胶囊圆角、浅底、图标 + 12px 文字；悬停 / 展开加深一档。 */
-.creation-chat { --footer-chip-h: 34px; --footer-chip-bg: var(--user-surface-muted); --footer-chip-bg-hover: var(--user-surface-hover); }
-/* 深色主题下 surface-muted 与输入框底色相同，底栏控件静止时会“隐形”；整体抬高一档。 */
-.dark .creation-chat { --footer-chip-bg: var(--user-surface-hover); --footer-chip-bg-hover: var(--user-control-pressed); }
-.creation-chat .creation-footer-chip { height: var(--footer-chip-h); gap: 6px; padding: 0 var(--space-3); border: 0; border-radius: var(--r-full); color: var(--user-ink); background: var(--footer-chip-bg); font-size: 12px; font-weight: 500; }
+.creation-chat { --footer-chip-h: var(--user-control-height-sm); --footer-chip-bg: color-mix(in srgb, var(--user-ink) 5%, transparent); --footer-chip-bg-hover: color-mix(in srgb, var(--user-ink) 9%, transparent); }
+.creation-chat .creation-footer-chip { height: var(--footer-chip-h); gap: 6px; padding: 0 var(--space-2); border: 0; border-radius: var(--user-radius-control); color: var(--user-ink); background: var(--footer-chip-bg); font-size: var(--typ-caption); font-weight: 500; }
 .creation-chat .creation-footer-chip:hover:not(:disabled), .creation-chat .creation-footer-chip[aria-expanded="true"] { color: var(--user-ink); background: var(--footer-chip-bg-hover); }
 .creation-chat .creation-footer-chip > svg:first-child { color: var(--user-ink-muted); }
 .creation-chat .creation-footer-chip > svg:last-child { width: 12px; height: 12px; color: var(--user-ink-muted); }
@@ -256,11 +254,10 @@
 .creation-quick-settings-row { position: relative; display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
 .creation-quick-settings-row .ant-select { width: 80px; }
 .creation-chat .canvas-assistant-composer-tools { flex-shrink: 0; gap: var(--space-2); }
-.creation-chat .canvas-assistant-composer-tools .ant-btn, .creation-chat .canvas-assistant-composer-settings > .ant-btn { width: var(--footer-chip-h); min-width: var(--footer-chip-h); height: var(--footer-chip-h); border-radius: var(--r-full); color: var(--user-ink); background: var(--footer-chip-bg); }
-/* "参考"和"技能"入口带文字，与其他胶囊控件同一规格。 */
+.creation-chat .canvas-assistant-composer-tools .ant-btn, .creation-chat .canvas-assistant-composer-settings > .ant-btn { width: var(--footer-chip-h); min-width: var(--footer-chip-h); height: var(--footer-chip-h); border-radius: var(--user-radius-control); color: var(--user-ink); background: transparent; }
 .creation-chat .canvas-assistant-composer-tools .ant-btn.canvas-assistant-material-labeled { width: auto; padding: 0 var(--space-2); gap: 4px; font-size: 12px; font-weight: 500; }
 .creation-chat .canvas-assistant-composer-tools .ant-btn .ant-btn-icon { color: var(--user-ink-muted); }
-.creation-chat .canvas-assistant-model.ant-select { flex: 0 1 200px; width: 200px; max-width: min(200px, 100%); min-width: 80px; height: var(--footer-chip-h); padding-inline: var(--space-2); border: 0; border-radius: var(--r-full); color: var(--user-ink); background: var(--footer-chip-bg); font-size: 12px; font-weight: 500; cursor: pointer; transition: background var(--motion-dur-fast) ease; }
+.creation-chat .canvas-assistant-model.ant-select { flex: 0 1 200px; width: 200px; max-width: min(200px, 100%); min-width: 80px; height: var(--footer-chip-h); padding-inline: var(--space-2); border: 0; border-radius: var(--user-radius-control); color: var(--user-ink); background: var(--footer-chip-bg); font-size: var(--typ-caption); font-weight: 500; cursor: pointer; transition: background var(--motion-dur-fast) ease; }
 @media (min-width: 761px) {
     .creation-chat .canvas-assistant-model.ant-select:not(.creation-media-model) { flex-basis: auto; width: max-content; min-width: 200px; max-width: min(340px, 100%); }
 }
@@ -272,10 +269,10 @@
 .creation-chat .canvas-assistant-model .ant-select-suffix { color: var(--user-ink-muted); }
 /* 主操作：墨色实心圆（反色箭头），不加投影；悬停上浮 1px、按下回弹。生成按钮是同一语言的胶囊版本。
    不可用时仍是同一块实心、只把墨色淡下去：退成浅灰底会和底栏胶囊同色（深色下完全相同），看不出哪个是主操作。 */
-.creation-chat .canvas-assistant-send.ant-btn { border: 0; color: var(--user-page-bg); background: var(--user-ink); box-shadow: none; transition: background-color var(--motion-dur-fast) ease, color var(--motion-dur-fast) ease, box-shadow var(--motion-dur-fast) ease, transform 120ms ease; }
+.creation-chat .canvas-assistant-send.ant-btn { border: 0; color: var(--user-action-foreground); background: var(--user-action-bg); box-shadow: none; transition: background-color var(--motion-dur-fast) ease, color var(--motion-dur-fast) ease, box-shadow var(--motion-dur-fast) ease, transform 120ms ease; }
 .creation-chat .canvas-assistant-send:not(.creation-generate-button).ant-btn { width: 36px; min-width: 36px; height: 36px; }
 .creation-chat .creation-generate-button.ant-btn { height: 36px; padding-inline: var(--space-5); }
-.creation-chat .canvas-assistant-send.ant-btn:not(:disabled):hover { color: var(--user-page-bg); background: color-mix(in srgb, var(--user-ink) 86%, var(--user-page-bg)); transform: translateY(-1px); }
+.creation-chat .canvas-assistant-send.ant-btn:not(:disabled):hover { color: var(--user-action-foreground); background: var(--user-action-bg-hover); transform: translateY(-1px); }
 .creation-chat .canvas-assistant-send.ant-btn:not(:disabled):active { transform: scale(.96); }
 .creation-chat .canvas-assistant-send.ant-btn:disabled { color: var(--user-input-bg); background: color-mix(in srgb, var(--user-ink) 30%, var(--user-input-bg)); box-shadow: none; opacity: 1; }
 .creation-chat .canvas-assistant-send.ant-btn:focus-visible { outline: 2px solid var(--control-focus-ring); outline-offset: 2px; }

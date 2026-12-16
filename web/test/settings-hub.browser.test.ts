@@ -116,8 +116,8 @@ for (const dark of [false, true]) test(`unified workspace settings have no creat
         const sections = page.getByRole("tablist", { name: "设置分类", exact: true });
         await sections.waitFor({ state: "visible" });
         const buttons = sections.getByRole("tab");
-        expect(await buttons.allTextContents()).toEqual(["基础设置", "模型配置", "存储设置", "Vetra MCP", "问题诊断"]);
-        for (let index = 0; index < 5; index++) {
+        expect(await buttons.allTextContents()).toEqual(["基础设置", "模型配置", "存储设置", "Vetra MCP"]);
+        for (let index = 0; index < 4; index++) {
             const button = buttons.nth(index);
             await button.click();
             await page.waitForFunction(index => document.querySelectorAll('[aria-label="设置分类"] [role="tab"]')[index]?.getAttribute("aria-selected") === "true", index);
@@ -143,10 +143,10 @@ for (const dark of [false, true]) test(`empty model settings show consistent pla
         expect(await grid.textContent()).not.toContain("跟随默认文本模型");
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
         await page.screenshot({ path: `${screenshotDir}/empty-models-${dark ? "dark" : "light"}.png`, animations: "disabled" });
-        expect(await page.getByRole("button", { name: "添加模型渠道", exact: true }).count()).toBe(1);
-        await page.getByRole("button", { name: "添加模型渠道", exact: true }).click();
-        await page.getByText("连接你的第一个模型服务", { exact: true }).waitFor();
-        await page.getByRole("button", { name: "添加模型服务", exact: true }).waitFor();
+        expect(await page.getByRole("button", { name: "添加渠道", exact: true }).count()).toBe(1);
+        await page.getByRole("button", { name: "添加渠道", exact: true }).click();
+        await page.getByText("添加你的第一个模型渠道", { exact: true }).waitFor();
+        await page.getByRole("button", { name: "添加渠道", exact: true }).waitFor();
     } finally { await page.close(); }
 }, 20000);
 
@@ -162,16 +162,14 @@ for (const width of [390, 1440]) for (const dark of [false, true]) test(`setting
         const body = page.locator(".settings-hub .collection-page-body");
         const headerBefore = await header.boundingBox();
         const tabsBefore = await tabs.boundingBox();
+        // 模型列表会在异步加载后重绘，用伪元素模拟长内容，避免重绘移除测试占位。
+        await page.addStyleTag({ content: '.settings-hub [role="tabpanel"]:not([hidden])::after { content: ""; display: block; min-height: 1400px; }' });
         for (const name of ["模型配置", "存储设置", /MCP/]) {
             await page.getByRole("tab", { name }).click();
             const pane = page.locator('.settings-hub [role="tabpanel"]:not([hidden])');
             await pane.waitFor({ state: "visible" });
-            await pane.evaluate(element => {
-                const spacer = document.createElement("div");
-                spacer.style.height = "1400px";
-                element.append(spacer);
-            });
             await body.evaluate(element => { element.scrollTop = 0; });
+            expect(await body.evaluate(element => element.scrollHeight - element.clientHeight)).toBeGreaterThan(600);
             const bounds = (await body.boundingBox())!;
             expect(bounds.height).toBeGreaterThan(0);
             expect(bounds.y).toBeGreaterThanOrEqual(tabsBefore!.y + tabsBefore!.height - 1);
@@ -215,7 +213,7 @@ for (const width of [390, 1440]) for (const dark of [false, true]) test(`setting
         }
         expect(await sidebar.getByText("模型配置", { exact: true }).count()).toBe(0);
         expect(await sidebar.getByText(/MCP/).count()).toBe(0);
-        expect(await page.getByRole("tab").count()).toBe(5);
+        expect(await page.getByRole("tab").count()).toBe(4);
         await page.screenshot({ path: `${screenshotDir}/models-${width}-${dark}.png` });
         await page.getByRole("tab", { name: "存储设置" }).click();
         await page.getByRole("textbox", { name: "S3 端点" }).fill("https://draft.example.com");
@@ -281,7 +279,7 @@ for (const width of [390, 1440]) for (const dark of [false, true]) test(`basic s
         expect(await defaults.locator("h3").allTextContents()).toEqual(["默认生图模型", "默认视频模型", "默认文本模型", "助手模型", "默认音频模型"]);
         expect(await agent.locator("h3").allTextContents()).toEqual(["思考等级", "Skill 加载策略"]);
         expect(await agent.getByRole("combobox").count()).toBe(2);
-        expect(await page.getByRole("region", { name: "模型服务配置", exact: true }).count()).toBe(0);
+        expect(await page.getByRole("region", { name: "模型渠道配置", exact: true }).count()).toBe(0);
         const modelsBefore = await page.evaluate(() => {
             const config = (window as any).settingsFixture.config();
             return [config.imageModel, config.videoModel, config.textModel, config.audioModel, config.assistantModel];
@@ -307,7 +305,7 @@ for (const width of [390, 1440]) for (const dark of [false, true]) test(`basic s
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
         await page.screenshot({ path: `${screenshotDir}/basic-agent-${width}-${dark}.png`, animations: "disabled" });
         await page.getByRole("tablist", { name: "设置分类", exact: true }).getByRole("tab", { name: "模型配置", exact: true }).click();
-        await page.getByRole("region", { name: "模型服务配置", exact: true }).waitFor();
+        await page.getByRole("region", { name: "模型渠道配置", exact: true }).waitFor();
         expect(await agent.isVisible()).toBe(false);
         expect(await defaults.isVisible()).toBe(false);
         await page.getByRole("tablist", { name: "设置分类", exact: true }).getByRole("tab", { name: "基础设置", exact: true }).click();
@@ -341,23 +339,23 @@ test("model editor and diagnostics remain usable inside the settings hub", async
     page.on("pageerror", error => errors.push(error.message));
     try {
         // 设置页默认进基础设置，渠道编辑在“模型配置”分区。
-        await page.goto(server.url + "?section=channels");
+        await page.goto(server.url + "?section=channels&diagnosticLink");
         await page.getByRole("button", { name: /编\s*辑/ }).click();
         const editor = page.getByRole("dialog");
-        await editor.getByRole("button", { name: "连接信息" }).click();
-        await editor.getByRole("textbox", { name: "连接名称" }).fill("更新后的工作室");
-        await editor.getByRole("button", { name: "手动添加模型" }).click();
-        await editor.getByRole("button", { name: "保存并使用" }).click();
+        await editor.getByText("连接配置", { exact: true }).click();
+        await editor.getByRole("textbox", { name: "渠道名称" }).fill("更新后的工作室");
+        await editor.getByText("模型管理", { exact: true }).click();
+        await editor.getByRole("button", { name: "保存修改" }).click();
         await editor.waitFor({ state: "hidden" });
         await page.getByRole("heading", { name: "更新后的工作室", exact: true }).waitFor();
-        await page.getByRole("button", { name: "问题诊断" }).click();
+        await page.getByRole("link", { name: "打开诊断链接" }).click();
         const diagnostics = page.getByRole("dialog");
         await diagnostics.getByText("包含 0 个任务、0 次模型调用及前端日志。", { exact: true }).waitFor();
         await diagnostics.getByRole("textbox", { name: "问题描述" }).fill("诊断草稿");
         await diagnostics.getByRole("button", { name: "关闭问题诊断" }).click();
         await page.getByRole("tab", { name: /MCP/ }).click();
         await page.getByRole("tab", { name: "模型配置" }).click();
-        await page.getByRole("button", { name: "问题诊断" }).click();
+        await page.getByRole("link", { name: "打开诊断链接" }).click();
         expect(await page.getByRole("textbox", { name: "问题描述" }).inputValue()).toBe("诊断草稿");
         expect(errors).toEqual([]);
     } finally { await page.close(); }
@@ -371,7 +369,7 @@ for (const width of [375, 1440]) for (const dark of [false, true]) test(`setting
         const storage = page.getByRole("region", { name: "本地存储", exact: true });
         await storage.waitFor();
         const storageStyle = await storage.evaluate(element => { const style = getComputedStyle(element); return { background: style.backgroundColor, radius: style.borderRadius, padding: style.padding }; });
-        for (const [tab, name, heading] of [["基础设置", "默认模型配置", "默认模型"], ["模型配置", "模型服务配置", "模型服务"]]) {
+        for (const [tab, name, heading] of [["基础设置", "默认模型配置", "默认模型"], ["模型配置", "模型渠道配置", "模型渠道"]]) {
             await page.getByRole("tablist", { name: "设置分类", exact: true }).getByRole("tab", { name: tab, exact: true }).click();
             const card = page.getByRole("region", { name, exact: true });
             await card.waitFor();
@@ -483,7 +481,7 @@ for (const [width, height] of [[375, 844], [844, 375], [1440, 900]]) for (const 
         const videoGroup = page.getByRole("region", { name: "视频模型", exact: true });
         await videoGroup.getByRole("button", { name: "配置 chat-a", exact: true }).waitFor();
         expect(await textGroup.getByRole("button").count()).toBe(1);
-        await page.getByRole("button", { name: "添加服务", exact: true }).click();
+        await page.getByRole("button", { name: "添加渠道", exact: true }).click();
         await editor.waitFor();
         await page.waitForFunction(() => {
             const dialog = document.querySelector(".ant-modal");
@@ -493,14 +491,14 @@ for (const [width, height] of [[375, 844], [844, 375], [1440, 900]]) for (const 
         expect(serviceBounds.width).toBeLessThanOrEqual(Math.min(640, width - 24));
         expect(await editor.getByText("模型目录地址", { exact: true }).count()).toBe(0);
         expect(await editor.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
-        await editor.getByRole("textbox", { name: "连接名称" }).fill("新服务");
+        await editor.getByRole("textbox", { name: "渠道名称" }).fill("新服务");
         await page.screenshot({ path: `${screenshotDir}/model-service-${width}-${dark}.png`, animations: "allow" });
         await editor.getByLabel("API Key", { exact: true }).fill("fixture-key");
-        await editor.getByRole("textbox", { name: "服务地址", exact: true }).fill("https://api.example.com/v1");
-        await editor.getByRole("button", { name: "手动添加模型", exact: true }).click();
+        await editor.getByRole("textbox", { name: "API 地址", exact: true }).fill("https://api.example.com/v1");
+        await editor.getByText("模型管理", { exact: true }).click();
         await editor.getByRole("textbox", { name: "模型 ID", exact: true }).fill("new-text-model");
         await editor.getByRole("button", { name: /添\s*加/, exact: true }).click();
-        await editor.getByRole("button", { name: "保存并使用", exact: true }).click();
+        await editor.getByRole("button", { name: "保存渠道", exact: true }).click();
         await editor.waitFor({ state: "hidden" });
         await page.locator(".settings-channel-master-item").filter({ hasText: "新服务" }).click();
         await page.getByRole("region", { name: "文本模型", exact: true }).getByRole("button", { name: "配置 new-text-model", exact: true }).waitFor();
@@ -589,7 +587,7 @@ test("save and return waits for model persistence and reports failure", async ()
         await page.locator(".ant-select-dropdown:visible").getByText("chat-b", { exact: true }).click();
         await page.getByRole("tab", { name: /MCP/ }).click();
         await page.getByRole("button", { name: "保存并返回" }).click();
-        await page.getByText("fixture save failed", { exact: true }).waitFor();
+        await page.locator(".ant-message").getByText("fixture save failed", { exact: true }).waitFor();
         expect(await page.getByRole("heading", { name: "设置", exact: true }).isVisible()).toBe(true);
         await page.unroute("**/api/workspace/model-config");
         await page.getByRole("button", { name: "保存并返回" }).click();

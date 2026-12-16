@@ -146,8 +146,8 @@ for (const dark of [false, true]) test(`recycle recovery, confirmation and theme
             const style = getComputedStyle(element);
             return { background: style.backgroundColor, color: style.color };
         });
-        expect(addNodeColors.background).toBe(dark ? "rgb(234, 234, 234)" : "rgb(17, 24, 39)");
-        expect(addNodeColors.color).toBe(dark ? "rgb(20, 20, 20)" : "rgb(240, 240, 240)");
+        expect(addNodeColors.background).toBe(dark ? "rgb(255, 255, 255)" : "rgb(0, 0, 0)");
+        expect(addNodeColors.color).toBe(dark ? "rgb(0, 0, 0)" : "rgb(255, 255, 255)");
         const panel = page.locator(".canvas-generation-panel");
         const submit = panel.locator(".canvas-node-composer-submit");
         const panelBounds = await panel.boundingBox();

@@ -1,6 +1,8 @@
 import { AnimatePresence, motion } from "motion/react";
+import { Popover } from "antd";
+import { createPortal } from "react-dom";
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
-import { Hand, MousePointer2 } from "lucide-react";
+import { Hand, MousePointer2, Plus } from "lucide-react";
 
 import { FloatingDock, type FloatingDockCommand } from "@/components/ui/aceternity/floating-dock";
 import { SpotlightSurface } from "@/components/ui/aceternity/spotlight-surface";
@@ -10,7 +12,7 @@ import { useCanvasCreateCommands } from "@/components/canvas/use-canvas-create-c
 import { ToolbarSettingsModal } from "@/components/canvas/toolbars/toolbar-settings-modal";
 import { CanvasAppearanceControls } from "@/components/canvas/canvas-appearance-controls";
 import { aceternityMotion } from "@/lib/aceternity-motion";
-import { canvasDockStyle } from "@/lib/canvas/canvas-aceternity-style";
+import { canvasDockCommandStyle, canvasDockStyle } from "@/lib/canvas/canvas-aceternity-style";
 import type { CanvasAppearance } from "@/lib/canvas/canvas-appearance";
 import { canvasThemes, type CanvasBackgroundMode, type CanvasTheme } from "@/lib/canvas-theme";
 import { defaultToolbarPrefs, readToolbarPrefs, resolveToolbarEntries, type ToolContext, type ToolbarHandlers, type ToolbarPrefs } from "@/lib/canvas/tool-registry";
@@ -18,6 +20,7 @@ import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 import type { CanvasNodeTypeId, CanvasToolMode, CanvasWorkspaceMode } from "@/types/canvas";
 
 export function CanvasToolbar({
+    addSlot,
     selectedCount,
     workspaceMode,
     canvasTool,
@@ -56,6 +59,7 @@ export function CanvasToolbar({
     onOpenProjectCharacters,
     onOpenGenerationHistory,
 }: {
+    addSlot?: HTMLDivElement | null;
     selectedCount: number;
     workspaceMode: CanvasWorkspaceMode;
     canvasTool: CanvasToolMode;
@@ -129,7 +133,7 @@ export function CanvasToolbar({
         if (!addOpen && !modeMenuOpen && !appearanceOpen) return;
         const closeFloatingPanels = (event: PointerEvent) => {
             const target = event.target instanceof Node ? event.target : null;
-            if (target && rootRef.current?.contains(target)) return;
+            if (target && (rootRef.current?.contains(target) || addSlot?.contains(target))) return;
             const element = event.target instanceof Element ? event.target : null;
             if (element?.closest(".ant-color-picker,.ant-popover")) return;
             setAddOpen(false);
@@ -138,7 +142,7 @@ export function CanvasToolbar({
         };
         document.addEventListener("pointerdown", closeFloatingPanels, true);
         return () => document.removeEventListener("pointerdown", closeFloatingPanels, true);
-    }, [addOpen, modeMenuOpen, appearanceOpen]);
+    }, [addOpen, modeMenuOpen, appearanceOpen, addSlot]);
 
     // Keep tool shortcuts consistent across the canvas. Ignore editable surfaces so typing a
     // prompt never changes the canvas interaction mode.
@@ -211,7 +215,9 @@ export function CanvasToolbar({
         handlers,
     };
 
-    const resolvedMainItems = resolveToolbarEntries("main", ctx, prefs ?? defaultToolbarPrefs("main"));
+    const mainPrefs = prefs ?? defaultToolbarPrefs("main");
+    const railAdd = addSlot && !mainPrefs.hidden.includes("tool-add");
+    const resolvedMainItems = resolveToolbarEntries("main", ctx, railAdd ? { ...mainPrefs, hidden: [...mainPrefs.hidden, "tool-add"] } : mainPrefs);
     const items = resolvedMainItems.map((item) => item.id === "tool-canvas-mode"
         ? createCanvasModeDockCommand(canvasTool, modeMenuOpen, (event) => {
             placePanel(event);
@@ -227,7 +233,25 @@ export function CanvasToolbar({
     const createCommands = useCanvasCreateCommands({ ...ctx, handlers: { ...handlers, onAddCharacter } }, runAddAction);
 
     return (
-        <div ref={rootRef} data-canvas-no-zoom className="canvas-main-toolbar pointer-events-none absolute inset-x-[var(--canvas-inset-x)] bottom-[var(--canvas-inset-y)] flex justify-center" style={{ zIndex }} onPointerDownCapture={bringToFront} onFocusCapture={bringToFront}>
+        <div ref={rootRef} data-canvas-no-zoom className={`canvas-main-toolbar pointer-events-none absolute inset-x-[var(--canvas-inset-x)] bottom-[var(--canvas-inset-y)] flex ${addSlot ? "justify-start" : "justify-center"}`} style={{ zIndex }} onPointerDownCapture={bringToFront} onFocusCapture={bringToFront}>
+            {railAdd && addSlot ? createPortal(
+                <Popover
+                    trigger="click"
+                    placement="rightTop"
+                    arrow={false}
+                    destroyOnHidden
+                    open={addOpen}
+                    onOpenChange={(open) => {
+                        setAppearanceOpen(false);
+                        setModeMenuOpen(false);
+                        setAddOpen(open);
+                    }}
+                    styles={{ container: { background: theme.node.fill, color: theme.node.text, padding: "var(--space-2)" } }}
+                    content={<div data-canvas-no-zoom data-canvas-wheel-scroll className="canvas-create-menu-surface thin-scrollbar max-h-[calc(100dvh-48px)] w-[216px] max-w-[calc(100vw-104px)] overflow-y-auto" onWheel={event => event.stopPropagation()}><CanvasCreateMenu commands={createCommands} layout="list" /></div>}
+                >
+                    <button type="button" aria-label="添加节点" title="添加节点" aria-expanded={addOpen} className="canvas-side-rail-add" style={canvasDockCommandStyle(theme)}><Plus /></button>
+                </Popover>, addSlot,
+            ) : null}
             <AnimatePresence>
                 {modeMenuOpen ? (
                     <CanvasModeMenu
@@ -242,7 +266,7 @@ export function CanvasToolbar({
             </AnimatePresence>
 
             <AnimatePresence>
-                {addOpen ? (
+                {addOpen && !railAdd ? (
                     <AddNodeMenu
                         x={panelX}
                         theme={theme}
@@ -252,20 +276,20 @@ export function CanvasToolbar({
             </AnimatePresence>
 
             {appearanceOpen ? (
-                <div role="dialog" aria-label="画布外观" className="pointer-events-auto absolute bottom-[var(--canvas-dock-popover-offset)] w-[288px] max-w-[calc(100vw-24px)] max-h-[70vh] overflow-y-auto rounded-[18px] border p-4 shadow-xl" style={{ left: "calc(50% + var(--canvas-main-toolbar-shift, 0px))", transform: "translateX(-50%)", background: theme.node.fill, borderColor: theme.toolbar.border, color: theme.node.text }} onWheel={(event) => event.stopPropagation()}>
+                <div role="dialog" aria-label="画布外观" className="pointer-events-auto absolute bottom-[var(--canvas-dock-popover-offset)] w-[288px] max-w-[calc(100vw-24px)] max-h-[70vh] overflow-y-auto rounded-[var(--r-2xl)] border p-4 shadow-xl" style={{ left: `clamp(0px, ${panelX - 144}px, 100% - 288px)`, background: theme.node.fill, borderColor: theme.toolbar.border, color: theme.node.text }} onWheel={(event) => event.stopPropagation()}>
                     <div className="text-sm font-semibold">画布外观</div>
                     <CanvasAppearanceControls appearance={appearance} backgroundMode={backgroundMode} colorTheme={colorTheme} theme={theme} onAppearanceChange={onAppearanceChange} onSaveAppearanceDefault={onSaveAppearanceDefault} onBackgroundModeChange={onBackgroundModeChange} snapToGrid={snapToGrid} onSnapToGridChange={onSnapToGridChange} showConnections={showConnections} onShowConnectionsChange={onShowConnectionsChange} />
                 </div>
             ) : null}
 
-            <FloatingDock
+            {items.length > 0 && <FloatingDock
                 ref={dockRef}
                 items={items}
                 size="navigation"
                 // 宽度随实际命令数量收缩，避免末尾留下无功能的空白区域；窄屏仍由 FloatingDock 自己滚动收缩。
                 className="canvas-floating-dock canvas-command-bar pointer-events-auto max-w-full"
                 style={canvasDockStyle(theme)}
-            />
+            />}
 
             <ToolbarSettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} toolbar="main" />
         </div>
@@ -307,7 +331,7 @@ export function CanvasModeMenu({ canvasTool, x, onSelect }: {
             exit={{ opacity: 0, scale: 0.96, y: 6, transition: { duration: 0.08 } }}
             transition={{ duration: aceternityMotion.duration.instant, ease: aceternityMotion.easing.enter }}
             className="canvas-mode-menu pointer-events-auto absolute bottom-[var(--canvas-dock-popover-offset)] z-[var(--dock-z-popover)] flex w-[192px] flex-col gap-1 rounded-[14px] border p-1.5"
-            style={{ left: x || "50%", x: "-50%", transformOrigin: "bottom center" }}
+            style={{ left: `clamp(0px, ${x - 96}px, 100% - 192px)`, transformOrigin: "bottom center" }}
         >
             {options.map((option) => {
                 const active = option.tool === canvasTool;

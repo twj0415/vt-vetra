@@ -43,6 +43,7 @@ const entry = "/settings" + location.search;
 createRoot(document.getElementById("root")!).render(
     <ConfigProvider theme={getAntThemeConfig(dark)}><ConfigProvider theme={getWorkspaceAntThemeConfig()}><App>
         <QueryClientProvider client={client}><MemoryRouter initialEntries={["/creation-origin", entry]}>
+            {params.has("diagnosticLink") && <Link to="/settings?section=diagnostics">打开诊断链接</Link>}
             <div className="app-user-workspace app-product-workspace" style={{ display: "flex", height: "100dvh" }}>
                 <aside className="app-workspace-sidebar"><WorkspaceSidebarNav collapsed={params.has("collapsed")} onNavigate={() => {}} onOpenSearch={() => {}} /></aside>
                 <div className="app-workspace-stage relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">

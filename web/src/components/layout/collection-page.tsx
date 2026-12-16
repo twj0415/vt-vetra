@@ -101,15 +101,18 @@ export function CollectionSearch({
     onChange,
     placeholder,
     label,
+    readOnly = false,
 }: {
     value: string;
     onChange: (value: string) => void;
     placeholder: string;
     label?: string;
+    readOnly?: boolean;
 }) {
     return (
         <Input
-            allowClear
+            allowClear={!readOnly}
+            readOnly={readOnly}
             className="collection-search"
             prefix={<Search className="size-4" aria-hidden="true" />}
             value={value}

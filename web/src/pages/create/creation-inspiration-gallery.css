@@ -6,21 +6,18 @@
 .inspiration-toolbar { margin-bottom: var(--space-4); }
 .inspiration-toolbar-left { flex-wrap: wrap; min-width: 0; }
 .inspiration-toolbar h2 { flex-shrink: 0; margin: 0 var(--space-2) 0 0; font-size: var(--fs-body-lg); font-weight: 600; }
-.inspiration-toolbar-left > .ant-input-affix-wrapper { width: 190px; }
+.creation-inspirations .inspiration-toolbar :is(.ant-select, .inspiration-add) { height: var(--user-control-height-sm); border-radius: var(--user-radius-control); }
 .inspiration-mode-filter { width: 132px; flex-shrink: 0; }
 .inspiration-add { flex-shrink: 0; align-self: flex-start; }
-.inspiration-categories { display: flex; gap: var(--space-1); flex-wrap: wrap; }
-.inspiration-categories button { min-height: 32px; border: 1px solid transparent; border-radius: var(--user-radius-control); padding: var(--space-1) var(--space-3); background: transparent; color: var(--user-ink-muted); cursor: pointer; font: inherit; font-size: var(--fs-caption); }
-.inspiration-categories button:hover, .inspiration-categories button[aria-pressed="true"] { background: var(--user-surface-hover); color: var(--user-ink); }
 .inspiration-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--space-3); }
-.inspiration-card { position: relative; min-width: 0; overflow: hidden; border: 1px solid var(--user-border); border-radius: var(--user-radius-card); background: var(--user-surface); }
+.inspiration-card { position: relative; min-width: 0; overflow: hidden; border-radius: var(--user-radius-media); }
 .inspiration-card-open { display: block; padding: 0; width: 100%; border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; font: inherit; }
 .inspiration-card-open:hover { background: var(--user-surface-hover); }
-.inspiration-card-cover { position: relative; aspect-ratio: 4 / 3; overflow: hidden; background: var(--user-surface-muted); }
+.inspiration-card-cover { position: relative; aspect-ratio: 4 / 3; overflow: hidden; border-radius: var(--user-radius-media); background: var(--user-surface-muted); }
 .inspiration-card-cover img { display: block; width: 100%; height: 100%; object-fit: contain; }
 /* 资源图片经由鉴权 Blob 缓存加载，外面会包一层 span；这里让它撑满原图片位置。 */
 .creation-inspirations .cached-resource-image-shell { display: block; width: 100%; height: 100%; }
-.inspiration-card-caption { margin: 0; height: calc(var(--space-5) + var(--space-4)); padding: var(--space-2) var(--space-3); font-size: var(--fs-body); font-weight: 500; line-height: var(--space-5); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.inspiration-card-caption { margin: 0; height: calc(var(--space-5) + var(--space-4)); padding: var(--space-2) 2px; font-size: var(--fs-body); font-weight: 500; line-height: var(--space-5); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .inspiration-card-actions { position: absolute; inset: 0 0 calc(var(--space-5) + var(--space-4)); display: flex; align-items: center; justify-content: center; gap: var(--space-2); background: var(--modal-scrim); opacity: 0; pointer-events: none; transition: opacity .15s ease; }
 .inspiration-card:hover .inspiration-card-actions, .inspiration-card:focus-within .inspiration-card-actions { opacity: 1; }
 .inspiration-card:hover .inspiration-card-actions button, .inspiration-card:focus-within .inspiration-card-actions button { pointer-events: auto; }
@@ -71,7 +68,6 @@
     .creation-inspirations { padding-inline: var(--space-4); }
     .inspiration-toolbar { align-items: flex-start; }
     .inspiration-toolbar-left { gap: var(--space-2); }
-    .inspiration-toolbar-left > .ant-input-affix-wrapper { width: 100%; }
     .inspiration-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .inspiration-detail, .inspiration-editor { grid-template-columns: minmax(0, 1fr); }
     .inspiration-detail-media { position: static; }

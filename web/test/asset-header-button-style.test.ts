@@ -7,7 +7,9 @@ describe("asset library header buttons", () => {
     test("user pages share control geometry without a light-only outline override", () => {
         const css = readFileSync(resolve(import.meta.dir, "../src/styles/globals.css"), "utf8");
         const theme = getWorkspaceAntThemeConfig();
-        expect(theme.token?.controlHeight).toBe(38);
+        expect(theme.token?.controlHeight).toBe(36);
+        expect(theme.token?.controlHeightSM).toBe(32);
+        expect(css).toContain(`--user-control-height-sm: ${theme.token?.controlHeightSM}px`);
         expect(theme.components?.Button?.borderRadius).toBe(theme.token?.borderRadius);
         expect(theme.components?.Button?.defaultBorderColor).toBe("transparent");
         expect(css).not.toContain("html:not(.dark) .library-page .app-page-header .ant-btn");

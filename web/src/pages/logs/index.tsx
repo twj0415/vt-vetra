@@ -165,7 +165,7 @@ export default function LogsPage() {
                         <Button type="text" size="small" disabled={busy} onClick={() => setSelectedIds([])}>取消选择</Button>
                     </div>
                 ) : null}
-                {loadError ? <WorkspaceErrorState title="请求日志加载失败" description="请检查连接后重试。" onRetry={() => void load()} /> : loading && !items.length ? <WorkspaceLoadingState rows={3} label="正在加载请求日志" /> : items.length ? (
+                {loadError ? <WorkspaceErrorState title="请求日志加载失败" description="请检查连接后重试。" onRetry={() => void load()} /> : loading && !items.length ? <WorkspaceLoadingState layout="list" label="正在加载请求日志" /> : items.length ? (
                     <TableSurface className="mt-0">
                         <div className="overflow-x-auto">
                             <table className="w-full min-w-[850px] border-collapse text-left text-xs">

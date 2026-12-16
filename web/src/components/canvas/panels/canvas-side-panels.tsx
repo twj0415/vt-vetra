@@ -1,5 +1,5 @@
 import { Tooltip } from "antd";
-import { FolderKanban, GitCommitVertical, Images, ListTodo, ListTree, ScrollText, type LucideIcon } from "lucide-react";
+import { FolderKanban, GitCommitVertical, Images, ListTodo, ListTree, Palette, ScrollText, type LucideIcon } from "lucide-react";
 import { Link } from "react-router";
 import { BrandLogoFrame } from "@/components/brand/brand-logo";
 import { memo, useDeferredValue, useMemo, useRef, type KeyboardEvent } from "react";
@@ -46,6 +46,8 @@ export type CanvasSidePanelsProps = {
     personalAssets: Asset[];
     readOnly: boolean;
     actions: CanvasSidePanelActions;
+    addSlotRef?: (slot: HTMLDivElement | null) => void;
+    onChooseStyle?: () => void;
     /** 左侧栏“日志”打开生成历史；不传时不显示该入口。 */
     onOpenGenerationHistory?: () => void;
     /** 左侧栏“版本”切换画布版本记录（原在顶栏，与助手历史对话同图标，容易混淆）。 */
@@ -58,7 +60,7 @@ export type CanvasSidePanelsProps = {
  * 定位节点、适合屏幕和空状态居中都会避开它。
  */
 // 画布平移、缩放时画布页每帧都会重渲染；面板的输入没变就不跟着渲染。
-export const CanvasSidePanels = memo(function CanvasSidePanels({ panel, onPanelChange, compact, theme, projectId, linkedProject, nodes, selectedNodeIds, activeTasks, personalAssets, readOnly, actions, onOpenGenerationHistory, versionsOpen = false, onToggleVersions }: CanvasSidePanelsProps) {
+export const CanvasSidePanels = memo(function CanvasSidePanels({ panel, onPanelChange, compact, theme, projectId, linkedProject, nodes, selectedNodeIds, activeTasks, personalAssets, readOnly, actions, addSlotRef, onChooseStyle, onOpenGenerationHistory, versionsOpen = false, onToggleVersions }: CanvasSidePanelsProps) {
     const { bringToFront, zIndex } = useCanvasOverlayLayer("side-panels", "calc(var(--z-modal-overlay) + 10)");
     const railRefs = useRef(new Map<CanvasSidePanelId, HTMLButtonElement>());
     const deferredNodes = useDeferredValue(nodes);
@@ -117,6 +119,7 @@ export const CanvasSidePanels = memo(function CanvasSidePanels({ panel, onPanelC
                         <BrandLogoFrame className="canvas-side-rail-brand-mark" logoClassName="canvas-side-rail-brand-image" alt="" fallback={<span className="canvas-side-rail-brand-fallback" aria-hidden>VT</span>} />
                     </Link>
                 </Tooltip>
+                {addSlotRef && !readOnly ? <div ref={addSlotRef} className="empty:hidden" /> : null}
                 <span className="canvas-side-rail-separator" aria-hidden />
                 {items.map((item, index) => {
                     const active = activePanel === item.id;
@@ -157,6 +160,12 @@ export const CanvasSidePanels = memo(function CanvasSidePanels({ panel, onPanelC
                         </div>
                     );
                 })}
+                {onChooseStyle && !readOnly ? (
+                    <button type="button" className="canvas-side-rail-button" aria-label="作品画风" onClick={onChooseStyle}>
+                        <span className="canvas-side-rail-icon"><Palette aria-hidden /></span>
+                        <span className="canvas-side-rail-label">画风</span>
+                    </button>
+                ) : null}
                 {onOpenGenerationHistory ? (
                     <button type="button" className="canvas-side-rail-button" aria-label="生成日志" onClick={onOpenGenerationHistory}>
                         <span className="canvas-side-rail-icon"><ScrollText aria-hidden /></span>

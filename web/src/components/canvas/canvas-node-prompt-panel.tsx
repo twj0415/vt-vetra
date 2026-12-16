@@ -2,7 +2,7 @@ import { Button, InputNumber, Popover } from "antd";
 import { AppModal } from "@/components/ui/product/app-modal";
 import { Tooltip } from "@/components/ui/base/tooltip";
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
-import { ArrowUp, AtSign, ChevronDown, FileText, GripVertical, ImageIcon, ImagePlus, Link2, LoaderCircle, Maximize2, Music2, Pencil, Plus, SlidersHorizontal, Type, Upload, UserRound, Video, WandSparkles, X } from "lucide-react";
+import { ArrowUp, AtSign, ChevronDown, FileText, GripVertical, ImageIcon, ImagePlus, Link2, LoaderCircle, Maximize2, Music2, Palette, Pencil, Plus, SlidersHorizontal, Type, Upload, UserRound, Video, WandSparkles, X } from "lucide-react";
 
 import { ModelPicker } from "@/components/model-picker";
 import { modelOptionName, resolveModelChannel, resolveModelRequestConfig, selectableModelsByCapability, useEffectiveConfig, type AiConfig } from "@/stores/use-config-store";
@@ -48,6 +48,7 @@ type CanvasNodePromptPanelProps = {
     onConfigChange: (nodeId: string, patch: Partial<CanvasNodeMetadata>) => void;
     onGenerate: (nodeId: string, mode: CanvasNodeGenerationMode, prompt: string) => void;
     onOpenTextEditor?: (node: CanvasNodeData) => void;
+    onChooseStyle?: () => void;
     onImagePreset?: (node: CanvasNodeData, presetId: ImagePresetToolId) => void;
     onUploadImage?: (nodeId: string) => void;
     onUploadReference?: (nodeId: string) => void;
@@ -70,16 +71,12 @@ const PROMPT_REFERENCE_SHELF_HEIGHT = 58;
 const PROMPT_EDITOR_MIN_HEIGHT = 72;
 const PROMPT_EDITOR_EXPANDED_MIN_HEIGHT = 200;
 const PROMPT_EDITOR_LINE_HEIGHT = 20;
-const PROMPT_EDITOR_EXPANDED_LINE_HEIGHT = 24;
 const PROMPT_EDITOR_VERTICAL_PADDING = 12;
-const PROMPT_EDITOR_EXPANDED_VERTICAL_PADDING = 20;
 const PROMPT_EDITOR_MAX_LINES = 8;
-const PROMPT_EDITOR_EXPANDED_MAX_LINES = 14;
-const PROMPT_EDITOR_MODAL_WIDTH = "min(1200px, 92vw)";
-const PROMPT_EDITOR_MODAL_DEFAULT_WIDTH = 1200;
-const PROMPT_EDITOR_MODAL_DEFAULT_HEIGHT = 420;
+const PROMPT_EDITOR_MODAL_DEFAULT_WIDTH = 800;
+const PROMPT_EDITOR_MODAL_DEFAULT_HEIGHT = 600;
 
-export function CanvasNodePromptPanel({ projectId, node, isRunning, onPromptChange, onConfigChange, onGenerate, onOpenTextEditor, onImagePreset, onUploadImage, onUploadReference, mentionReferences = [], onAddReference, onRemoveReference, onReorderReferences, onReplaceReference, onReplaceReferenceFiles, onClose, onNodeMouseDown, onImageSettingsOpenChange, workspaceMode = "professional" }: CanvasNodePromptPanelProps) {
+export function CanvasNodePromptPanel({ projectId, node, isRunning, onPromptChange, onConfigChange, onGenerate, onOpenTextEditor, onChooseStyle, onImagePreset, onUploadImage, onUploadReference, mentionReferences = [], onAddReference, onRemoveReference, onReorderReferences, onReplaceReference, onReplaceReferenceFiles, onClose, onNodeMouseDown, onImageSettingsOpenChange, workspaceMode = "professional" }: CanvasNodePromptPanelProps) {
     const globalConfig = useEffectiveConfig();
     const themeName = useActiveTheme();
     const theme = canvasThemes[themeName];
@@ -102,8 +99,7 @@ export function CanvasNodePromptPanel({ projectId, node, isRunning, onPromptChan
     const expandedModalRef = useRef<HTMLDivElement>(null);
     const compactReferenceInput = useRef<ReferenceInputHandle>(null);
     const expandedReferenceInput = useRef<ReferenceInputHandle>(null);
-    const [promptContentHeight, setPromptContentHeight] = useState(() => estimatePromptContentHeight(savedPrompt, false));
-    const [expandedPromptContentHeight, setExpandedPromptContentHeight] = useState(() => estimatePromptContentHeight(savedPrompt, true));
+    const [promptContentHeight, setPromptContentHeight] = useState(() => estimatePromptContentHeight(savedPrompt));
     const [manualPromptHeight, setManualPromptHeight] = useState<number | null>(null);
     const [paramsExpanded, setParamsExpanded] = useState(false); // #98 决策2：B区参数区折叠状态（手风琴）
     const [promptOptimizerOpen, setPromptOptimizerOpen] = useState(false);
@@ -152,6 +148,7 @@ export function CanvasNodePromptPanel({ projectId, node, isRunning, onPromptChan
     const monochromeAccent = theme.node.activeStroke;
     const composerTokens = {
         "--canvas-composer-surface": theme.node.panel,
+        "--canvas-creative-option": theme.composer.option,
         "--canvas-composer-control-surface": theme.composer.control,
         "--canvas-composer-control-hover": theme.composer.hover,
         "--canvas-composer-shadow": theme.node.shadow,
@@ -160,16 +157,14 @@ export function CanvasNodePromptPanel({ projectId, node, isRunning, onPromptChan
     } as CSSProperties;
     const composerSurfaceStyle = {
         ...composerTokens,
-        background: theme.node.panel,
+        background: theme.composer.frame,
         color: theme.node.text,
         boxShadow: theme.node.shadow,
     } as CSSProperties;
     const hasReferenceShelf = mode === "image" || activeReferenceCount > 0;
     const referenceShelfHeight = hasReferenceShelf ? PROMPT_REFERENCE_SHELF_HEIGHT : 0;
-    const promptBounds = promptEditorBounds(false, hasReferenceShelf, promptFontSize);
-    const expandedPromptBounds = promptEditorBounds(true, hasReferenceShelf, expandedFontSize);
+    const promptBounds = promptEditorBounds(referenceShelfHeight, promptFontSize);
     const composerHeight = clampPromptHeight(manualPromptHeight ?? promptContentHeight + referenceShelfHeight, promptBounds);
-    const expandedComposerHeight = clampPromptHeight(expandedPromptContentHeight + referenceShelfHeight, expandedPromptBounds);
     const measureExpandedModalSize = () => {
         const rect = expandedModalRef.current?.getBoundingClientRect();
         if (!rect?.width || !rect.height) return { width: PROMPT_EDITOR_MODAL_DEFAULT_WIDTH, height: PROMPT_EDITOR_MODAL_DEFAULT_HEIGHT };
@@ -193,8 +188,7 @@ export function CanvasNodePromptPanel({ projectId, node, isRunning, onPromptChan
     useEffect(() => {
         setExpandedPromptOpen(false);
         setExpandedModalSize(null);
-        setPromptContentHeight(estimatePromptContentHeight(savedPrompt, false));
-        setExpandedPromptContentHeight(estimatePromptContentHeight(savedPrompt, true));
+        setPromptContentHeight(estimatePromptContentHeight(savedPrompt));
         setManualPromptHeight(null);
     }, [node.id]);
 
@@ -266,14 +260,29 @@ export function CanvasNodePromptPanel({ projectId, node, isRunning, onPromptChan
                     {activeReferenceCount > 0 ? <span className="canvas-node-composer-reference-heading">{referenceShelfHeading(activeReferences)}</span> : null}
                 </div>
             )}
-            <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1">
-                {mode === "image" && !simpleMode && onImagePreset ? (
-                    <CanvasImageCreativePresetPicker
-                        hasSource={hasImageContent}
-                        onUploadSource={onUploadImage ? () => onUploadImage(node.id) : undefined}
-                        onSelect={(presetId) => onImagePreset(node, presetId)}
+            {!simpleMode && canExpandPrompt ? (
+                <div className="canvas-composer-creative-tools">
+                    {!expanded && onChooseStyle ? (
+                        <button type="button" className="canvas-node-composer-header-action is-labeled" aria-label="作品画风" title="选择并应用到整个作品" onClick={onChooseStyle}>
+                            <Palette /><span>作品画风</span>
+                        </button>
+                    ) : null}
+                    {mode === "image" && onImagePreset ? (
+                        <CanvasImageCreativePresetPicker
+                            hasSource={hasImageContent}
+                            onUploadSource={onUploadImage ? () => onUploadImage(node.id) : undefined}
+                            onSelect={(presetId) => onImagePreset(node, presetId)}
+                        />
+                    ) : null}
+                    <CanvasCameraControlPopover
+                        cameraControl={node.metadata?.cameraControl}
+                        onCameraControlChange={(cameraControl) => onConfigChange(node.id, { cameraControl })}
+                        theme={theme}
+                        label={mode === "video" ? "运镜" : "摄像机"}
                     />
-                ) : null}
+                </div>
+            ) : null}
+            <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1">
                 {canOptimizePrompt ? (
                     <Tooltip title="用 AI 润色提示词">
                         <button type="button" className="canvas-node-composer-header-action is-labeled" onClick={() => setPromptOptimizerOpen(true)} aria-label="润色提示词">
@@ -368,7 +377,7 @@ export function CanvasNodePromptPanel({ projectId, node, isRunning, onPromptChan
                 <div className={expanded ? "min-w-0 flex-1" : "canvas-node-composer-model"}>
                     {availableModels.length ? (
                         <ModelPicker
-                            className="!h-7 !w-full !min-w-0 !text-[var(--fs-tiny)] !font-normal [&_img]:!size-3 [&_.lucide]:!size-3"
+                            className="!h-[var(--user-control-height-sm)] !w-full !min-w-0 !text-[var(--fs-caption)] !font-normal [&_img]:!size-3 [&_.lucide]:!size-3"
                             fullWidth
                             config={config}
                             value={config.model}
@@ -391,7 +400,7 @@ export function CanvasNodePromptPanel({ projectId, node, isRunning, onPromptChan
                     ) : (
                         <button
                             type="button"
-                            className="canvas-composer-model-picker flex !h-7 w-full min-w-0 items-center px-2 text-left !text-[var(--fs-tiny)] !font-normal"
+                            className="canvas-composer-model-picker flex !h-[var(--user-control-height-sm)] w-full min-w-0 items-center px-2 text-left !text-[var(--fs-caption)] !font-normal"
                             aria-label="暂无模型可用，连接内置算力"
                             title="暂无模型可用，连接内置算力"
                             onClick={() => navigateToSettings({ section: "channels", continueCreation: true })}
@@ -400,7 +409,7 @@ export function CanvasNodePromptPanel({ projectId, node, isRunning, onPromptChan
                         </button>
                     )}
                 </div>
-                <div className={mode === "image" ? "canvas-node-composer-image-controls" : "ml-auto flex min-w-0 shrink-0 items-center gap-1"}>
+                <div className="canvas-node-composer-controls">
                     {mode !== "image" ? renderReferenceTools(!expanded) : null}
                     {mode === "text" ? (
                         <Tooltip title={`文本生成份数（默认 1，可在生成配置中调整）`}>
@@ -415,14 +424,6 @@ export function CanvasNodePromptPanel({ projectId, node, isRunning, onPromptChan
                             />
                         </Tooltip>
                     ) : mode === "image" ? (
-                        // 图片模式下，显示相机配置与镜头配置
-                        <>
-                            <CanvasCameraControlPopover
-                                cameraControl={node.metadata?.cameraControl}
-                                onCameraControlChange={(options) => onConfigChange(node.id, { cameraControl: options })}
-                                theme={theme}
-                                compact={!expanded}
-                            />
                             <CanvasImageSettingsPopover
                                 config={config}
                                 showAnimation
@@ -436,16 +437,8 @@ export function CanvasNodePromptPanel({ projectId, node, isRunning, onPromptChan
                                 onMissingConfig={() => navigateToSettings({ continueCreation: true })}
                                 onOpenChange={expanded ? undefined : onImageSettingsOpenChange}
                             />
-                        </>
                     ) : mode === "video" ? (
                         <>
-                            <CanvasCameraControlPopover
-                                cameraControl={node.metadata?.cameraControl}
-                                onCameraControlChange={(cameraControl) => onConfigChange(node.id, { cameraControl })}
-                                theme={theme}
-                                compact={!expanded}
-                                label="运镜"
-                            />
                             <CanvasVideoSettingsPopover
                                 config={config}
                                 taskConstraints={videoSettingsConstraints(config, {
@@ -477,14 +470,12 @@ export function CanvasNodePromptPanel({ projectId, node, isRunning, onPromptChan
             </div>
         );
 
-    const renderPromptEditor = (expanded: boolean, fill = false) => {
-        const bounds = expanded ? expandedPromptBounds : promptBounds;
-        const height = expanded ? expandedComposerHeight : composerHeight;
+    const renderPromptEditor = (expanded: boolean) => {
         const fontSize = expanded ? expandedFontSize : promptFontSize;
         const referenceInput = expanded ? expandedReferenceInput : compactReferenceInput;
         return (
             <>
-                <div className={fill ? "canvas-node-composer-editor flex-1" : "canvas-node-composer-editor"} style={fill ? { minHeight: bounds.min } : { height, ...(expanded ? { flexShrink: 0 } : null) }}>
+                <div className={expanded ? "canvas-node-composer-editor flex-1" : "canvas-node-composer-editor"} style={expanded ? { minHeight: PROMPT_EDITOR_EXPANDED_MIN_HEIGHT + referenceShelfHeight } : { height: composerHeight }}>
                     <ConnectedReferenceShelf
                         targetNodeId={node.id}
                         references={resolvedMentionReferences}
@@ -516,7 +507,7 @@ export function CanvasNodePromptPanel({ projectId, node, isRunning, onPromptChan
                         onChange={updatePrompt}
                         autoLinkEnabled={autoLinkEnabled}
                         onReferenceFilesDrop={onReplaceReferenceFiles ? (reference, files) => onReplaceReferenceFiles(node.id, reference, files) : undefined}
-                        onContentSizeChange={expanded ? setExpandedPromptContentHeight : setPromptContentHeight}
+                        onContentSizeChange={expanded ? undefined : setPromptContentHeight}
                         containerClassName="min-h-0 flex-1"
                         className={expanded
                             ? "thin-scrollbar h-full w-full resize-none overflow-y-auto border-none bg-transparent px-3 py-2.5 text-[var(--fs-body-lg)] leading-6 !outline-none !ring-0 !shadow-none focus:!outline-none focus:!ring-0 focus:!shadow-none placeholder:text-current placeholder:opacity-35"
@@ -527,9 +518,9 @@ export function CanvasNodePromptPanel({ projectId, node, isRunning, onPromptChan
                     />
                 </div>
                 {!expanded && <PromptResizeHandle
-                    height={height}
-                    min={bounds.min}
-                    max={bounds.max}
+                    height={composerHeight}
+                    min={promptBounds.min}
+                    max={promptBounds.max}
                     onResize={setManualPromptHeight}
                 />}
             </>
@@ -579,7 +570,7 @@ export function CanvasNodePromptPanel({ projectId, node, isRunning, onPromptChan
                 onWheel={(event) => event.stopPropagation()}
             >
             {renderComposerHeader(false)}
-
+            <div className="canvas-composer-body thin-scrollbar" data-canvas-wheel-scroll>
             {renderVideoToolStrip()}
 
             {renderPromptEditor(false)}
@@ -607,6 +598,7 @@ export function CanvasNodePromptPanel({ projectId, node, isRunning, onPromptChan
                 </div>
             ) : null}
 
+            </div>
             {renderComposerControls(false)}
 
             <AppModal
@@ -616,7 +608,7 @@ export function CanvasNodePromptPanel({ projectId, node, isRunning, onPromptChan
                 title={null}
                 footer={null}
                 centered
-                width={expandedModalSize ? expandedModalSize.width : PROMPT_EDITOR_MODAL_WIDTH}
+                width={expandedModalSize?.width ?? PROMPT_EDITOR_MODAL_DEFAULT_WIDTH}
                 style={{ maxWidth: `calc(100vw - ${PROMPT_EDITOR_VIEWPORT_MARGIN}px)` }}
                 destroyOnHidden
                 onCancel={() => {
@@ -627,17 +619,17 @@ export function CanvasNodePromptPanel({ projectId, node, isRunning, onPromptChan
                     body: { minHeight: 0 },
                 }}
             >
-                <div ref={expandedModalRef} className="relative flex min-h-0 flex-col" style={{ ...composerTokens, color: theme.node.text, maxHeight: `calc(100dvh - ${PROMPT_EDITOR_VIEWPORT_MARGIN}px)`, ...(expandedModalSize ? { height: expandedModalSize.height } : null) }}>
+                <div ref={expandedModalRef} className="relative flex min-h-0 flex-col" style={{ ...composerTokens, color: theme.node.text, maxHeight: `calc(100dvh - ${PROMPT_EDITOR_VIEWPORT_MARGIN}px)`, height: expandedModalSize?.height ?? PROMPT_EDITOR_MODAL_DEFAULT_HEIGHT }}>
                     <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto p-3">
                         <div className="shrink-0 pr-8">{renderComposerHeader(true)}</div>
-                        {renderPromptEditor(true, Boolean(expandedModalSize))}
+                        {renderPromptEditor(true)}
                         {hasVideoPromptTools ? (
                             <div className="canvas-node-composer-parameters shrink-0">
                                 {renderVideoPromptTools()}
                             </div>
                         ) : null}
-                        <div className="shrink-0">{renderComposerControls(true)}</div>
                     </div>
+                    <div className="shrink-0 px-3 pb-3">{renderComposerControls(true)}</div>
                     <PromptModalResizeHandle size={expandedModalSize} measure={measureExpandedModalSize} onResize={setExpandedModalSize} accent={theme.node.muted} />
                 </div>
             </AppModal>
@@ -1067,21 +1059,18 @@ function PromptModalResizeHandle({ size, measure, onResize, accent }: { size: { 
     );
 }
 
-function promptEditorBounds(expanded: boolean, hasReferences: boolean, fontSize: number) {
-    const shelfHeight = hasReferences ? PROMPT_REFERENCE_SHELF_HEIGHT : 0;
+function promptEditorBounds(shelfHeight: number, fontSize: number) {
     const lineHeight = Math.round(fontSize * 1.5);
-    const min = (expanded ? PROMPT_EDITOR_EXPANDED_MIN_HEIGHT : Math.max(PROMPT_EDITOR_MIN_HEIGHT, lineHeight * 3 + PROMPT_EDITOR_VERTICAL_PADDING)) + shelfHeight;
-    const max = (expanded ? lineHeight * PROMPT_EDITOR_EXPANDED_MAX_LINES + PROMPT_EDITOR_EXPANDED_VERTICAL_PADDING : lineHeight * PROMPT_EDITOR_MAX_LINES + PROMPT_EDITOR_VERTICAL_PADDING) + shelfHeight;
+    const min = Math.max(PROMPT_EDITOR_MIN_HEIGHT, lineHeight * 3 + PROMPT_EDITOR_VERTICAL_PADDING) + shelfHeight;
+    const max = lineHeight * PROMPT_EDITOR_MAX_LINES + PROMPT_EDITOR_VERTICAL_PADDING + shelfHeight;
     return { min, max };
 }
 
-function estimatePromptContentHeight(value: string, expanded: boolean) {
-    if (!value.trim()) return expanded ? PROMPT_EDITOR_EXPANDED_MIN_HEIGHT : PROMPT_EDITOR_MIN_HEIGHT;
-    const charsPerLine = expanded ? 34 : 38;
+function estimatePromptContentHeight(value: string) {
+    if (!value.trim()) return PROMPT_EDITOR_MIN_HEIGHT;
+    const charsPerLine = 38;
     const lineCount = value.split("\n").reduce((total, line) => total + Math.max(1, Math.ceil(Array.from(line).length / charsPerLine)), 0);
-    const lineHeight = expanded ? PROMPT_EDITOR_EXPANDED_LINE_HEIGHT : PROMPT_EDITOR_LINE_HEIGHT;
-    const verticalPadding = expanded ? PROMPT_EDITOR_EXPANDED_VERTICAL_PADDING : PROMPT_EDITOR_VERTICAL_PADDING;
-    return Math.max(expanded ? PROMPT_EDITOR_EXPANDED_MIN_HEIGHT : PROMPT_EDITOR_MIN_HEIGHT, lineCount * lineHeight + verticalPadding);
+    return Math.max(PROMPT_EDITOR_MIN_HEIGHT, lineCount * PROMPT_EDITOR_LINE_HEIGHT + PROMPT_EDITOR_VERTICAL_PADDING);
 }
 
 function clampPromptHeight(height: number, bounds: { min: number; max: number }) {

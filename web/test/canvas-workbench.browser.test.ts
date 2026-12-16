@@ -18,6 +18,7 @@ beforeAll(async () => {
         const path = new URL(request.url).pathname;
         if (assets.has(path)) return new Response(assets.get(path), { headers: { "content-type": path.endsWith(".css") ? "text/css" : "text/javascript" } });
         if (path === "/video.mp4") return new Response(Bun.file(resolve(import.meta.dir, "fixtures/desktop-video-smoke.mp4")));
+        if (/^\/short-drama-styles\/[\w-]+\.jpg$/.test(path)) return new Response(Bun.file(resolve(import.meta.dir, "../public", path.slice(1))));
         if (path.startsWith("/api/")) return Response.json({ code: 404, msg: "界面夹具不提供业务接口" }, { status: 404 });
         return new Response(`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${css}<div id="root"></div><script type="module" src="/${entry.fileName}"></script></html>`, { headers: { "content-type": "text/html" } });
     } });
@@ -658,6 +659,10 @@ test("空画布中央只显示双击提示，两个添加节点入口均移除�
     await page.getByRole("button", { name: "添加节点", exact: true }).click();
     const imageCommand = page.getByRole("button", { name: "图片", exact: true });
     await imageCommand.waitFor();
+    await page.keyboard.press("Escape");
+    await imageCommand.waitFor({ state: "hidden", timeout: 2500 });
+    await page.getByRole("button", { name: "添加节点", exact: true }).click();
+    await imageCommand.waitFor();
     expect(await page.getByRole("button", { name: "文档", exact: true }).count()).toBe(1);
     for (const name of ["分镜脚本", "脚本", "逐帧拉片", "智能剪辑"]) {
         expect(await page.getByRole("button", { name, exact: true }).count()).toBe(0);
@@ -962,7 +967,7 @@ test("宽窄屏图片工具栏可操作，底部工具栏避让缩放控件", as
     await page.waitForFunction(() => {
         const toolbar = document.querySelector(".canvas-node-toolbar")?.getBoundingClientRect();
         if (!toolbar || toolbar.width === 0 || toolbar.left < 0 || toolbar.right > innerWidth) return false;
-        const dock = document.querySelector(".canvas-main-toolbar")?.getBoundingClientRect();
+        const dock = document.querySelector(".canvas-main-toolbar .canvas-command-bar")?.getBoundingClientRect();
         const view = document.querySelector(".canvas-view-controls")?.getBoundingClientRect();
         return dock && view && (view.bottom <= dock.top || view.right <= dock.left);
     }, undefined, { timeout: 5000 });
@@ -1004,6 +1009,96 @@ test("宽窄屏图片工具栏可操作，底部工具栏避让缩放控件", as
     await page.close();
 });
 
+test("作品画风从左栏或生成面板打开，取消不应用，确认只提交已选项", async () => {
+    const page = await browser.newPage({ viewport: { width: 1366, height: 768 }, reducedMotion: "reduce" });
+    page.setDefaultTimeout(5000);
+    try {
+        await page.goto(`${server.url}?chrome&empty&image&composer`);
+        const rail = page.locator(".canvas-side-rail");
+        await rail.getByRole("button", { name: "添加节点" }).waitFor();
+        await rail.getByRole("button", { name: "作品画风" }).click();
+        const dialog = page.getByRole("dialog", { name: /风格中心/ });
+        const cover = dialog.locator(".style-center-card-cover").first();
+        const filters = dialog.getByRole("group", { name: "系统风格分类" });
+        await filters.waitFor();
+        expect(await filters.evaluate(el => el.scrollWidth > el.clientWidth && el.clientHeight < 48)).toBe(true);
+        const system = dialog.getByRole("tab", { name: /系统风格/ });
+        await system.press("ArrowRight");
+        expect(await dialog.getByRole("tab", { name: /我的风格/ }).getAttribute("aria-selected")).toBe("true");
+        await system.click();
+        const search = dialog.getByRole("textbox", { name: "搜索风格" });
+        await search.fill("找不到的画风");
+        await dialog.getByText("没有匹配的系统风格").waitFor();
+        await search.clear();
+        await cover.click();
+        expect(await cover.getAttribute("aria-pressed")).toBe("true");
+        await page.screenshot({ path: resolve(outputDir, "style-center-dark.png"), animations: "disabled" });
+        await dialog.getByRole("button", { name: /取\s*消/ }).click();
+        await dialog.waitFor({ state: "hidden" });
+        expect(await page.getByLabel("已执行命令").textContent()).toBe("");
+        await page.locator(".canvas-generation-panel").getByRole("button", { name: "作品画风" }).click();
+        const confirm = dialog.getByRole("button", { name: "应用到作品" });
+        await confirm.waitFor();
+        expect(await confirm.isDisabled()).toBe(true);
+        await page.setViewportSize({ width: 390, height: 844 });
+        expect(await dialog.getByRole("tablist").evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+        await dialog.getByRole("button", { name: /^查看.+规范$/ }).first().click();
+        await page.getByRole("button", { name: "选择该画风" }).click();
+        await page.locator('.canvas-style-detail-modal [role="dialog"]').waitFor({ state: "hidden" });
+        expect(await cover.getAttribute("aria-pressed")).toBe("true");
+        const name = await dialog.locator(".style-center-card h3").first().textContent();
+        expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+        await page.screenshot({ path: resolve(outputDir, "style-center-narrow.png"), animations: "disabled" });
+        await confirm.click();
+        await dialog.waitFor({ state: "hidden" });
+        expect(await page.getByLabel("已执行命令").textContent()).toBe(name);
+    } finally {
+        await page.close();
+    }
+});
+
+test("长提示词避让两侧面板和换行的底部工具，生成按钮保持可见", async () => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
+    page.setDefaultTimeout(5000);
+    try {
+        await page.goto(`${server.url}?chrome&image&composer`);
+        await page.getByRole("button", { name: "浮动画布助手", exact: true }).click();
+        await page.getByRole("button", { name: "素材库", exact: true }).click();
+        const side = page.locator("#canvas-side-panel");
+        await side.waitFor();
+        const panel = page.locator(".canvas-generation-panel");
+        const prompt = panel.getByRole("textbox", { name: "图片提示词" });
+        await prompt.fill("画面向远景延伸，留出天空和地平线。\n".repeat(25));
+        const checkLayout = async (name: string) => {
+            await page.screenshot({ path: resolve(outputDir, name), animations: "disabled" });
+            const box = (await panel.boundingBox())!;
+            for (const selector of [".canvas-view-controls", ".canvas-command-bar"]) {
+                const controls = (await page.locator(selector).boundingBox())!;
+                expect(box.y + box.height).toBeLessThanOrEqual(controls.y);
+            }
+            expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+            expect(await panel.getByRole("button", { name: "生成", exact: true }).evaluate(button => {
+                const rect = button.getBoundingClientRect();
+                return button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+            })).toBe(true);
+            return box;
+        };
+        const desktop = await checkLayout("image-composer-sides.png");
+        const assets = (await side.boundingBox())!;
+        expect(desktop.x).toBeGreaterThanOrEqual(assets.x + assets.width);
+        expect(desktop.x + desktop.width).toBeLessThanOrEqual((await rect(page)).x);
+        await page.getByRole("button", { name: "关闭资产面板", exact: true }).click();
+        await page.getByRole("button", { name: "关闭画布助手", exact: true }).click();
+        await page.setViewportSize({ width: 360, height: 640 });
+        await page.waitForFunction(() => {
+            const dock = document.querySelector(".canvas-command-bar")?.getBoundingClientRect();
+            const view = document.querySelector(".canvas-view-controls")?.getBoundingClientRect();
+            return dock && view && dock.bottom <= innerHeight && view.bottom <= dock.top;
+        });
+        await checkLayout("image-composer-narrow.png");
+    } finally { await page.close(); }
+});
+
 test("图片生成面板支持创意预设和放大编辑，21% 缩放可操作左右连接点", async () => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "no-preference" });
     page.setDefaultTimeout(5_000);
@@ -1016,13 +1111,14 @@ test("图片生成面板支持创意预设和放大编辑，21% 缩放可操作�
     const presetButton = header.getByRole("button", { name: "创意预设", exact: true });
     const panelBounds = (await panel.boundingBox())!;
     const presetBounds = (await presetButton.boundingBox())!;
-    expect(presetBounds.x).toBeGreaterThan(panelBounds.x + panelBounds.width / 2);
-    expect(await header.getByRole("button", { name: /画风|风格|画面/ }).count()).toBe(0);
+    expect(panelBounds.width).toBe(668);
+    expect(presetBounds.height).toBe(48);
+    expect(await header.getByRole("button", { name: "作品画风" }).count()).toBe(1);
     const rail = (await page.locator(".canvas-side-rail").boundingBox())!;
     const toolbar = (await page.locator(".canvas-node-toolbar").boundingBox())!;
     expect(toolbar.x).toBeGreaterThanOrEqual(rail.x + rail.width);
     expect(toolbar.height).toBe(40);
-    expect(await panel.evaluate(element => parseFloat(getComputedStyle(element).paddingTop))).toBeGreaterThanOrEqual(16);
+    expect(panelBounds.y + panelBounds.height).toBeLessThanOrEqual((await page.locator(".canvas-view-controls").boundingBox())!.y);
     await page.mouse.move(30, 130);
     await page.screenshot({ path: resolve(outputDir, "image-composer-dark.png"), animations: "disabled" });
     await header.getByRole("button", { name: "放大编辑提示词" }).click();

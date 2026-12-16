@@ -244,14 +244,14 @@ export function CanvasNodeCameraPanel({
             initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 8, scale: 0.97 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             transition={reducedMotion ? { duration: 0 } : aceternityMotion.spring.panel}
-            className="w-full overflow-hidden rounded-[var(--r-xl)] backdrop-blur-2xl"
-            style={{ background: theme.spatial.elevated, color: theme.node.text, boxShadow: `0 28px 80px ${theme.spatial.shadow}` }}
+            className="thin-scrollbar max-h-[calc(100dvh-48px)] w-full overflow-y-auto rounded-[var(--r-3xl)]"
+            style={{ background: theme.node.panel, color: theme.node.text, boxShadow: theme.node.shadow }}
             onMouseDown={(event) => event.stopPropagation()}
             onPointerDown={(event) => event.stopPropagation()}
         >
             <div className="flex items-center justify-between gap-3 px-5 pt-4 pb-2">
                 <div className="min-w-0">
-                    <div className="text-sm font-semibold tracking-tight">摄像机控制</div>
+                    <div className="text-base font-semibold">摄像机控制</div>
                 </div>
                 <button
                     type="button"
@@ -360,8 +360,8 @@ export function CanvasNodeCameraPanel({
                     type="button"
                     whileHover={reducedMotion ? undefined : { y: -1 }}
                     whileTap={reducedMotion ? undefined : { scale: 0.97 }}
-                    className="canvas-node-camera-apply flex h-7 items-center gap-1.5 rounded-[var(--dock-item-radius)] border px-3.5 text-[var(--fs-label)] font-semibold transition-colors"
-                    style={{ borderColor: theme.node.activeStroke, color: theme.node.activeStroke, background: "transparent" }}
+                    className="canvas-node-camera-apply flex h-[var(--user-control-height)] items-center gap-1.5 rounded-[var(--user-radius-control)] px-3.5 text-[var(--typ-caption)] font-medium transition-colors"
+                    style={{ color: theme.composer.submitText, background: theme.composer.submit }}
                     onClick={handleApply}
                 >
                     <CameraIcon className="size-3.5" />应用

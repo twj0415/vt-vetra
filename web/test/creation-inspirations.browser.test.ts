@@ -26,7 +26,7 @@ beforeAll(async () => {
     // Exercise the same Tailwind reset and tokens as the app without starting a development server.
     const globalPath = import.meta.dir + "/../src/styles/globals.css";
     const globalCss = await postcss([tailwindcss()]).process(readFileSync(globalPath, "utf8"), { from: globalPath });
-    const baseCss = globalCss.css + ["styles/workspace-product.css", "pages/create/creation-chat.css"].map(path => readFileSync(import.meta.dir + "/../src/" + path, "utf8")).join("\n");
+    const baseCss = globalCss.css + ["styles/collection-page.css", "styles/workspace-product.css", "pages/create/creation-chat.css"].map(path => readFileSync(import.meta.dir + "/../src/" + path, "utf8")).join("\n");
     const js = await build.outputs.find(output => output.path.endsWith(".js"))!.text(), css = baseCss + (await build.outputs.find(output => output.path.endsWith(".css"))?.text() || "");
     const ok = (data: unknown) => Response.json({ code: 0, data });
     server = Bun.serve({ port: 0, async fetch(req) {
@@ -192,12 +192,13 @@ test("作品增改删、详情、做同款与仅用参考图，刷新后仍从�
     await page.getByLabel("搜索灵感作品").fill("");
     // 作品存在后端，浏览器身份切换后仍然属于同一个工作区。
     await page.evaluate(() => (window as any).inspirationFixture.switchScope("other"));
-    await page.locator(".inspiration-card").waitFor();
+    await page.locator('[data-scope="other"] .inspiration-card').waitFor();
     await page.evaluate(() => (window as any).inspirationFixture.switchScope("guest"));
-    await page.locator(".inspiration-card").hover();
+    await page.locator('[data-scope="guest"] .inspiration-card').hover();
     await page.getByRole("button", { name: "编辑 更新后的品牌提案", exact: true }).click();
     await page.getByRole("button", { name: "删除作品", exact: true }).click();
-    await page.getByRole("dialog").getByRole("button", { name: /^删\s*除$/ }).click();
+    await page.getByRole("dialog", { name: "删除灵感作品" }).getByRole("button", { name: /^删\s*除$/ }).click();
+    await page.getByRole("dialog").waitFor({ state: "hidden" });
     await page.getByRole("heading", { name: "把选中的效果，留给下一次创作" }).waitFor();
     expect(await page.getByLabel("创作草稿", { exact: true }).inputValue()).toBe("保留客户的新需求");
     expect(errors).toEqual([]); expect(unexpected).toEqual([]);

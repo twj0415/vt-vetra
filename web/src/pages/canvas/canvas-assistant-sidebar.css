@@ -354,16 +354,6 @@
 .canvas-assistant-panel .canvas-assistant-composer-footer { flex: none; }
 .canvas-assistant-panel .canvas-assistant-input { min-height: 36px; min-width: 0; }
 .canvas-assistant-materials { min-height: 30px; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; padding: 2px; }
-.canvas-assistant-materials .canvas-assistant-card-actions .ant-btn { color: var(--muted-foreground); font-size: var(--fs-caption); padding-inline: 2px; }
-.canvas-assistant-candidate {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-1-half);
-    margin-top: var(--space-1);
-}
-.canvas-assistant-candidate .canvas-assistant-card-actions { margin-inline-start: auto; }
-.canvas-assistant-candidate .canvas-assistant-card-actions .ant-btn { color: var(--foreground); }
 .canvas-assistant-composer.is-file-dragging { outline: 2px dashed var(--primary); outline-offset: -3px; }
 .canvas-assistant-drop-feedback { position: absolute; inset: 5px; z-index: 1; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 16px; border-radius: var(--radius-lg); background: color-mix(in srgb, var(--primary) 8%, var(--card)); color: var(--foreground); font-size: var(--fs-body); font-weight: 500; text-align: center; pointer-events: none; }
 .canvas-assistant-send.ant-btn { width: 32px; height: 32px; }
@@ -479,6 +469,8 @@
 .canvas-ref-trigger:where(button), .canvas-ref-summary, .canvas-ref-more { cursor: pointer; }
 .canvas-ref-title, .canvas-ref-shelf .assistant-attachment-name { min-width: 0; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; font-weight: 400; }
 .canvas-ref-count { font-variant-numeric: tabular-nums; color: var(--muted-foreground); }
+.canvas-ref-count:where(button) { cursor: pointer; padding-inline: var(--space-1); border-radius: var(--r-xs); }
+.canvas-ref-count:where(button):hover { color: var(--foreground); background: var(--background); }
 .canvas-ref-shelf :is(img, svg, .canvas-resource-mention-preview),
 .canvas-assistant-user-text .canvas-ref-chip :is(img, svg, .canvas-resource-mention-preview) {
     display: inline-flex;

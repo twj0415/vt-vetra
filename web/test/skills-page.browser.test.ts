@@ -121,7 +121,7 @@ for (const width of [390, 1440]) for (const dark of [false, true]) test(`技能�
         expect(await page.getByRole("tab").count()).toBe(0);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
         const cardColor = await page.locator(".vetra-skill-card").first().evaluate(element => ({ color: getComputedStyle(element).backgroundColor, expected: getComputedStyle(element).getPropertyValue("--user-surface").trim(), radius: getComputedStyle(element).borderRadius }));
-        expect(cardColor.color).toBe(dark ? "rgb(22, 22, 22)" : "rgb(255, 255, 255)");
+        expect(cardColor.color).toBe(dark ? "rgb(26, 26, 26)" : "rgb(255, 255, 255)");
         expect(cardColor.radius).toBe("16px");
         await page.screenshot({ path: `${screenshotDir}/skills-${width}-${dark ? "dark" : "light"}.png`, fullPage: true });
         await page.getByRole("group", { name: "技能分类" }).getByRole("button", { name: "创意设计" }).click();

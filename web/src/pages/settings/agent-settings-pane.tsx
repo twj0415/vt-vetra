@@ -23,7 +23,7 @@ export function AgentSettingsPane({ config, onChange, saveState, onRetry }: {
         <div className="model-default-settings">
             <div className="model-default-setting-row">
                 <div className="model-default-setting-label"><div>
-                    <h3 id="agent-thinking-label">思考等级 <SettingsHelp label="思考等级">{`实际支持范围由${ASSISTANT}模型及其协议决定。`}</SettingsHelp></h3>
+                    <h3><span id="agent-thinking-label">思考等级</span><SettingsHelp label="思考等级">{`实际支持范围由${ASSISTANT}模型及其协议决定。`}</SettingsHelp></h3>
                 </div></div>
                 <div className="model-default-setting-control"><Select
                     className="w-full" aria-labelledby="agent-thinking-label"
@@ -33,7 +33,7 @@ export function AgentSettingsPane({ config, onChange, saveState, onRetry }: {
             </div>
             <div className="model-default-setting-row">
                 <div className="model-default-setting-label"><div>
-                    <h3 id="agent-skill-label">Skill 加载策略 <SettingsHelp label="Skill 加载策略">自动时先判断是否需要技能，再匹配最少的相关技能；本轮选择优先。</SettingsHelp></h3>
+                    <h3><span id="agent-skill-label">Skill 加载策略</span><SettingsHelp label="Skill 加载策略">自动时先判断是否需要技能，再匹配最少的相关技能；本轮选择优先。</SettingsHelp></h3>
                 </div></div>
                 <div className="model-default-setting-control"><Select
                     className="w-full" aria-labelledby="agent-skill-label"

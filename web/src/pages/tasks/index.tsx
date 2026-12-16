@@ -1,11 +1,13 @@
 import { CollectionToolbar } from "@/components/layout/collection-toolbar";
 import { CollectionCount, CollectionFilterButton, CollectionFilterField, CollectionIconButton, CollectionPage, CollectionSearch, FilterChips } from "@/components/layout/collection-page";
-import { Alert, App, Button, Drawer, Form, Input, Modal, Select, Typography } from "antd";
+import { Alert, App, Button, Form, Input, Select, Typography } from "antd";
 import { Bug, Layers, Plus, RefreshCw, ScrollText } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 
 import { MediaPreview } from "@/components/media-preview";
+import { AppDrawer } from "@/components/ui/product/app-drawer";
+import { AppDialog, AppModal } from "@/components/ui/product/app-modal";
 import { PaginationBar } from "@/components/layout/workspace-page";
 import { WorkspaceErrorState, WorkspaceLoadingState, WorkspaceState } from "@/components/layout/workspace-state";
 import { GenerationTaskFailureNotice } from "@/components/generation/generation-failure-notice";
@@ -534,7 +536,7 @@ export default function TasksPage() {
             >
                 <div className="collection-content task-collection-content">
                     {tasksIncomplete && visibleTasks.length > 0 ? <Alert type="warning" showIcon title="任务状态未完整同步" description="部分任务查询失败。当前显示的任务数量与状态可能不完整。" action={<Button size="small" onClick={() => refreshTasksRef.current()}>重新加载</Button>} /> : null}
-                    {loading && !tasks.length ? <WorkspaceLoadingState label="正在加载任务" /> : null}
+                    {loading && !tasks.length ? <WorkspaceLoadingState label="正在加载任务" layout="list" /> : null}
                     {!loading || tasks.length ? (
                         visibleTasks.length ? (
                             groupingActive ? (
@@ -566,7 +568,12 @@ export default function TasksPage() {
                     ) : null}
                 </div>
             </CollectionPage>
-            <Modal className="library-modal" title="新建异步生成任务" open={createOpen} onCancel={() => setCreateOpen(false)} onOk={submitTask} confirmLoading={creating} okText="创建任务">
+            <AppDialog title="新建异步生成任务" open={createOpen} busy={creating} onClose={() => setCreateOpen(false)}
+                footer={<>
+                    <Button disabled={creating} onClick={() => setCreateOpen(false)}>取消</Button>
+                    <Button type="primary" loading={creating} onClick={submitTask}>创建任务</Button>
+                </>}
+            >
                 <Form form={form} layout="vertical" initialValues={{ operation: "text_to_video" }}>
                     <Form.Item name="operation" label="任务类型" rules={[{ required: true, message: "请选择任务类型" }]}>
                         <Select options={operationOptions} />
@@ -581,8 +588,8 @@ export default function TasksPage() {
                         <Input placeholder="可选，例如 seedance、kling、wan、nano-banana" />
                     </Form.Item>
                 </Form>
-            </Modal>
-            <Drawer className="library-drawer" title="任务详情" open={Boolean(detailTask)} onClose={() => { detailRequestRef.current += 1; setDetailTask(null); }} size="large" destroyOnHidden>
+            </AppDialog>
+            <AppDrawer className="library-drawer" title="任务详情" open={Boolean(detailTask)} onClose={() => { detailRequestRef.current += 1; setDetailTask(null); }} size="large">
                 {detailTask ? (
                     <div className="space-y-5">
                         {detailIncomplete ? <Alert type="warning" showIcon title="部分详情或日志读取失败" description="保留已读取的记录，当前状态可能未更新。请关闭详情后重新打开重试。" /> : null}
@@ -615,22 +622,20 @@ export default function TasksPage() {
                         <DetailBlock title="结果" value={detailLoading ? "详情加载中..." : formatTaskJson(detailTask.resultJson)} />
                         <details>
                             <summary className="cursor-pointer text-sm">查看详细日志</summary>
-                            <div className="mt-2 max-h-60 overflow-auto rounded-lg bg-slate-950 p-3 text-xs text-slate-100">
+                            <div className="mt-2 max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-[var(--user-radius-control)] bg-[var(--user-surface-muted)] p-3 text-xs text-[var(--user-ink)]">
                                 {logsLoading ? "日志加载中..." : taskLogs.length ? taskLogs.map((log) => `[${new Date(log.createdAt).toLocaleString()}] ${log.level.toUpperCase()} ${formatTaskLog(log)}`).join("\n\n") : detailIncomplete ? "日志未完整读取" : "暂无日志"}
                             </div>
                         </details>
                     </div>
                 ) : null}
-            </Drawer>
-            <Modal
+            </AppDrawer>
+            <AppModal
                 title={<span className="block truncate pr-8">{mediaPreview?.title || "生成结果预览"}</span>}
                 open={Boolean(mediaPreview)}
                 onCancel={() => setMediaPreview(null)}
                 footer={null}
-                centered
                 width="min(1040px, calc(100vw - 32px))"
-                destroyOnHidden
-                className="library-modal task-media-preview-modal"
+                className="task-media-preview-modal"
             >
                 {mediaPreview ? (
                     <MediaPreview
@@ -642,7 +647,7 @@ export default function TasksPage() {
                         fallbackClassName="task-media-preview-unavailable"
                     />
                 ) : null}
-            </Modal>
+            </AppModal>
         </>
     );
 }

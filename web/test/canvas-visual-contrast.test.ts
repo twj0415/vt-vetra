@@ -25,12 +25,12 @@ describe("canvas visual contrast", () => {
 
         expect(canvasThemes.dark.canvas.background).toBe("#1a1a1a");
         expect(canvasThemes.dark.node.fill).toBe("#1f1f1f");
-        expect(canvasThemes.dark.node.edge).toBe("rgb(255 255 255 / 8%)");
+        expect(canvasThemes.dark.node.edge).toBe("rgb(255 255 255 / 12%)");
         expect(canvasThemes.dark.node.shadow).toBe("0 8px 24px rgba(0,0,0,.34)");
         expect(canvasThemes.dark.node.hoverShadow).toBe("0 12px 30px rgba(0,0,0,.46)");
         expect(canvasThemes.dark.toolbar.panel).toBe(canvasThemes.dark.node.fill);
         expect(canvasThemes.dark.toolbar.border).toBe(canvasThemes.dark.node.edge);
-        expect(canvasThemes.dark.spatial.elevated).toBe("#292929");
+        expect(canvasThemes.dark.spatial.elevated).toBe("#2a2a2a");
     });
 
     test("uses the themed grid colors before zoom-dependent opacity", () => {

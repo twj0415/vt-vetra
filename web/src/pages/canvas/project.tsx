@@ -3,7 +3,7 @@ import { CanvasAssistantSidebar } from "./canvas-assistant-sidebar";
 import { CanvasAssistantLauncher } from "./canvas-assistant-launcher";
 import { useCanvasAssistantWindowStore } from "@/stores/canvas/use-canvas-assistant-window-store";
 import "./canvas-workbench.css";
-import { highlightAssistantNodes } from "./canvas-assistant-highlight";
+import { assistantNodeTargets, highlightAssistantNodes } from "./canvas-assistant-highlight";
 import { assistantChangedNodeIds } from "./canvas-assistant-copy";
 import { useCanvasAssistant, useCanvasAssistantDockable } from "./use-canvas-assistant";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -350,7 +350,7 @@ function InfiniteCanvasPage() {
     const [toolbarNodeId, setToolbarNodeId] = useState<string | null>(null);
     const [characterEditor, setCharacterEditor] = useState<{ canvasId: string; scope: CapturedUserScope; nodeId?: string; position?: Position }>();
     const characterEditorOwner = useCanvasOwnerLifetime(projectId);
-    const liveEditor = useRef({ projectId, readOnly });
+    const liveEditor = useRef({ projectId, readOnly, preview: false });
     const [arkPrivateAssetUploadNodeId, setArkPrivateAssetUploadNodeId] = useState<string | null>(null);
     const [nodeImageSettingsOpen, setNodeImageSettingsOpen] = useState(false);
     const [dialogNodeId, setDialogNodeId] = useState<string | null>(null);
@@ -363,6 +363,8 @@ function InfiniteCanvasPage() {
     const { tasks: activeTasks } = useCanvasActiveTasks(projectId, projectLoaded);
     const { focusMode, enterFocusMode, exitFocusMode, toggleFocusMode } = useFocusMode();
     const [focusDockRevealed, setFocusDockRevealed] = useState(false);
+    const [addSlot, setAddSlot] = useState<HTMLDivElement | null>(null);
+    const chooseProjectStyle = useCallback(() => setStylePickerOpen(true), [setStylePickerOpen]);
 
     useEffect(() => {
         persistCanvasMediaPerformanceMode(mediaPerformanceMode);
@@ -527,7 +529,7 @@ function InfiniteCanvasPage() {
     const deleteCanvasFromMenu = useCallback((id: string) => setDeletingCanvas({ id, scope: captureUserScope() }), []);
 
     const versions = useCanvasVersionHistory(projectId, restoreCanvasProjectVersion, currentProject);
-    liveEditor.current = { projectId, readOnly: readOnly || Boolean(versions.preview) };
+    liveEditor.current = { projectId, readOnly: readOnly || Boolean(versions.preview), preview: Boolean(versions.preview) };
     const {
         captureView, fitArrangement, fitCanvasContent, fitCanvasSelection, focusCanvasImageNode, focusCanvasNode, focusNodeContent, restoreNodeFocus,
         getCanvasCenter, getCanvasView, revealNewNodes, handleCanvasDoubleClick, handleViewportChange,
@@ -542,7 +544,7 @@ function InfiniteCanvasPage() {
         const scope = captureUserScope();
         const wanted = new Set(ids);
         const locate = () => {
-            if (!containerRef.current || !userScopeMatches(scope) || liveEditor.current.projectId !== projectId || liveEditor.current.readOnly) return;
+            if (!containerRef.current || !userScopeMatches(scope) || liveEditor.current.projectId !== projectId || liveEditor.current.preview) return;
             const current = nodesRef.current;
             const present = current.filter(node => wanted.has(node.id) && !isNodeHiddenByCollapsedFrame(node, current) && !isHiddenBatchChild(node, current));
             message.destroy(assistantViewKey);
@@ -656,12 +658,6 @@ function InfiniteCanvasPage() {
     );
     const linkedProjectId = shortDramaEnabled ? currentProject?.projectId || "" : "";
     const sidePanel = useCanvasSidePanel(Boolean(linkedProjectId));
-    // 助手只接受属于当前画布的选中项：切画布那一帧仍可能残留旧 id，这里做硬约束，
-    // 不让跨画布的 id 进入请求（后端会按画布校验并拒绝整个回合）。
-    const assistantSelectedNodeIds = useMemo(() => {
-        const available = new Set(nodes.map((node) => node.id));
-        return Array.from(selectedNodeIds).filter((id) => available.has(id));
-    }, [nodes, selectedNodeIds]);
     // 助手的 @ 菜单覆盖整张画布，而不是只覆盖能当生成输入的资源节点。
     const assistantMentionReferences = useMemo(() => buildCanvasAgentMentionReferences(nodes), [nodes]);
     // 扩展节点（对比/图表/调色）要读自己的上游才能渲染，经 Context 下发；
@@ -1307,7 +1303,7 @@ function InfiniteCanvasPage() {
         [bringNodeToFront, nodesRef],
     );
 
-    const { alignmentGuides, cancelSelectionBox, deselectCanvas, dragPreview, frameDropTargetId, handleCanvasMouseDown, handleNodeMouseDown, isNodeDragging, nodeDraggingRef, selectionBoundsElementRef, selectionBox } = useCanvasSelectionController({
+    const { alignmentGuides, cancelSelectionBox, deselectCanvas, replaceCanvasSelection, dragPreview, frameDropTargetId, handleCanvasMouseDown, handleNodeMouseDown, isNodeDragging, nodeDraggingRef, selectionBoundsElementRef, selectionBox } = useCanvasSelectionController({
         containerRef,
         nodesRef,
         viewportRef,
@@ -1539,6 +1535,8 @@ function InfiniteCanvasPage() {
         scriptEditorNodeId,
         dialogNodeId,
     });
+    // 只引用当前画布实际选中的节点，切换画布或删除节点时过滤已失效的 ID。
+    const assistantSelectedNodeIds = useMemo(() => selectedNodes.map(node => node.id), [selectedNodes]);
     const selectionMembers = selectedGroup ? frameChildrenById.get(selectedGroup.id) ?? [] : selectedNodes;
     const unsavedSelection = useMemo(() => selectedGroup ? [] : selectedNodes.filter(needsAssetSave), [needsAssetSave, selectedGroup, selectedNodes]);
     // 隐藏连线时仍保留悬停、选中节点的直接连线，用户能看到当前节点接了谁。
@@ -1657,9 +1655,9 @@ function InfiniteCanvasPage() {
         nodesRef,
         setNodesState,
     });
-    const openNode = useCallback((node: CanvasNodeData, action: NodeOpenAction) => {
+    const openNode = useCallback((node: CanvasNodeData, action: NodeOpenAction, selectNode = true) => {
         const viewOnly = liveEditor.current.readOnly || Boolean(node.metadata?.locked);
-        if (!liveEditor.current.readOnly) {
+        if (selectNode && !liveEditor.current.readOnly) {
             const selection = new Set([node.id]);
             selectedNodeIdsRef.current = selection;
             setSelectedNodeIds(selection);
@@ -1681,7 +1679,7 @@ function InfiniteCanvasPage() {
     const canvasNodeActions = useMemo<CanvasNodeActionContextValue>(
         () => ({
             openNode,
-            upload: replaceCanvasNodeMedia,
+            upload: readOnly ? undefined : replaceCanvasNodeMedia,
             download: downloadNodeImage,
             duplicate: duplicateNodeFromContent,
             deleteNode: deleteNodeFromContent,
@@ -1691,8 +1689,8 @@ function InfiniteCanvasPage() {
             openArtCritique,
             addPanoramaCaptureNode,
             retrieveProviderResult: readOnly ? undefined : retrieveNodeProviderResult,
-            openPromptPanel: (node: CanvasNodeData) => {
-                if (readOnly) return;
+            openPromptPanel: readOnly ? undefined : (node: CanvasNodeData) => {
+                if (liveEditor.current.readOnly || node.metadata?.locked) return;
                 const selection = new Set([node.id]);
                 selectedNodeIdsRef.current = selection;
                 setSelectedNodeIds(selection);
@@ -2034,6 +2032,7 @@ function InfiniteCanvasPage() {
                     onGenerate={handleGenerateNode}
                     onOpenTextEditor={readOnly ? undefined : openTextNodeEditor}
                     onImagePreset={openImagePreset}
+                    onChooseStyle={readOnly || linkedProjectId ? undefined : chooseProjectStyle}
                     onUploadImage={readOnly ? undefined : (nodeId) => handleUploadRequest(nodeId, undefined, true)}
                     onUploadReference={readOnly ? undefined : handleReferenceUploadRequest}
                     onRemoveReference={handleRemoveNodeReference}
@@ -2051,6 +2050,8 @@ function InfiniteCanvasPage() {
             );
         },
         [
+            chooseProjectStyle,
+            linkedProjectId,
             configInputsById,
             handleConfigNodeChange,
             handleGenerateNode,
@@ -2258,32 +2259,35 @@ function InfiniteCanvasPage() {
         [generateScriptRows, handleRetryNode, message, nodesRef, reconcileImageBatchRootNode, retryImageBatchChildren, setGenerationHistoryOpen],
     );
 
-    // 改动卡片的「在画布上查看」：选中这些节点并把视野带过去，再点亮一下。
+    const selectAssistantNodes = useCallback((nodeIds: string[]) => {
+        if (liveEditor.current.readOnly || liveEditor.current.projectId !== projectId) return;
+        const { collapsedFrames, collapsedBatches } = assistantNodeTargets(nodeIds, nodeById);
+        collapsedFrames.forEach(toggleFrameCollapsed);
+        collapsedBatches.forEach(toggleBatchExpanded);
+        replaceCanvasSelection(nodeIds);
+    }, [nodeById, projectId, replaceCanvasSelection, toggleBatchExpanded, toggleFrameCollapsed]);
+
+    // 查看消息中的引用只移动视野并高亮，避免改动输入框正在引用的选区。
     const locateAssistantNodes = useCallback(
         (nodeIds: string[]) => {
-            const available = new Set(nodesRef.current.map((node) => node.id));
-            const targets = nodeIds.filter((id) => available.has(id));
-            if (!targets.length) {
+            const { visibleIds } = assistantNodeTargets(nodeIds, nodeById);
+            if (!visibleIds.size) {
                 message.info("这些节点已经不在画布上了");
                 return;
             }
-            const selection = new Set(targets);
-            selectedNodeIdsRef.current = selection;
-            setSelectedNodeIds(selection);
-            setSelectedConnectionId(null);
-            showAssistantNodes(targets);
+            showAssistantNodes([...visibleIds]);
         },
-        [showAssistantNodes, message, nodesRef, selectedNodeIdsRef, setSelectedConnectionId, setSelectedNodeIds],
+        [showAssistantNodes, message, nodeById],
     );
 
-    const locateStoryboardRow = useCallback((nodeId: string, rowId: string) => {
+    const locateStoryboardRow = useCallback((nodeId: string, rowId: string, selectNode = false) => {
         const script = nodesRef.current.find(node => node.id === nodeId);
         if (!script?.metadata?.storyboard?.rows.some(item => item.id === rowId)) {
             message.info("这条分镜已不在当前稿里");
             return;
         }
         setAssistantScriptFocus({ nodeId, rowId });
-        openNode(script, "script");
+        openNode(script, "script", selectNode);
     }, [message, nodesRef, openNode]);
 
     const openCanvasNodeTaskDetails = useCallback(
@@ -2658,6 +2662,8 @@ function InfiniteCanvasPage() {
 
                                 {sidePanelVisible ? (
                                     <CanvasSidePanels
+                                        addSlotRef={setAddSlot}
+                                        onChooseStyle={linkedProjectId ? undefined : chooseProjectStyle}
                                         panel={sidePanel.panel}
                                         onPanelChange={(next) => { if (next) versions.close(); sidePanel.setPanel(next); }}
                                         compact={sidePanelCompact}
@@ -2697,6 +2703,7 @@ function InfiniteCanvasPage() {
 
                                 {!readOnly && (!focusMode || focusDockRevealed) ? (
                                     <CanvasToolbar
+                                        addSlot={sidePanelVisible ? addSlot : null}
                                         selectedCount={selectedNodeIds.size}
                                         workspaceMode={workspaceMode}
                                         canvasTool={canvasTool}
@@ -2809,12 +2816,10 @@ function InfiniteCanvasPage() {
                                 node={dialogNode}
                                 viewport={viewport}
                                 containerRef={containerRef}
-                                panelHeight={dialogNode.type === CanvasNodeType.Text ? 148 : undefined}
+                                panelHeight={dialogNode.type === CanvasNodeType.Text ? 148 : 236}
+                                panelWidth={dialogNode.type === CanvasNodeType.Config ? undefined : 668}
                                 allowOverflow={dialogNode.type !== CanvasNodeType.Config}
-                                // Media composers follow the LibTV layout: keep the prompt
-                                // panel attached below the node instead of flipping above it
-                                // when the node is near the bottom of the canvas.
-                                keepBelowNode={dialogNode.type === CanvasNodeType.Image || dialogNode.type === CanvasNodeType.Video || dialogNode.type === CanvasNodeType.Audio}
+                                avoidBottomDock
                                 dragOffset={dragPreview?.nodeIds.has(dialogNode.id) ? { x: dragPreview.x, y: dragPreview.y } : null}
                                 isDragging={isNodeDragging && Boolean(dragPreview?.nodeIds.has(dialogNode.id))}
                             >
@@ -3078,7 +3083,7 @@ function InfiniteCanvasPage() {
                                             <li key={JSON.stringify([nodeId, rowId])}>
                                                 <Button type="text" onClick={() => {
                                                     setStoryboardReference(undefined);
-                                                    locateStoryboardRow(nodeId, rowId);
+                                                    locateStoryboardRow(nodeId, rowId, true);
                                                 }}>
                                                     {scriptTitle} · 镜头 {shotNumber}
                                                 </Button>
@@ -3390,6 +3395,7 @@ function InfiniteCanvasPage() {
                         dockable={assistantDockable}
                         readOnly={readOnly}
                         selectedNodeIds={assistantSelectedNodeIds}
+                        onSelectionChange={selectAssistantNodes}
                         references={assistantMentionReferences}
                         onLocateNodes={locateAssistantNodes}
                         onLocateRow={locateStoryboardRow}

@@ -19,7 +19,7 @@ describe("canvas media prompt panel placement", () => {
         expect(fitCanvasOcclusion({ left: 320, right: 0 }, 390)).toEqual({ left: 0, right: 0 });
     });
 
-    test("keeps the panel below the node even when it extends past the viewport", () => {
+    test("下方不足时翻到节点上方，预留 16px 间距", () => {
         const position = getNodePanelPosition(
             mediaNode,
             { x: 0, y: 0, k: 1 },
@@ -27,17 +27,19 @@ describe("canvas media prompt panel placement", () => {
             660,
             190,
             undefined,
+            false,
             true,
         );
 
-        expect(position.placement).toBe("below");
-        expect(position.top).toBe(756);
+        expect(position.placement).toBe("above");
+        expect(position.top).toBe(580 - 190 - 16);
     });
 
-    test("wires the fixed-below policy to all media prompt panels", async () => {
-        const source = await Bun.file(new URL("../src/pages/canvas/project.tsx", import.meta.url)).text();
-
-        expect(source).toContain("keepBelowNode={dialogNode.type === CanvasNodeType.Image || dialogNode.type === CanvasNodeType.Video || dialogNode.type === CanvasNodeType.Audio}");
+    test("长提示词两侧都放不下时，参数和提交按钮仍在底栏上方", () => {
+        const position = getNodePanelPosition(mediaNode, { x: 0, y: -340, k: 1 }, { width: 1200, height: 700 }, 668, 420, undefined, false, true);
+        expect(position.top + 420).toBe(700 - CANVAS_MAIN_DOCK_CLEARANCE);
+        const compact = getNodePanelPosition(mediaNode, { x: 0, y: -380, k: 1 }, { width: 1200, height: 700 }, 668, 236, undefined, false, true);
+        expect(compact.top).toBe(376);
     });
 
     test("video trim panel stays above the main dock without flipping over the node", () => {

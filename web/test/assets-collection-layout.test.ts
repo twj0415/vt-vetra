@@ -47,7 +47,7 @@ describe("project card actions", () => {
     test("keeps canvas actions, cover limits and recovery ordering", () => {
         const read = (path: string) => readFileSync(resolve(import.meta.dir, "../src/" + path), "utf8");
         const canvasCard = read("components/canvas/canvas-library-entry.tsx");
-        for (const label of ["打开", "重命名", "移动至文件夹", "创建副本", "修改封面", "删除项目"]) {
+        for (const label of ["打开", "重命名", "移动至文件夹", "创建副本", "修改封面", "删除作品"]) {
             expect(canvasCard).toContain(`label: "${label}"`);
         }
         expect(canvasCard).toContain("STORAGE_KEY_PREFIXES.projectCover");

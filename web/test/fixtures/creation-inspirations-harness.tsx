@@ -20,7 +20,7 @@ function Harness() {
     const [scope, setScope] = useState(getActiveUserScope), [dark, setDark] = useState(false);
     const [config, setConfig] = useState(configured);
     const input = useCreationInput("new", scope), creation = input.creation || initial;
-    const inspiration = useCreationInspiration(input, creation, config, "", false, () => {});
+    const inspiration = useCreationInspiration(input, creation, config, "", false, () => {}, async () => {});
     Object.assign(window, { inspirationFixture: {
         switchScope: (next: string) => { setActiveUserScope(next); setScope(next); },
         draft: () => readAssistantInputDraft("creation:new", captureUserScope()),
@@ -30,7 +30,7 @@ function Harness() {
         setConfigured: (value: boolean) => setConfig(value ? configured : defaultConfig),
         dark: () => { document.documentElement.classList.add("dark"); setDark(true); },
     } });
-    return <ConfigProvider theme={getAntThemeConfig(dark)}><App><main className="workspace-product" style={{ minHeight: "100dvh", background: "var(--user-page-bg)", color: "var(--user-ink)" }}>
+    return <ConfigProvider theme={getAntThemeConfig(dark)}><App><main className="workspace-product" data-scope={scope} style={{ minHeight: "100dvh", background: "var(--user-page-bg)", color: "var(--user-ink)" }}>
         <div style={{ padding: "24px", maxWidth: "800px", margin: "auto" }}><textarea aria-label="创作草稿" value={input.text} disabled={!input.ready} onChange={event => input.setText(event.target.value)} style={{ width: "100%", minHeight: "80px" }} /><p data-testid="attachments">{input.attachments.map(item => item.name).join("、")}</p><p data-testid="skills">{input.skills.map(item => item.skillName).join("、")}</p></div>
         <CreationInspirationGallery key={scope} creation={creation} disabled={!input.ready || inspiration.busy} hasDraft={Boolean(input.text || input.attachments.length || input.skills.length)} onUse={inspiration.apply} />
     </main></App></ConfigProvider>;
