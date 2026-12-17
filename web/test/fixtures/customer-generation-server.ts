@@ -74,7 +74,11 @@ export async function startCustomerScenarioServer(options: { port?: number } = {
                 if (name === "audio-1") return new Response(audioWav(), { headers: { "Content-Type": "audio/wav" } });
                 return new Response('<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><rect width="320" height="180" fill="blue"/></svg>', { headers: { "Content-Type": "image/svg+xml" } });
             }
-            return json({ resource: { id: name, status: "ready", userId: "synthetic-customer", kind: name === "audio-1" ? "audio" : "image", mimeType: name === "audio-1" ? "audio/wav" : "image/svg+xml", durationMs: name === "audio-1" ? 0 : 2500, width: 1280, height: 720, size: 128, objectKey: name } });
+            const audio = state.project.nodes.find(node => node.type === "audio" && node.metadata?.storageKey === `resource:${name}`);
+            if (audio) {
+                return json({ resource: { id: name, status: "ready", userId: "synthetic-customer", kind: "audio", mimeType: "audio/wav", durationMs: audio.metadata?.durationMs, size: 128, objectKey: name } });
+            }
+            return json({ resource: { id: name, status: "ready", userId: "synthetic-customer", kind: "image", mimeType: "image/svg+xml", durationMs: 2500, width: 1280, height: 720, size: 128, objectKey: name } });
         }
         if (url.pathname.startsWith("/api/")) return json([]);
         return new Response('<meta charset="utf-8"><div id="root"></div><script>window.__customerProject=' + JSON.stringify(state.project).replaceAll("<", "\\u003c") + '</script><script type="module" src="/harness.js"></script>', { headers: { "Content-Type": "text/html; charset=utf-8", "Set-Cookie": `scenario=${id}; Path=/; SameSite=Lax` } });

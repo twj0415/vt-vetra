@@ -148,4 +148,19 @@ describe("canvas audio playback", () => {
         expect(getCanvasAudioPlaybackSnapshot("audio-b").currentTimeMs).toBe(800);
         expect(FakeAudio.instances).toHaveLength(1);
     });
+
+    test("a replacement on the same node does not inherit the old playback duration or seek target", async () => {
+        const original = { nodeId: "replaced", content: "blob:original", storageKey: "local:original" };
+        const replacement = { ...original, content: "blob:replacement", storageKey: "local:replacement", durationMs: 7000 };
+        await toggleCanvasAudio(original);
+        expect(getCanvasAudioPlaybackSnapshot(original.nodeId, original).durationMs).toBe(3000);
+        expect(getCanvasAudioPlaybackSnapshot(original.nodeId, replacement)).toMatchObject({ phase: "idle", durationMs: 0 });
+        const player = FakeAudio.instances[0]!;
+        player.duration = 7;
+        await seekCanvasAudio(replacement.nodeId, 5000, replacement);
+        expect(player.src).toBe(replacement.content);
+        expect(getCanvasAudioPlaybackSnapshot(replacement.nodeId, replacement)).toMatchObject({ currentTimeMs: 5000, durationMs: 7000 });
+        canvasAudioPlayback.stop();
+        expect(getCanvasAudioPlaybackSnapshot(original.nodeId, original).durationMs).toBe(0);
+    });
 });

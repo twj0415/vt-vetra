@@ -5,8 +5,11 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
+	"strings"
 
 	"infinite-canvas/backend/internal/app"
+	"infinite-canvas/backend/internal/outbound"
 	"infinite-canvas/backend/internal/workspace"
 
 	"github.com/gin-gonic/gin"
@@ -111,7 +114,13 @@ func RegisterWorkspaceRoutes(r *gin.RouterGroup, svc *app.Service, providerConfi
 			fail(c, http.StatusBadRequest, errors.New("修改模型配置需要 expectedRevision"))
 			return
 		}
-		envelope.Config = preserveExternalModelConfig(c, providerConfig, envelope.Config)
+		if _, external := externalBusiness(c); external || !trustedDesktopUI(c) {
+			envelope.Config, err = preserveExternalModelConfig(providerConfig, envelope.Config, external)
+			if err != nil {
+				failService(c, err)
+				return
+			}
+		}
 		if versioned, supportsVersioning := providerConfig.(VersionedProviderConfig); supportsVersioning && envelope.ExpectedRevision != nil {
 			revision, err := versioned.SaveLocalModelConfigRevision(envelope.Config, *envelope.ExpectedRevision)
 			if errors.Is(err, workspace.ErrProviderConfigRevisionConflict) {
@@ -140,10 +149,10 @@ func redactModelConfig(c *gin.Context, svc *app.Service, config map[string]any) 
 	return config
 }
 
-func preserveExternalModelConfig(c *gin.Context, providerConfig ProviderConfig, raw json.RawMessage) json.RawMessage {
+func preserveExternalModelConfig(providerConfig ProviderConfig, raw json.RawMessage, external bool) (json.RawMessage, error) {
 	var incoming map[string]any
 	if err := json.Unmarshal(raw, &incoming); err != nil {
-		return raw
+		return nil, app.BadAuthRequest("本地模型配置格式错误")
 	}
 	existing := map[string]any{}
 	if versioned, ok := providerConfig.(VersionedProviderConfig); ok {
@@ -151,14 +160,21 @@ func preserveExternalModelConfig(c *gin.Context, providerConfig ProviderConfig, 
 			existing = effective.Config
 		}
 	}
-	if _, external := externalBusiness(c); external {
+	// Only the desktop UI can introduce a local endpoint into the workspace.
+	channels, _ := incoming["channels"].([]any)
+	for _, item := range channels {
+		channel, _ := item.(map[string]any)
+		address, _ := channel["baseUrl"].(string)
+		id, _ := channel["id"].(string)
+		u, err := url.Parse(strings.TrimSpace(address))
+		if err == nil && outbound.IsLocalChannel(u) && channel["enabled"] != false && !app.HasEnabledChannel(existing, id, address) {
+			return nil, app.Forbidden("请在桌面端配置本地模型服务地址")
+		}
+	}
+	if external {
 		preserveExternalConfigSecrets(incoming, existing)
 	}
-	encoded, err := json.Marshal(incoming)
-	if err != nil {
-		return raw
-	}
-	return encoded
+	return json.Marshal(incoming)
 }
 
 func workspaceForLocalRequest(c *gin.Context, svc *app.Service) (workspace.Context, error) {

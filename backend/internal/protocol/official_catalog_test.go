@@ -21,14 +21,11 @@ func TestOfficialProtocolPackagesAreSelfContainedDeclarativePlugins(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(paths) < 70 {
-		t.Fatalf("official protocol packages = %d, want at least 70", len(paths))
+	if len(paths) != 12 {
+		t.Fatalf("official protocol packages = %d, want 12", len(paths))
 	}
 	providerOwners := map[string]string{}
 	for _, path := range paths {
-		if strings.HasPrefix(filepath.Base(path), "official-payment-") {
-			continue
-		}
 		data, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
@@ -64,7 +61,7 @@ func TestOfficialProtocolPackagesAreSelfContainedDeclarativePlugins(t *testing.T
 		if err != nil {
 			t.Fatalf("load %s: %v", filepath.Base(path), err)
 		}
-		if len(adapters) != len(pkg.Manifest.Contributes.Providers) {
+		if len(adapters) != 1 || len(adapters) != len(pkg.Manifest.Contributes.Providers) {
 			t.Fatalf("%s adapters = %d, providers = %d", filepath.Base(path), len(adapters), len(pkg.Manifest.Contributes.Providers))
 		}
 		for _, provider := range pkg.Manifest.Contributes.Providers {
@@ -81,41 +78,6 @@ func TestOfficialProtocolPackagesAreSelfContainedDeclarativePlugins(t *testing.T
 				}
 			}
 		}
-	}
-}
-
-func TestOfficialAtlasCloudChatProfile(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("..", "..", "..", "plugin-packages", "atlascloud-chat.vetra-plugin"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	pkg, err := ParsePluginPackage(data)
-	if err != nil {
-		t.Fatal(err)
-	}
-	provider := pkg.Manifest.Contributes.Providers[0]
-	if provider.ID != "atlascloud-chat" || provider.BaseURL != "https://api.atlascloud.ai" || provider.Auth.Type != "bearer" {
-		t.Fatalf("Atlas Cloud provider metadata = %#v", provider)
-	}
-
-	adapter := officialPackageAdapter(t, "atlascloud-chat.vetra-plugin", "atlascloud-chat")
-	spec, err := adapter.BuildCreate(context.Background(), RequestContext{Request: GenerationRequest{
-		Model:    "openai/gpt-5.6-luna",
-		Messages: []Message{{Role: "user", Content: "hello"}},
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	body := manifestTestBody(t, spec)
-	if spec.Method != "POST" || spec.Path != "/v1/chat/completions" || body["model"] != "openai/gpt-5.6-luna" {
-		t.Fatalf("Atlas Cloud request = %#v, body = %#v", spec, body)
-	}
-	result, err := adapter.ParseCreate(context.Background(), []byte(`{"choices":[{"message":{"content":"atlas ok"}}],"usage":{"total_tokens":3}}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.Status != StatusSucceeded || result.Result == nil || result.Result.Text != "atlas ok" {
-		t.Fatalf("Atlas Cloud response = %#v", result)
 	}
 }
 
@@ -223,279 +185,32 @@ func TestOfficialAgentProfilesMapToolRequestsAndResponses(t *testing.T) {
 	}
 }
 
-func TestOfficialVideoProfilesPreserveExplicitMediaRoles(t *testing.T) {
-	tests := []struct {
-		packageName string
-		providerID  string
-		model       string
-		resolution  string
-		assert      func(t *testing.T, spec RequestSpec)
-	}{
-		{
-			packageName: "metaso.vetra-plugin", providerID: "minimax-video", model: "MiniMax-H3", resolution: "1080P",
-			assert: func(t *testing.T, spec RequestSpec) {
-				body := manifestTestBody(t, spec)
-				content, _ := body["content"].([]any)
-				if len(content) != 3 {
-					t.Fatalf("MiniMax content = %#v", content)
-				}
-				first, _ := content[1].(map[string]any)
-				last, _ := content[2].(map[string]any)
-				if first["role"] != "first_frame" || last["role"] != "last_frame" || body["ratio"] != "adaptive" || body["resolution"] != "1080P" {
-					t.Fatalf("MiniMax role payload = %#v", body)
-				}
-			},
-		},
-		{
-			packageName: "newapi-media-task-v1.vetra-plugin", providerID: "newapi-channel-1", model: "minimax-h3", resolution: "720P",
-			assert: func(t *testing.T, spec RequestSpec) {
-				body := manifestTestBody(t, spec)
-				input, _ := body["input"].(map[string]any)
-				media, _ := input["media"].([]any)
-				first, _ := media[0].(map[string]any)
-				last, _ := media[1].(map[string]any)
-				if first["type"] != "first_frame" || last["type"] != "last_frame" {
-					t.Fatalf("NewAPI media = %#v", media)
-				}
-			},
-		},
-		{
-			packageName: "agnes-video-25.vetra-plugin", providerID: "agnes-video", model: "agnes-video-2.5", resolution: "720P",
-			assert: func(t *testing.T, spec RequestSpec) {
-				body := manifestTestBody(t, spec)
-				if body["mode"] != "keyframe" || body["first_frame"] != "https://cdn.example/first.png" || body["last_frame"] != "https://cdn.example/last.png" {
-					t.Fatalf("Agnes keyframe payload = %#v", body)
-				}
-			},
-		},
-		{
-			packageName: "dashscope-wan-video.vetra-plugin", providerID: "dashscope-wan-video", model: "wan2.2-kf2v-flash", resolution: "720P",
-			assert: func(t *testing.T, spec RequestSpec) {
-				body := manifestTestBody(t, spec)
-				input, _ := body["input"].(map[string]any)
-				if input["first_frame_url"] != "https://cdn.example/first.png" || input["last_frame_url"] != "https://cdn.example/last.png" {
-					t.Fatalf("Wan keyframe input = %#v", input)
-				}
-				if _, duplicated := input["img_url"]; duplicated {
-					t.Fatalf("Wan keyframe input must not also send img_url: %#v", input)
-				}
-			},
-		},
-	}
-	for _, test := range tests {
-		t.Run(test.providerID, func(t *testing.T) {
-			adapter := officialPackageAdapter(t, test.packageName, test.providerID)
-			spec, err := adapter.BuildCreate(context.Background(), RequestContext{Request: GenerationRequest{
-				Model: test.model, Prompt: "镜头推进", Duration: 6, AspectRatio: "16:9", Resolution: test.resolution,
-				Images: []MediaReference{
-					{URL: "https://cdn.example/last.png", Role: "last_frame", Order: 2},
-					{URL: "https://cdn.example/first.png", Role: "first_frame", Order: 1},
-				},
-			}})
-			if err != nil {
-				t.Fatal(err)
-			}
-			test.assert(t, spec)
-		})
-	}
-}
-
-func TestNewAPIChannel1AddsSeedanceContentAliasAndParsesDataURL(t *testing.T) {
-	adapter := officialPackageAdapter(t, "newapi-media-task-v1.vetra-plugin", "newapi-channel-1")
+func TestMetasoVideoPreservesExplicitMediaRoles(t *testing.T) {
+	adapter := officialPackageAdapter(t, "metaso.vetra-plugin", "metaso-video")
 	spec, err := adapter.BuildCreate(context.Background(), RequestContext{Request: GenerationRequest{
-		Capability: CapabilityVideo, Model: "seedance-2-0-fast", Prompt: "a red glass cube", Duration: 6,
-		AspectRatio: "9:16", Resolution: "480p",
+		Model: "MiniMax-H3", Prompt: "镜头推进", Duration: 6, AspectRatio: "16:9", Resolution: "768P",
+		Images: []MediaReference{
+			{URL: "https://cdn.example/last.png", Role: "last_frame", Order: 2},
+			{URL: "https://cdn.example/first.png", Role: "first_frame", Order: 1},
+		},
 	}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	body := manifestTestBody(t, spec)
-	content, ok := body["content"].([]any)
-	if !ok || len(content) != 1 {
-		t.Fatalf("top-level content = %#v", body["content"])
+	content, _ := body["content"].([]any)
+	if len(content) != 3 {
+		t.Fatalf("Metaso content = %#v", content)
 	}
-	item, _ := content[0].(map[string]any)
-	if item["type"] != "text" || item["text"] != "a red glass cube" {
-		t.Fatalf("top-level content item = %#v", item)
-	}
-	input, _ := body["input"].(map[string]any)
-	if nested, ok := input["content"].([]any); !ok || len(nested) != 1 {
-		t.Fatalf("nested input.content = %#v", input["content"])
-	}
-	parameters, _ := body["parameters"].(map[string]any)
-	if parameters["ratio"] != "9:16" || parameters["resolution"] != "480p" || parameters["duration"] != float64(6) {
-		t.Fatalf("video parameters = %#v", parameters)
-	}
-	state, err := adapter.ParsePoll(context.Background(), PollContext{TaskID: "task-1"}, []byte(`{"id":"task-1","status":"completed","data":[{"url":"https://cdn.example/result.mp4"}]}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if state.Status != StatusSucceeded || state.Result == nil || len(state.Result.Videos) != 1 || state.Result.Videos[0].URL != "https://cdn.example/result.mp4" {
-		t.Fatalf("data URL result = %#v", state)
-	}
-}
-
-func TestOfficialWanProfilesUseMutuallyExclusiveReferenceFields(t *testing.T) {
-	video := officialPackageAdapter(t, "dashscope-wan-video.vetra-plugin", "dashscope-wan-video")
-	videoSpec, err := video.BuildCreate(context.Background(), RequestContext{Request: GenerationRequest{
-		Model: "wan2.6-r2v", Prompt: "保持角色一致", Operation: "reference_to_video",
-		Images: []MediaReference{
-			{URL: "https://cdn.example/second.png", Role: "subject_reference", Order: 2},
-			{URL: "https://cdn.example/first.png", Role: "reference_image", Order: 1},
-		},
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	videoBody := manifestTestBody(t, videoSpec)
-	videoInput, _ := videoBody["input"].(map[string]any)
-	if _, duplicated := videoInput["img_url"]; duplicated {
-		t.Fatalf("Wan reference mode must not also send img_url: %#v", videoInput)
-	}
-	references, _ := videoInput["reference_images"].([]any)
-	if len(references) != 2 || references[0] != "https://cdn.example/first.png" || references[1] != "https://cdn.example/second.png" {
-		t.Fatalf("Wan reference_images = %#v", references)
-	}
-
-	image := officialPackageAdapter(t, "dashscope-wanx-image.vetra-plugin", "dashscope-wanx-image")
-	for _, test := range []struct {
-		name   string
-		images []MediaReference
-		single bool
-	}{
-		{name: "single", images: []MediaReference{{URL: "https://cdn.example/one.png", Role: "reference_image", Order: 1}}, single: true},
-		{name: "multiple", images: []MediaReference{{URL: "https://cdn.example/two.png", Role: "reference_image", Order: 2}, {URL: "https://cdn.example/one.png", Role: "reference_image", Order: 1}}},
-	} {
-		t.Run("wanx-"+test.name, func(t *testing.T) {
-			spec, err := image.BuildCreate(context.Background(), RequestContext{Request: GenerationRequest{Model: "wanx2.1-t2i-turbo", Prompt: "角色设定", Images: test.images}})
-			if err != nil {
-				t.Fatal(err)
-			}
-			body := manifestTestBody(t, spec)
-			input, _ := body["input"].(map[string]any)
-			_, hasSingle := input["ref_img"]
-			_, hasMultiple := input["ref_images"]
-			if hasSingle != test.single || hasMultiple == test.single {
-				t.Fatalf("Wanx reference fields are not mutually exclusive: %#v", input)
-			}
-		})
-	}
-}
-
-func TestOfficialRollDekWanVideoUsesVideosLifecycle(t *testing.T) {
-	adapter := officialPackageAdapter(t, "rolldek-wan-video.vetra-plugin", "rolldek-wan-video")
-	request := GenerationRequest{
-		Model: "wan3.0-video-prime-1080p", Prompt: "保持角色一致", Duration: 11, AspectRatio: "16:9", Resolution: "1080p",
-		Images: []MediaReference{{URL: "https://cdn.example/character.png", Role: "reference_image"}},
-		Videos: []MediaReference{{URL: "https://cdn.example/motion.mp4", Role: "reference_video", Metadata: map[string]any{"durationMs": 5250}}},
-		Audios: []MediaReference{{URL: "https://cdn.example/voice.mp3", Role: "reference_audio"}},
-	}
-	create, err := adapter.BuildCreate(context.Background(), RequestContext{Request: request})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if create.Method != "POST" || create.Path != "/v1/videos" || create.ContentType != "application/json" {
-		t.Fatalf("RollDek create = %#v", create)
-	}
-	body := manifestTestBody(t, create)
-	if body["model"] != request.Model || body["seconds"] != "11" || body["size"] != "1080P" || body["aspect_ratio"] != "16:9" {
-		t.Fatalf("RollDek create body = %#v", body)
-	}
-	images, _ := body["reference_images"].([]any)
-	image, _ := images[0].(map[string]any)
-	videos, _ := body["reference_videos"].([]any)
-	video, _ := videos[0].(map[string]any)
-	audios, _ := body["reference_audios"].([]any)
-	audio, _ := audios[0].(map[string]any)
-	if image["url"] != request.Images[0].URL || image["role"] != "reference_image" || video["url"] != request.Videos[0].URL || video["duration"] != 5.25 || audio["url"] != request.Audios[0].URL {
-		t.Fatalf("RollDek references = images:%#v videos:%#v audios:%#v", images, videos, audios)
-	}
-
-	created, err := adapter.ParseCreate(context.Background(), []byte(`{"id":"task-roll-1","task_id":"task-roll-1","status":"queued"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if created.TaskID != "task-roll-1" || created.Status != StatusPending {
-		t.Fatalf("RollDek create result = %#v", created)
-	}
-	poll, err := adapter.BuildPoll(context.Background(), PollContext{Request: request, TaskID: created.TaskID})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if poll.Method != "GET" || poll.Path != "/v1/videos/task-roll-1" {
-		t.Fatalf("RollDek poll = %#v", poll)
-	}
-	state, err := adapter.ParsePoll(context.Background(), PollContext{Request: request, TaskID: created.TaskID}, []byte(`{"id":"task-roll-1","status":"completed","metadata":{"url":"https://cdn.example/result.mp4"}}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if state.Status != StatusSucceeded || state.Result == nil || len(state.Result.Videos) != 1 || state.Result.Videos[0].URL != "https://cdn.example/result.mp4" {
-		t.Fatalf("RollDek poll result = %#v", state)
-	}
-	resultAdapter, ok := adapter.(ResultAdapter)
-	if !ok {
-		t.Fatal("RollDek adapter does not expose result download")
-	}
-	result, err := resultAdapter.BuildResult(context.Background(), PollContext{Request: request, TaskID: created.TaskID})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.Method != "GET" || result.Path != "/v1/videos/task-roll-1/content" {
-		t.Fatalf("RollDek result = %#v", result)
-	}
-}
-
-func TestNewAPIVideoGenerationsParsesNestedTaskIDs(t *testing.T) {
-	adapter := officialPackageAdapter(t, "newapi-video-generations-v1.vetra-plugin", "newapi-channel-2")
-	tests := []struct {
-		name    string
-		payload string
-		wantID  string
-	}{
-		{name: "snake case", payload: `{"data":{"task_id":"task-snake","status":"queued"}}`, wantID: "task-snake"},
-		{name: "camel case", payload: `{"data":{"taskId":"task-camel","status":"queued"}}`, wantID: "task-camel"},
-		{name: "nested upstream id wins over wrapper id", payload: `{"id":"49137","data":{"task_id":"task-upstream","status":"queued"}}`, wantID: "task-upstream"},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			created, err := adapter.ParseCreate(context.Background(), []byte(test.payload))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if created.TaskID != test.wantID || created.Status != StatusPending {
-				t.Fatalf("created = %#v, want task ID %q and pending status", created, test.wantID)
-			}
-		})
-	}
-}
-
-func TestNewAPIVideoGenerationsParsesNestedVideoResults(t *testing.T) {
-	adapter := officialPackageAdapter(t, "newapi-video-generations-v1.vetra-plugin", "newapi-channel-2")
-	tests := []struct {
-		name    string
-		payload string
-	}{
-		{name: "channel result URL", payload: `{"code":"success","data":{"task_id":"task-upstream","status":"SUCCESS","result_url":"https://cdn.example/channel-result.mp4"}}`},
-		{name: "provider nested video URL", payload: `{"code":"success","data":{"task_id":"task-upstream","status":"SUCCESS","data":{"status":"completed","video_url":"https://cdn.example/provider-result.mp4"}}}`},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			state, err := adapter.ParsePoll(context.Background(), PollContext{TaskID: "task-upstream"}, []byte(test.payload))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if state.Status != StatusSucceeded || state.Result == nil || len(state.Result.Videos) != 1 {
-				t.Fatalf("state = %#v, want one completed video", state)
-			}
-			if state.Result.Videos[0].URL == "" {
-				t.Fatalf("video = %#v, want a result URL", state.Result.Videos[0])
-			}
-		})
+	last, _ := content[1].(map[string]any)
+	first, _ := content[2].(map[string]any)
+	if first["role"] != "first_frame" || last["role"] != "last_frame" || body["ratio"] != "16:9" || body["resolution"] != "768P" {
+		t.Fatalf("Metaso role payload = %#v", body)
 	}
 }
 
 func TestOfficialOpenAIVideosDeclaresAuthenticatedResultDownload(t *testing.T) {
-	adapter := officialPackageAdapter(t, "openai-videos.vetra-plugin", "newapi")
+	adapter := officialPackageAdapter(t, "openai-videos.vetra-plugin", "openai-video")
 	capability, ok := adapter.(ResultCapability)
 	if !ok || !capability.ResultAvailable() {
 		t.Fatal("OpenAI Videos result operation is unavailable")
@@ -520,8 +235,6 @@ func TestOfficialTextProtocolsDeliverInstructions(t *testing.T) {
 		name, packageName, providerID, messagesField, instructionField string
 	}{
 		{name: "openai-chat", packageName: "openai-chat-completions.vetra-plugin", providerID: "chat-completion", messagesField: "messages"},
-		{name: "deepseek", packageName: "deepseek-chat.vetra-plugin", providerID: "deepseek-chat", messagesField: "messages"},
-		{name: "atlascloud", packageName: "atlascloud-chat.vetra-plugin", providerID: "atlascloud-chat", messagesField: "messages"},
 		{name: "openai-responses", packageName: "openai-responses.vetra-plugin", providerID: "openai-response", messagesField: "input", instructionField: "instructions"},
 		{name: "anthropic", packageName: "anthropic-messages.vetra-plugin", providerID: "claude-api", messagesField: "messages", instructionField: "system"},
 		{name: "gemini", packageName: "google-gemini-generate-content.vetra-plugin", providerID: "gemini-generate-content", messagesField: "contents", instructionField: "systemInstruction"},
@@ -632,36 +345,6 @@ func TestOfficialArkSeedreamMapsAspectRatioToPixelSize(t *testing.T) {
 	}
 }
 
-func TestOfficialArkAgentPlanPluginsUsePlanPaths(t *testing.T) {
-	image := officialPackageAdapter(t, "volcengine-ark-agent-plan-seedream.vetra-plugin", "volcengine-ark-agent-plan-image")
-	imageCreate, err := image.BuildCreate(context.Background(), RequestContext{Request: GenerationRequest{Model: "doubao-seedream-5-0-260128", Prompt: "circle", AspectRatio: "1:1"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if imageCreate.Path != "/api/plan/v3/images/generations" {
-		t.Fatalf("agent plan image create = %#v", imageCreate)
-	}
-	if body := manifestTestBody(t, imageCreate); body["size"] != "2048x2048" {
-		t.Fatalf("agent plan image size = %#v", body["size"])
-	}
-
-	video := officialPackageAdapter(t, "volcengine-ark-agent-plan-seedance.vetra-plugin", "volcengine-ark-agent-plan-video")
-	videoCreate, err := video.BuildCreate(context.Background(), RequestContext{Request: GenerationRequest{Model: "doubao-seedance-2-0-260128", Prompt: "walk", AspectRatio: "16:9", Resolution: "720p", Duration: 5}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if videoCreate.Path != "/api/plan/v3/contents/generations/tasks" {
-		t.Fatalf("agent plan video create = %#v", videoCreate)
-	}
-	poll, err := video.BuildPoll(context.Background(), PollContext{TaskID: "task-1", Model: "doubao-seedance-2-0-260128"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if poll.Path != "/api/plan/v3/contents/generations/tasks/task-1" {
-		t.Fatalf("agent plan video poll = %#v", poll)
-	}
-}
-
 func TestOfficialGeminiImageMapsQualityToImageSize(t *testing.T) {
 	adapter := officialPackageAdapter(t, "google-gemini-image.vetra-plugin", "gemini-image")
 	tests := []struct {
@@ -742,102 +425,16 @@ func TestOfficialGeminiImagePrefersQualityOverVideoResolution(t *testing.T) {
 	}
 }
 
-func TestOfficialGrokImageMapsAspectAndResolution(t *testing.T) {
-	adapter := officialPackageAdapter(t, "xai-grok-images.vetra-plugin", "grok-image")
-	create, err := adapter.BuildCreate(context.Background(), RequestContext{Request: GenerationRequest{
-		Model: "grok-imagine-image", Prompt: "a cat", AspectRatio: "1280x720", Quality: "high",
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if create.Path != "/v1/images/generations" {
-		t.Fatalf("path = %q", create.Path)
-	}
-	body := manifestTestBody(t, create)
-	if body["aspect_ratio"] != "16:9" || body["resolution"] != "2k" {
-		t.Fatalf("body = %#v", body)
-	}
-	if _, ok := body["size"]; ok {
-		t.Fatalf("size must be omitted: %#v", body)
-	}
-}
-
-func TestOfficialJimengImageSplitsPixelSize(t *testing.T) {
-	adapter := officialPackageAdapter(t, "volcengine-jimeng-image.vetra-plugin", "volcengine-jimeng-image")
-	create, err := adapter.BuildCreate(context.Background(), RequestContext{Request: GenerationRequest{
-		Model: "jimeng_t2i_v40", Prompt: "still", AspectRatio: "1024x768",
-		Images: []MediaReference{{DataURL: "data:image/png;base64,aGVsbG8="}},
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	body := manifestTestBody(t, create)
-	if body["width"] != float64(1024) || body["height"] != float64(768) {
-		t.Fatalf("dimensions = %#v %#v", body["width"], body["height"])
-	}
-	binary, ok := body["binary_data_base64"].([]any)
-	if !ok || len(binary) != 1 || binary[0] != "aGVsbG8=" {
-		t.Fatalf("binary_data_base64 = %#v", body["binary_data_base64"])
-	}
-}
-
-func TestOfficialOpenAIAudioUsesBinaryPayload(t *testing.T) {
-	adapter := officialPackageAdapter(t, "openai-audio.vetra-plugin", "openai-audio")
-	result, err := adapter.ParseCreate(context.Background(), []byte("ID3fake-mp3"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.Status != StatusSucceeded || result.Result == nil || len(result.Result.Audios) != 1 {
-		t.Fatalf("result = %#v", result)
-	}
-}
-
-func TestOfficialOpenAIAudioSpeedDefaultsInvalidAndZeroValues(t *testing.T) {
-	adapter := officialPackageAdapter(t, "openai-audio.vetra-plugin", "openai-audio")
-	for _, test := range []struct {
-		name  string
-		value any
-		want  float64
-	}{
-		{name: "invalid", value: "not-a-number", want: 1},
-		{name: "zero", value: "0", want: 1},
-		{name: "valid", value: "1.25", want: 1.25},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			spec, err := adapter.BuildCreate(context.Background(), RequestContext{Request: GenerationRequest{
-				Model: "gpt-4o-mini-tts", Prompt: "hello", Extra: map[string]any{"audioSpeed": test.value},
-			}})
-			if err != nil {
-				t.Fatal(err)
-			}
-			body := manifestTestBody(t, spec)
-			if got := body["speed"]; !reflect.DeepEqual(got, test.want) {
-				t.Fatalf("speed = %#v, want %v", got, test.want)
-			}
-		})
-	}
-}
-
 func TestOfficialArkSeedreamParsesB64JSONAsDataURL(t *testing.T) {
-	for _, tc := range []struct {
-		packageName, providerID string
-	}{
-		{"volcengine-ark-seedream.vetra-plugin", "volcengine-ark-image"},
-		{"volcengine-ark-agent-plan-seedream.vetra-plugin", "volcengine-ark-agent-plan-image"},
-	} {
-		t.Run(tc.providerID, func(t *testing.T) {
-			adapter := officialPackageAdapter(t, tc.packageName, tc.providerID)
-			result, err := adapter.ParseCreate(context.Background(), []byte(`{"created":1,"data":[{"b64_json":"aW1hZ2U=","output_format":"jpeg","size":"1824x1024"}]}`))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if result.Result == nil || len(result.Result.Images) != 1 {
-				t.Fatalf("result = %#v", result.Result)
-			}
-			dataURL := result.Result.Images[0].DataURL
-			if dataURL != "data:image/jpeg;base64,aW1hZ2U=" {
-				t.Fatalf("DataURL = %q, want jpeg data URL from b64_json + output_format", dataURL)
-			}
-		})
+	adapter := officialPackageAdapter(t, "volcengine-ark-seedream.vetra-plugin", "volcengine-ark-image")
+	result, err := adapter.ParseCreate(context.Background(), []byte(`{"created":1,"data":[{"b64_json":"aW1hZ2U=","output_format":"jpeg","size":"1824x1024"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Result == nil || len(result.Result.Images) != 1 {
+		t.Fatalf("result = %#v", result.Result)
+	}
+	if dataURL := result.Result.Images[0].DataURL; dataURL != "data:image/jpeg;base64,aW1hZ2U=" {
+		t.Fatalf("DataURL = %q, want jpeg data URL from b64_json + output_format", dataURL)
 	}
 }

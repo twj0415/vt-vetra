@@ -17,7 +17,12 @@ func TestGenerationRegistryKeepsOfficialDeclarativeContracts(t *testing.T) {
 	if registry == nil {
 		t.Fatal("LoadOfficialFallbackRegistry returned nil")
 	}
-	if _, ok := registry.Resolve("xai-video"); !ok {
-		t.Fatal("official generation registry lost xai-video when non-generation packages are present")
+	for _, id := range []string{"openai-video", "metaso-video", "agnes-image"} {
+		if _, ok := registry.Resolve(id); !ok {
+			t.Fatalf("official generation registry lost %s", id)
+		}
+	}
+	if _, ok := registry.Resolve("xai-video"); ok {
+		t.Fatal("removed video package is still available")
 	}
 }

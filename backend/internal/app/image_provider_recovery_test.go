@@ -19,7 +19,25 @@ import (
 	"infinite-canvas/backend/internal/model"
 )
 
-func TestFailed302ImageRecoveryKeepsOriginalTaskAndMaterializes(t *testing.T) {
+func installAsyncImageFixture(t *testing.T, svc *Service) {
+	t.Helper()
+	manifest := []byte(`{
+		"apiVersion":"vetra.plugin/v2","id":"async-image-fixture","version":"1.0.0","name":"Async image fixture",
+		"author":"Test","documentation":"# Async image fixture",
+		"contributes":{"providers":[{
+			"id":"async-image-fixture","label":"Async image fixture","capabilities":["image"],"scopes":["canvas"],
+			"auth":{"type":"bearer","field":"apiKey"},
+			"create":{"method":"POST","path":"/images"},
+			"poll":{"method":"GET","path":"/images/{{taskId}}"},
+			"response":{"taskIdPaths":["request_id"],"statusPaths":["status"],"messagePaths":["error"],"images":{"$ref":"response.images"}}
+		}]}
+	}`)
+	if _, err := svc.InstallPlugin(testPluginPackage(t, manifest), "async-image-fixture.vetra-plugin"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestFailedAsyncImageRecoveryKeepsOriginalTaskAndMaterializes(t *testing.T) {
 	allowLoopbackProviderTest(t)
 	layers := make(map[string][]byte)
 	for index := 0; index < 4; index++ {
@@ -51,26 +69,27 @@ func TestFailed302ImageRecoveryKeepsOriginalTaskAndMaterializes(t *testing.T) {
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
 		}
-		if r.URL.Path != "/302/submit/qwen-image-layered" || r.URL.Query().Get("request_id") != "original-layer-task" || r.Header.Get("Authorization") != "Bearer fixture-key" {
+		if r.URL.Path != "/v1/images/original-layer-task" || r.Header.Get("Authorization") != "Bearer fixture-key" {
 			t.Errorf("unexpected original task query: %s", r.URL)
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
 		if polls.Add(1) == 1 {
-			_, _ = w.Write([]byte(`{"detail":"Request is still in progress","request_id":"original-layer-task"}`))
+			_, _ = w.Write([]byte(`{"status":"pending","request_id":"original-layer-task"}`))
 			return
 		}
 		images := make([]map[string]string, 4)
 		for index := range images {
 			images[index] = map[string]string{"url": fmt.Sprintf("%s/layer-%d.png", media.URL, index)}
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"images": images})
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": "completed", "images": images})
 	}))
 	defer upstream.Close()
 	svc, db := openDBRuntimeMatrix(t, t.TempDir())
 	defer closeDBRuntimeMatrix(t, svc, db)
-	input, err := json.Marshal(canvasGenerationInput{Mode: "image", Config: providerConfig{BaseURL: upstream.URL, APIKey: "fixture-key", Model: "qwen-image-layered", InterfaceType: "302-qwen-image-layered"}})
+	installAsyncImageFixture(t, svc)
+	input, err := json.Marshal(canvasGenerationInput{Mode: "image", Config: providerConfig{BaseURL: upstream.URL, APIKey: "fixture-key", Model: "layers", InterfaceType: "async-image-fixture"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +167,8 @@ func TestFailedImageProviderRecoveryRejectsUnsafeOrUnavailableResults(t *testing
 			defer upstream.Close()
 			svc, db := openDBRuntimeMatrix(t, t.TempDir())
 			defer closeDBRuntimeMatrix(t, svc, db)
-			config := providerConfig{BaseURL: upstream.URL, APIKey: "fixture-key", Model: "qwen-image-layered", InterfaceType: "302-qwen-image-layered"}
+			installAsyncImageFixture(t, svc)
+			config := providerConfig{BaseURL: upstream.URL, APIKey: "fixture-key", Model: "layers", InterfaceType: "async-image-fixture"}
 			mode, providerID := "image", "original-layer-task"
 			switch scenario {
 			case "missing-id":

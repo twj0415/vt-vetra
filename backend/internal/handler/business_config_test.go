@@ -61,4 +61,8 @@ func TestExternalModelConfigRedactionRoundTripAndCAS(t *testing.T) {
 	if noCAS := call("PUT", map[string]any{"config": redacted["config"]}); noCAS.Code != 400 {
 		t.Fatal("external configuration bypassed CAS")
 	}
+	local := map[string]any{"channels": []any{map[string]any{"id": "custom", "baseUrl": "http://localhost:11434/v1"}}}
+	if denied := call("PUT", map[string]any{"config": local, "expectedRevision": stored.Revision}); denied.Code != 403 {
+		t.Fatalf("external client changed local endpoint: %d", denied.Code)
+	}
 }

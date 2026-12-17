@@ -13,6 +13,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -47,12 +49,81 @@ func (c *client) businessTools(ctx context.Context) ([]businessTool, error) {
 		return nil, err
 	}
 	var data struct {
-		Tools []businessTool `json:"tools"`
+		Tools    []businessTool `json:"tools"`
+		ReadOnly bool           `json:"readOnly"`
 	}
-	err = json.Unmarshal(raw, &data)
-	return data.Tools, err
+	if err := json.Unmarshal(raw, &data); err != nil {
+		return nil, err
+	}
+	if data.ReadOnly {
+		data.Tools = slices.DeleteFunc(data.Tools, func(t businessTool) bool { return !t.ReadOnly })
+	}
+	return data.Tools, nil
 }
+
+var taskOperationID = regexp.MustCompile(`^[A-Za-z0-9:_-]{8,128}$`)
+
+// Task admission hashes the JSON body, not the upload idempotency header.
+func (args *businessArgs) bindOperationID(tool businessTool) error {
+	args.OperationID = strings.TrimSpace(args.OperationID)
+	var fields []string
+	switch tool.Method + " " + tool.Path {
+	case "POST /tasks":
+		fields = []string{"input", "metadata", "clientOperationId"}
+	case "POST /timeline/renders", "POST /timeline/transcriptions":
+		fields = []string{"clientOperationId"}
+	case "POST /resources/uploads":
+		if args.OperationID == "" {
+			return nil
+		}
+		fields = []string{"idempotencyKey"}
+	case "POST /resources":
+		return nil
+	default:
+		if args.OperationID != "" {
+			return &cliError{code: exitBadRequest, reason: "unsupported_operation_id", msg: "该接口不支持 operationId 去重"}
+		}
+		return nil
+	}
+	if args.OperationID == "" {
+		return &cliError{code: exitBadRequest, reason: "missing_operation_id", msg: "提交任务必须提供 operationId，同一提交重试时复用原值"}
+	}
+	if tool.Path != "/resources/uploads" && !taskOperationID.MatchString(args.OperationID) {
+		return &cliError{code: exitBadRequest, reason: "invalid_operation_id", msg: "operationId 需为 8 到 128 个英文字母、数字、冒号、连字符或下划线"}
+	}
+	var body map[string]any
+	decoder := json.NewDecoder(bytes.NewReader(args.Body))
+	decoder.UseNumber()
+	if err := decoder.Decode(&body); err != nil || len(body) == 0 {
+		return &cliError{code: exitBadRequest, reason: "invalid_arguments", msg: "body 必须是非空对象"}
+	}
+	parent := body
+	for _, field := range fields[:len(fields)-1] {
+		child, exists := parent[field]
+		if !exists {
+			child = map[string]any{}
+			parent[field] = child
+		}
+		var ok bool
+		parent, ok = child.(map[string]any)
+		if !ok {
+			return &cliError{code: exitBadRequest, reason: "invalid_arguments", msg: field + " 必须是对象"}
+		}
+	}
+	key := fields[len(fields)-1]
+	if value, exists := parent[key]; exists && value != args.OperationID {
+		return &cliError{code: exitConflict, reason: "operation_id_conflict", msg: "operationId 与 body." + strings.Join(fields, ".") + " 不一致"}
+	}
+	parent[key] = args.OperationID
+	var err error
+	args.Body, err = json.Marshal(body)
+	return err
+}
+
 func (c *client) callBusiness(ctx context.Context, tool businessTool, args businessArgs) (json.RawMessage, error) {
+	if err := args.bindOperationID(tool); err != nil {
+		return nil, err
+	}
 	path := tool.Path
 	for _, segment := range strings.Split(path, "/") {
 		if strings.HasPrefix(segment, ":") {
@@ -153,7 +224,7 @@ func (c *client) callBusiness(ctx context.Context, tool businessTool, args busin
 	if c.desktopToken != "" {
 		req.Header.Set("X-Desktop-Token", c.desktopToken)
 	}
-	if args.OperationID != "" {
+	if args.OperationID != "" && tool.Path == "/resources" {
 		req.Header.Set("X-Idempotency-Key", args.OperationID)
 	}
 	response, err := c.http.Do(req)
@@ -269,35 +340,52 @@ func runOpsCall(c *client, args []string) error {
 	}
 	return emitJSON(result)
 }
-func registerBusinessMCP(server *mcp.Server, c *client, tools []businessTool, readOnly bool) {
+func registerBusinessMCP(server *mcp.Server, c *client, tools []businessTool, readOnly, allTools bool) int {
+	count := 0
 	for _, tool := range tools {
-		descriptor := tool
 		if readOnly && !tool.ReadOnly {
 			continue
 		}
-		properties, _ := descriptor.Params["properties"].(map[string]any)
+		properties, _ := tool.Params["properties"].(map[string]any)
 		_, acceptsFile := properties["file"]
-		if acceptsFile || descriptor.Method == "PUT" && strings.HasPrefix(descriptor.Path, "/resources/uploads/") && strings.Contains(descriptor.Path, "/chunks/") {
-			properties["filePath"] = map[string]any{"type": "string", "description": "Local file read by this external CLI, subject to the external agent's filesystem approval"}
+		if acceptsFile || tool.Method == "PUT" && strings.HasPrefix(tool.Path, "/resources/uploads/") && strings.Contains(tool.Path, "/chunks/") {
+			properties["filePath"] = map[string]any{"type": "string", "minLength": 1, "description": "由外部客户端按本机文件授权读取的文件路径，最多 64 MiB。"}
 		}
-		properties["operationId"] = map[string]any{"type": "string", "description": "Stable idempotency key where supported by the business handler"}
-		server.AddTool(&mcp.Tool{Name: descriptor.ID, Description: descriptor.Summary, InputSchema: descriptor.Params, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: descriptor.ReadOnly}}, func(ctx context.Context, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		entry := &mcp.Tool{Name: tool.ID, Description: tool.Summary, InputSchema: tool.Params, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: tool.ReadOnly}}
+		if !allTools {
+			entry = creationTool(tool)
+			if entry == nil {
+				continue
+			}
+		}
+		count++
+		server.AddTool(entry, func(ctx context.Context, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			if request == nil || request.Params == nil {
 				return toolError(fmt.Errorf("missing tool arguments")), nil
 			}
 			var args businessArgs
-			raw, err := json.Marshal(request.Params.Arguments)
-			if err == nil {
+			raw := request.Params.Arguments
+			if len(raw) == 0 {
+				raw = json.RawMessage(`{}`)
+			}
+			var err error
+			if allTools {
 				err = json.Unmarshal(raw, &args)
+			} else {
+				args, err = c.creationArgs(ctx, entry, raw)
 			}
+			if err != nil {
+				if _, ok := err.(*cliError); ok {
+					return toolError(err), nil
+				}
+				return toolError(&cliError{code: exitBadRequest, reason: "invalid_arguments", msg: err.Error()}), nil
+			}
+			data, err := c.callBusiness(ctx, tool, args)
 			if err != nil {
 				return toolError(err), nil
 			}
-			data, err := c.callBusiness(ctx, descriptor, args)
-			if err != nil {
-				return toolError(err), nil
-			}
-			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(data)}}}, nil
+			return businessMCPResult(tool, data), nil
 		})
 	}
+	return count
 }

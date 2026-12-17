@@ -1,12 +1,79 @@
 package plugins
 
 import (
-	"strings"
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"infinite-canvas/backend/internal/model"
 	"infinite-canvas/backend/internal/protocol"
 )
+
+func TestDesktopProtocolCatalog(t *testing.T) {
+	const archives = "../../../plugin-packages"
+	raw, err := os.ReadFile(filepath.Join(archives, "desktop-protocols.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var roster map[string]string
+	if err := json.Unmarshal(raw, &roster); err != nil {
+		t.Fatal(err)
+	}
+	manifests, err := filepath.Glob(filepath.Join(archives, "*", "manifest.json"))
+	if err != nil || len(manifests) != 12 || len(roster) != 12 {
+		t.Fatalf("desktop source packages = %d, roster = %d, err = %v", len(manifests), len(roster), err)
+	}
+	for _, manifest := range manifests {
+		name := filepath.Base(filepath.Dir(manifest))
+		if _, ok := roster[name]; !ok {
+			t.Fatalf("unexpected source package %q", name)
+		}
+		if _, err := os.Stat(filepath.Join(archives, name+protocol.PluginPackageExtension)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("CANVAS_OFFICIAL_PLUGIN_DIR", archives)
+	runtime, err := NewRuntime(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := New(runtime, nil)
+	catalog := svc.ProviderCatalog(string(protocol.SurfaceUserCustomChannel), "", false)
+	if len(catalog) != 12 {
+		t.Fatalf("desktop protocol count = %d, want 12", len(catalog))
+	}
+	for _, id := range roster {
+		if item := findProvider(catalog, id); item == nil || item.Origin != OriginOfficial {
+			t.Fatalf("preinstalled provider %q missing from desktop catalog: %#v", id, item)
+		}
+	}
+	if err := svc.Uninstall("openai-videos"); err == nil {
+		t.Fatal("built-in OpenAI Videos could be uninstalled")
+	}
+}
+
+func TestProviderCatalogUsesCurrentMediaProtocolNames(t *testing.T) {
+	runtime, err := NewRuntime(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog := New(runtime, nil).ProviderCatalog(string(protocol.SurfaceUserCustomChannel), "", false)
+	for id, name := range map[string]string{
+		"volcengine-ark-image": "火山方舟 · Seedream",
+		"volcengine-ark-video": "火山方舟 · Seedance",
+		"openai-video":         "OpenAI Videos",
+	} {
+		if item := findProvider(catalog, id); item == nil || item.Name != name {
+			t.Fatalf("expected %s to be listed as %q", id, name)
+		}
+	}
+	for _, alias := range []string{"newapi", "openai-videos"} {
+		if findProvider(catalog, alias) != nil {
+			t.Fatalf("legacy alias %s leaked into the protocol list", alias)
+		}
+	}
+}
 
 func TestProviderCatalogOverlaysOfficialRegistry(t *testing.T) {
 	runtime, err := NewRuntime(t.TempDir())
@@ -15,23 +82,8 @@ func TestProviderCatalogOverlaysOfficialRegistry(t *testing.T) {
 	}
 	svc := New(runtime, nil)
 	catalog := svc.ProviderCatalog(string(protocol.SurfaceAdminSystemChannel), string(protocol.CapabilityVideo), false)
-	var xai *ProviderCatalogItem
-	var autoDL *ProviderCatalogItem
-	for index := range catalog {
-		switch catalog[index].ID {
-		case "xai-video":
-			xai = &catalog[index]
-		case "autodl-comfyui":
-			autoDL = &catalog[index]
-		case "autodl-comfyui-plugin":
-			t.Fatal("legacy AutoDL provider ID leaked into catalog")
-		}
-	}
-	if xai == nil || xai.Create != "POST /v1/videos/generations" || strings.Contains(xai.Create, "__host__") {
-		t.Fatalf("xAI catalog = %#v", xai)
-	}
-	if autoDL == nil || len(autoDL.Workflows) == 0 || autoDL.Enabled != true {
-		t.Fatalf("AutoDL catalog = %#v", autoDL)
+	if video := findProvider(catalog, "openai-video"); video == nil || video.Create != "POST /v1/videos" || !video.Enabled {
+		t.Fatalf("OpenAI Videos catalog = %#v", video)
 	}
 }
 
@@ -41,19 +93,19 @@ func TestProviderCatalogHidesDisabledPlugins(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc := New(runtime, nil)
-	if _, err := svc.SetEnabled("xai-video", false); err != nil {
+	if _, err := svc.SetEnabled("openai-videos", false); err != nil {
 		t.Fatal(err)
 	}
 	hidden := svc.ProviderCatalog(string(protocol.SurfaceAdminSystemChannel), string(protocol.CapabilityVideo), false)
 	for _, item := range hidden {
-		if item.ID == "xai-video" {
+		if item.ID == "openai-video" {
 			t.Fatalf("disabled plugin remained in catalog: %#v", item)
 		}
 	}
 	visible := svc.ProviderCatalog(string(protocol.SurfaceAdminSystemChannel), string(protocol.CapabilityVideo), true)
 	found := false
 	for _, item := range visible {
-		if item.ID == "xai-video" {
+		if item.ID == "openai-video" {
 			found = true
 			if item.Enabled {
 				t.Fatalf("disabled plugin reported enabled: %#v", item)
@@ -61,7 +113,7 @@ func TestProviderCatalogHidesDisabledPlugins(t *testing.T) {
 		}
 	}
 	if !found {
-		t.Fatal("includeUnavailable omitted disabled xAI plugin")
+		t.Fatal("includeUnavailable omitted disabled OpenAI Videos plugin")
 	}
 }
 
@@ -76,14 +128,14 @@ func TestProviderCatalogUsesPerRuntimeRegistry(t *testing.T) {
 	}
 	left := New(leftRuntime, nil)
 	right := New(rightRuntime, nil)
-	if _, err := left.SetEnabled("xai-video", false); err != nil {
+	if _, err := left.SetEnabled("openai-videos", false); err != nil {
 		t.Fatal(err)
 	}
-	if item := findProvider(left.ProviderCatalog(string(protocol.SurfaceAdminSystemChannel), string(protocol.CapabilityVideo), false), "xai-video"); item != nil {
+	if item := findProvider(left.ProviderCatalog(string(protocol.SurfaceAdminSystemChannel), string(protocol.CapabilityVideo), false), "openai-video"); item != nil {
 		t.Fatalf("left runtime still exposed disabled plugin: %#v", item)
 	}
-	if item := findProvider(right.ProviderCatalog(string(protocol.SurfaceAdminSystemChannel), string(protocol.CapabilityVideo), false), "xai-video"); item == nil || !item.Enabled {
-		t.Fatalf("right runtime lost independent xAI catalog: %#v", item)
+	if item := findProvider(right.ProviderCatalog(string(protocol.SurfaceAdminSystemChannel), string(protocol.CapabilityVideo), false), "openai-video"); item == nil || !item.Enabled {
+		t.Fatalf("right runtime lost independent OpenAI Videos catalog: %#v", item)
 	}
 }
 

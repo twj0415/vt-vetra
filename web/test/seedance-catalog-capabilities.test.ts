@@ -80,7 +80,7 @@ test("fresh generic OpenAI catalog entries retain real portrait quotes through r
     for (const item of catalog) {
         const profile = reloaded.channels[0]!.modelProfiles!.find((profile) => profile.model === item.id)!;
         expect(profile.capability).toBe("video");
-        expect(profile.protocol).toBe("newapi");
+        expect(profile.protocol).toBe("openai-video");
         expect(profile.videoPricing).toEqual(item.videoPricing);
         expect(profile.videoCapabilitiesVersion).toBe(item.videoCapabilitiesVersion);
         expect(modelCompatibilityError(reloaded, `custom::${item.id}`, { capability: "video", input: { textCount: 1, imageCount: 1, videoCount: 0, audioCount: 0, characterCount: 0 } })).toBe("");

@@ -366,6 +366,10 @@ describe("assistantUnresolvedFailures", () => {
         }
         expect(assistantUnresolvedFailures([failed, { ...failed, isError: false }])).toEqual([]);
         expect(assistantUnresolvedFailures([{ tool: "media_inspect", args: { mode: "audio" }, isError: true }])).toEqual(["有音频片段听取未完成"]);
+        for (const details of [{ errorReason: "media_input_unsupported" }, { error: "media_input_unsupported: 当前模型连接不能读取原生音视频" }]) {
+            const call = { tool: "media.inspect", args: { mode: "audio" }, isError: true, ...details };
+            expect(assistantUnresolvedFailures([call])[0]).toContain("当前模型连接无法听取音频");
+        }
     });
     test("重试成功的步骤不提示，仍失败的同类合并计数", async () => {
         const { assistantUnresolvedFailures } = await import("@/pages/canvas/canvas-assistant-copy");

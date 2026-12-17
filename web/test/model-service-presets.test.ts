@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { serviceConnectionError, serviceModelProfile, modelCatalogRequestURL } from "../src/lib/model-service-presets";
+import { isLocalModelService } from "../src/lib/local-model-service";
+import { MODEL_SERVICE_PRESETS, serviceConnectionError, serviceModelProfile, modelCatalogRequestURL } from "../src/lib/model-service-presets";
 import { modelConnectionResultDetail, testChannelModelConnection } from "../src/lib/model-connection-test";
 import { applyFetchedChannelModelCatalog, modelConfigChannelStatusLabel } from "../src/pages/settings/channel-settings-pane";
 import { backendProviderConfig } from "../src/services/api/generation-task";
@@ -10,8 +11,19 @@ import { currentModelConnectionReceipt, useModelConnectionTests } from "../src/s
 
 const protocols = [
     ["chat-completion", "text"], ["gemini-generate-content", "text"], ["gemini-image", "image"],
-    ["volcengine-ark-video", "video"], ["newapi", "video"], ["minimax-video", "video"],
+    ["volcengine-ark-video", "video"], ["openai-video", "video"], ["minimax-video", "video"],
 ].map(([value, capability]) => ({ value, capability, enabled: true } as ModelProtocolDefinition));
+
+test("Metaso protocol remains available without a Metaso service preset", () => {
+    expect(MODEL_SERVICE_PRESETS.some((preset) => preset.id === "metaso")).toBe(false);
+    const protocol = { value: "metaso-video", capability: "video", enabled: true } as ModelProtocolDefinition;
+    const channel = createModelChannel({
+        baseUrl: "https://api.example.com/v1",
+        models: ["MiniMax-H3"],
+        modelProfiles: [{ model: "MiniMax-H3", capability: "video", protocol: "metaso-video" }],
+    });
+    expect(serviceModelProfile(channel, { id: "MiniMax-H3" }, [...protocols, protocol])).toMatchObject({ capability: "video", protocol: "metaso-video" });
+});
 
 test("BytePlus import selects Ark without changing third-party or saved protocols", () => {
     const item = { id: "dreamina-seedance-2-0-fast-260128" };
@@ -20,7 +32,7 @@ test("BytePlus import selects Ark without changing third-party or saved protocol
     for (const baseUrl of ["https://ark.ap-southeast.bytepluses.com.example.com/api/v3", "https://other.example.com/v1"]) {
         expect(serviceModelProfile({ ...channel, baseUrl }, item, protocols).protocol).toBeUndefined();
     }
-    const saved = { model: item.id, capability: "video" as const, protocol: "newapi" as const };
+    const saved = { model: item.id, capability: "video" as const, protocol: "openai-video" as const };
     expect(serviceModelProfile({ ...channel, modelProfiles: [saved] }, item, protocols)).toEqual(saved);
 });
 
@@ -45,7 +57,9 @@ test("catalog endpoint metadata classifies opaque video names and selects only i
     }
     expect(serviceModelProfile({ ...channel, baseUrl: "https://other.example" }, { id: "sd-native-full-2.5" }, installed).protocol).not.toBe("full-video");
     expect(profile.capabilityConfig?.video).toMatchObject({ duration: { min: 4, max: 30 }, resolutions: ["480p", "720p"], references: { maxVideos: 10 } });
-    expect(serviceModelProfile(channel, { id: "H3-KS", supportedEndpointTypes: ["openai-video"] }, installed).protocol).toBe("newapi");
+    for (const endpoint of ["openai-video", "openai-videos"]) {
+        expect(serviceModelProfile(channel, { id: "H3-KS", supportedEndpointTypes: [endpoint] }, installed).protocol).toBe("openai-video");
+    }
     expect(serviceModelProfile({ ...channel, baseUrl: "https://other.example" }, item, installed).protocol).toBe("full-video");
     expect(serviceModelProfile(channel, item, installed.map(p => ({ ...p, enabled: false }))).protocol).toBeUndefined();
 });
@@ -86,7 +100,7 @@ test("external video protocols require an explicit contract and keep user select
     expect(serviceModelProfile(channel, { id: "seedance-2.5", supportedEndpointTypes: ["video-generations-json"] }, protocols).protocol).toBeUndefined();
     const configured = { ...channel, modelProfiles: [{ model: "seedance-2.5", capability: "video" as const, protocol: "volcengine-ark-video" }] };
     expect(serviceModelProfile(configured, { id: "seedance-2.5" }, installed).protocol).toBe("volcengine-ark-video");
-    expect(serviceModelProfile({ ...channel, baseUrl: "https://api.openai.com/v1" }, { id: "sora-2" }, installed).protocol).toBe("newapi");
+    expect(serviceModelProfile({ ...channel, baseUrl: "https://api.openai.com/v1" }, { id: "sora-2" }, installed).protocol).toBe("openai-video");
 });
 
 test("known model capability corrects a stale incompatible protocol but keeps a compatible one", () => {
@@ -145,8 +159,24 @@ test("connection validation rejects full endpoints and embedded credentials", ()
     }
 });
 
-test("API key is optional only when every selected protocol auth is none", () => {
-    const channel = createModelChannel({ baseUrl: "http://127.0.0.1:11434", apiKey: "", models: ["llama3"], modelProfiles: [{ model: "llama3", capability: "text", protocol: "ollama-chat", authType: "none" }] });
+test("local OpenAI-compatible services allow keyless model discovery and generation", () => {
+    for (const host of ["localhost", "127.0.0.1", "192.168.1.12", "172.31.1.1", "[::1]", "[fd01::1]", "gpu.local"]) {
+        expect(isLocalModelService(`http://${host}:11434/v1`)).toBe(true);
+    }
+    for (const host of ["apihub.agnes-ai.com", "169.254.169.254", "172.32.0.1", "[::]", "localhost.example.com"]) {
+        expect(isLocalModelService(`https://${host}/v1`)).toBe(false);
+    }
+    const channel = createModelChannel({ id: "local", baseUrl: "http://localhost:11434/v1", apiFormat: "openai", models: ["chat"], modelProfiles: [{ model: "chat", capability: "text", protocol: "chat-completion" }] });
+    expect(serviceConnectionError(channel)).toBe("");
+    expect(serviceConnectionError({ ...channel, models: [] })).toBe("");
+    expect(serviceConnectionError({ ...channel, apiFormat: "gemini" })).toContain("API Key");
+    const config = { ...defaultConfig, model: "local::chat", channels: [channel] };
+    const request = backendProviderConfig(config, "text");
+    expect(request).toMatchObject({ localChannelId: "local", apiKey: "" });
+});
+
+test("public channels require a key unless all selected protocols use no auth", () => {
+    const channel = createModelChannel({ baseUrl: "https://models.example.com", apiKey: "", models: ["llama3"], modelProfiles: [{ model: "llama3", capability: "text", protocol: "ollama-chat", authType: "none" }] });
     const ollama = { value: "ollama-chat", capability: "text", enabled: true, authType: "none" } as ModelProtocolDefinition;
     const bearer = { value: "ollama-chat", capability: "text", enabled: true, authType: "bearer" } as ModelProtocolDefinition;
     expect(serviceConnectionError(channel)).toBe("");
@@ -155,7 +185,7 @@ test("API key is optional only when every selected protocol auth is none", () =>
     expect(serviceConnectionError({ ...channel, apiKey: "" }, { requireCredential: false })).toBe("");
     expect(serviceConnectionError(createModelChannel({ baseUrl: "https://api.example.com/v1", apiKey: "" }))).toBe("请填写 API Key");
     expect(serviceConnectionError(createModelChannel({ baseUrl: "https://api.example.com/v1", apiKey: "" }), { requireCredential: false })).toBe("");
-    const mixed = createModelChannel({ baseUrl: "http://127.0.0.1:11434", apiKey: "", models: ["llama3", "gpt"], modelProfiles: [{ model: "llama3", capability: "text", protocol: "ollama-chat", authType: "none" }, { model: "gpt", capability: "text", protocol: "chat-completion" }] });
+    const mixed = createModelChannel({ baseUrl: channel.baseUrl, apiKey: "", models: ["llama3", "gpt"], modelProfiles: [{ model: "llama3", capability: "text", protocol: "ollama-chat", authType: "none" }, { model: "gpt", capability: "text", protocol: "chat-completion" }] });
     expect(serviceConnectionError(mixed, { protocols: [ollama, ...protocols] })).toBe("请填写 API Key");
     expect(modelConfigChannelStatusLabel(channel, { status: "saved", revision: 1, dirty: false, error: "" })).toBe("已保存 · 尚未测试");
 });
@@ -187,7 +217,7 @@ test("generation test uses production config including headers and waits for a f
         expect(options.config.videoSeconds).toBe("4");
         expect(options.config.vquality).toBe("720");
         const request = backendProviderConfig(options.config, "video");
-        expect(request).toMatchObject({ headers: channel.headers, model: "test-video", apiKey: "synthetic-key", interfaceType: "newapi" });
+        expect(request).toMatchObject({ headers: channel.headers, model: "test-video", apiKey: "synthetic-key", interfaceType: "openai-video" });
         return completion;
     }).then((value) => { done = true; return value; });
     await Promise.resolve();

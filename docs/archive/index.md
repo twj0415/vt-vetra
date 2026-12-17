@@ -12,7 +12,7 @@
 
 ## 模型与 PSD
 
-- [当前 302 PSD 接入](../refactor/qwen-image-layered-psd-plan.md)
+- [分层 PSD 与历史 302.AI 接入](../refactor/qwen-image-layered-psd-plan.md)
 - [当前模型服务配置](../content/docs/backend/desktop-account.mdx)
 
 ## 架构与发行

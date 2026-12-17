@@ -17,6 +17,9 @@ import { CanvasNodeType, type CanvasNodeData } from "../src/types/canvas";
 import { getNodeGenerationMode } from "../src/lib/canvas/node-registry";
 import "../src/lib/canvas/node-registry/definitions/builtin-nodes";
 import { createCanvasNode } from "../src/lib/canvas/canvas-project-domain";
+import { adoptMediaVersion, createNodeFromMediaVersion, recordReplacedMediaVersion } from "../src/lib/canvas/canvas-media-versions";
+import { canGenerateMediaInPlace } from "../src/lib/canvas/canvas-generation-layout";
+import { isCanvasImageSourceNode } from "../src/lib/canvas/canvas-image-source";
 
 const canvasNodeSource = readFileSync(resolve(import.meta.dir, "../src/components/canvas/canvas-node.tsx"), "utf8");
 
@@ -47,6 +50,42 @@ describe("canvas media node semantics", () => {
             const node = mediaNode(type, { nodeRole: "result", resultOrigin: "generated", content: `blob:${type}`, prompt: "revise the result", generationType: "generation" });
             expect(canOpenCanvasNodePromptPanel(node)).toBe(true);
             expect(getNodeGenerationMode(node)).toBe(type === CanvasNodeType.Image ? "image" : type === CanvasNodeType.Video ? "video" : "audio");
+        }
+    });
+
+    test("switching and extracting versions follow the selected media's origin", () => {
+        for (const type of [CanvasNodeType.Image, CanvasNodeType.Video, CanvasNodeType.Audio] as const) {
+            const generated = mediaNode(type, mediaResultMetadata("generated", { content: "generated", prompt: "original" }));
+            const replaced = recordReplacedMediaVersion(generated, mediaNode(type, mediaResultMetadata("upload", { content: "upload", prompt: "draft" })));
+            const [first, second] = replaced.metadata!.mediaVersions!;
+            const restored = adoptMediaVersion(replaced, first.id)!;
+            expect(restored.metadata?.resultOrigin).toBe("generated");
+            expect(restored.metadata?.prompt).toBe("draft");
+            expect(canOpenCanvasNodePromptPanel(restored)).toBe(true);
+            expect(isCanvasImageSourceNode(restored)).toBe(false);
+            expect(canGenerateMediaInPlace(restored, type)).toBe(true);
+            expect(canOpenCanvasNodePromptPanel(createNodeFromMediaVersion(replaced, first.id))).toBe(true);
+
+            const uploaded = adoptMediaVersion(restored, second.id)!;
+            expect(uploaded.metadata?.resultOrigin).toBe("upload");
+            expect(canOpenCanvasNodePromptPanel(uploaded)).toBe(false);
+            expect(canOpenCanvasNodePromptPanel(createNodeFromMediaVersion(restored, second.id))).toBe(false);
+        }
+    });
+
+    test("a saved video with a stale upload label recovers only from matching media", () => {
+        const video = mediaNode(CanvasNodeType.Video, mediaResultMetadata("upload", {
+            storageKey: "clip", composerContent: "move", currentMediaVersionId: "v3",
+            mediaVersions: [
+                { id: "v3", number: 3, createdAt: "", source: "generate", media: { storageKey: "clip" } },
+                { id: "v4", number: 4, createdAt: "", source: "upload", media: { storageKey: "replacement" } },
+            ],
+        }));
+        expect(canOpenCanvasNodePromptPanel(video)).toBe(true);
+        expect(normalizeCanvasMediaNodeSemantics(video).metadata?.resultOrigin).toBe("generated");
+        expect(video.metadata?.resultOrigin).toBe("upload");
+        for (const storageKey of ["replacement", "unrelated"]) {
+            expect(canOpenCanvasNodePromptPanel({ ...video, metadata: { ...video.metadata, storageKey } })).toBe(false);
         }
     });
 

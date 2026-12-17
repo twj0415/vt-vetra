@@ -14,7 +14,7 @@ import { useUserStore } from "@/stores/use-user-store";
 export function WorkspaceBootstrapHydrator({ children }: { children: ReactNode }) {
     const hydrated = useUserStore((state) => state.hydrated);
     const modelConfigReady = useRef(false);
-    const initialization = useRef<Promise<void> | null>(null);
+    const initialization = useRef<{ store: typeof useConfigStore; hydrate: typeof hydrateModelConfig; pending: Promise<void> } | null>(null);
     const [restoreStatus, setRestoreStatus] = useState<"loading" | "ready" | "error">("loading");
 
     useEffect(() => {
@@ -24,15 +24,24 @@ export function WorkspaceBootstrapHydrator({ children }: { children: ReactNode }
             const timeout = new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error("本地工作区启动超时")), 15_000));
             return Promise.race([bootstrap, timeout]);
         };
-        // StrictMode replays effects while retaining refs. Reuse the restore so
-        // a late browser-cache hydration cannot overwrite restored credentials.
-        initialization.current ??= initializeWorkspaceState({
-            loadWorkspace,
-            createLocalWorkspace: createLocalWorkspacePayload,
-            applySession: applyUserSession,
-            restoreModelConfig: hydrateLocalModelConfig,
-        });
-        void initialization.current
+        // Fast Refresh can replace the store or repository while retaining refs.
+        // StrictMode replays with the same pair must share a single restore.
+        if (initialization.current?.store !== useConfigStore || initialization.current.hydrate !== hydrateModelConfig) {
+            const sessionReady = modelConfigReady.current;
+            modelConfigReady.current = false;
+            setRestoreStatus("loading");
+            initialization.current = {
+                store: useConfigStore,
+                hydrate: hydrateModelConfig,
+                pending: sessionReady ? hydrateLocalModelConfig() : initializeWorkspaceState({
+                    loadWorkspace,
+                    createLocalWorkspace: createLocalWorkspacePayload,
+                    applySession: applyUserSession,
+                    restoreModelConfig: hydrateLocalModelConfig,
+                }),
+            };
+        }
+        void initialization.current.pending
             .then(() => {
                 if (cancelled) return;
                 modelConfigReady.current = true;
@@ -51,7 +60,7 @@ export function WorkspaceBootstrapHydrator({ children }: { children: ReactNode }
         return () => {
             cancelled = true;
         };
-    }, []);
+    }, [useConfigStore, hydrateModelConfig]);
 
     useEffect(() => {
         let ready = false;
@@ -90,7 +99,7 @@ export function WorkspaceBootstrapHydrator({ children }: { children: ReactNode }
             window.removeEventListener("pagehide", flush);
             void flushModelConfig();
         };
-    }, []);
+    }, [useConfigStore, hydrateModelConfig]);
 
     if (restoreStatus === "error") return <WorkspaceErrorState title="工作区暂时无法加载" description="作品或模型配置未能完成读取。原有配置不会被覆盖，请重新加载后再试。" onRetry={() => window.location.reload()} />;
     return hydrated && restoreStatus === "ready" ? children : <FullScreenLoader label="正在准备本地工作区" detail="加载作品、画布与模型配置" />;

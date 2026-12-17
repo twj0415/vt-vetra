@@ -64,29 +64,6 @@ func TestProtocolSeedreamPluginMapsCanvasRatioNotHostPixels(t *testing.T) {
 	}
 }
 
-func TestProtocolQwenImagePluginMapsCanvasRatio(t *testing.T) {
-	adapter := officialSourceProviderAdapter(t, "dashscope-qwen-image", "dashscope-qwen-image")
-	profile := DefaultImageCapabilityConfig("dashscope-qwen-image", "qwen-image-3.0-pro")
-	request := protocolRequestFromInput(canvasGenerationInput{
-		Mode:            "image",
-		Prompt:          "a landscape",
-		Config:          providerConfig{Model: "qwen-image-3.0-pro", InterfaceType: "dashscope-qwen-image", Size: "16:9"},
-		ImageCapability: profile,
-	})
-	if request.AspectRatio != "16:9" {
-		t.Fatalf("AspectRatio = %q, want 16:9", request.AspectRatio)
-	}
-	spec, err := adapter.BuildCreate(context.Background(), protocol.RequestContext{Request: request})
-	if err != nil {
-		t.Fatal(err)
-	}
-	body := marshalProtocolBody(t, spec.Body)
-	parameters, _ := body["parameters"].(map[string]any)
-	if parameters["size"] != "1536*864" {
-		t.Fatalf("qwen size = %#v, want 1536*864", parameters["size"])
-	}
-}
-
 func TestProtocolGeminiImageKeepsAspectRatio(t *testing.T) {
 	adapter := officialSourceProviderAdapter(t, "google-gemini-image", "gemini-image")
 	profile := DefaultImageCapabilityConfig("gemini-image", "gemini-3-pro-image-preview")
@@ -157,31 +134,6 @@ func TestProtocolOpenAIImagesPluginPayloadUsesPixelSize(t *testing.T) {
 	}
 	if spec.Path != "/v1/images/generations" {
 		t.Fatalf("path = %q", spec.Path)
-	}
-}
-
-func TestProtocolGrokImagesPluginPayloadKeepsAspectRatio(t *testing.T) {
-	adapter := officialSourceProviderAdapter(t, "xai-grok-images", "grok-image")
-	profile := DefaultImageCapabilityConfig("grok-image", "grok-imagine-image")
-	request := protocolRequestFromInput(canvasGenerationInput{
-		Mode:            "image",
-		Prompt:          "a landscape",
-		Config:          providerConfig{Model: "grok-imagine-image", InterfaceType: "grok-image", Size: "16:9", Quality: "2k"},
-		ImageCapability: profile,
-	})
-	spec, err := adapter.BuildCreate(context.Background(), protocol.RequestContext{Request: request})
-	if err != nil {
-		t.Fatal(err)
-	}
-	body := marshalProtocolBody(t, spec.Body)
-	if body["aspect_ratio"] != "16:9" {
-		t.Fatalf("grok-image aspect_ratio = %#v, want 16:9", body["aspect_ratio"])
-	}
-	if _, exists := body["size"]; exists {
-		t.Fatalf("grok-image must omit size: %#v", body)
-	}
-	if body["resolution"] != "2k" {
-		t.Fatalf("grok-image resolution = %#v, want 2k", body["resolution"])
 	}
 }
 

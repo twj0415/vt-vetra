@@ -14,6 +14,8 @@ func TestVideoPromptDefaultsUseEndpointContracts(t *testing.T) {
 		chars, units   int
 	}{
 		{"full-video", "sd-native-full-2.5", 4000, 0},
+		{"openai-video", "sora-2", 32000, 0},
+		{"newapi", "sora-2-pro", 32000, 0},
 		{"openai-videos", "sora-2-pro", 32000, 0},
 		{"newapi", "custom-sora-2-pro", 0, 0},
 		{"minimax-video", "MiniMax-H3", 7000, 0},

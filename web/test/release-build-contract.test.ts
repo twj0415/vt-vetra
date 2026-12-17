@@ -39,7 +39,7 @@ describe("desktop release build contract", () => {
         expect(script).toContain("buildinfo.BuildTime=$buildTime");
         expect(script).toContain("-trimpath");
         expect(script).toContain("'plugin-packages'");
-        expect(script).toContain("resolve-official-plugin-archives.ps1");
+        expect(script).toContain("package-official-plugins-windows.ps1");
     });
 
     test("publishes installer and portable desktop assets to GitHub releases", () => {

@@ -313,6 +313,82 @@ test("助手标题可以搜索和切换历史对话，保留输入草稿", async
     } finally { await page.close(); }
 }, 15000);
 
+test("画布助手回到底部按钮随执行状态切换，并继续跟随新回复", async () => {
+    const page = await browser.newPage({ viewport: { width: 760, height: 660 }, reducedMotion: "reduce" });
+    page.setDefaultTimeout(6000);
+    const paragraphs = (label: string) => Array.from({ length: 24 }, (_, index) => `${label} ${index + 1}`).join("\n\n");
+    const active = {
+        turnId: "live", userText: "整理分镜", reply: paragraphs("初始片段"), status: "running",
+        selectedNodeIds: [], attachments: [], createdAt: new Date().toISOString(),
+    };
+    let completed = false;
+    await page.route("**/assistant/history?*", route => route.fulfill({ json: { code: 0, data: {
+        sessionId: "s1", active: completed ? null : active,
+        turns: completed ? [{ ...active, toolCalls: [], proposals: [], completedAt: new Date().toISOString() }] : [],
+    } } }));
+    await page.goto(server.url.toString());
+    await page.addStyleTag({ content: await productCss() });
+    await page.evaluate(() => document.body.classList.add("app-user-workspace"));
+
+    const log = page.getByRole("region", { name: "对话记录" });
+    const button = page.getByRole("button", { name: "回到底部" });
+    const dots = button.locator(".assistant-transcript-jump-dots > i");
+    const waitAtBottom = () => page.waitForFunction(() => {
+        const log = document.querySelector(".canvas-assistant-log");
+        return log && log.scrollHeight > log.clientHeight && log.scrollHeight - log.clientHeight - log.scrollTop <= 1;
+    });
+    await page.getByText("初始片段 24", { exact: true }).waitFor();
+    await waitAtBottom();
+    await button.waitFor({ state: "hidden" });
+
+    await log.evaluate(node => { node.scrollTop = 0; });
+    await dots.first().waitFor();
+    expect(await dots.first().evaluate(dot => getComputedStyle(dot).animationName)).toBe("none");
+    expect((await button.innerText()).trim()).toBe("");
+    await button.click();
+    await waitAtBottom();
+    await button.waitFor({ state: "hidden" });
+
+    await page.evaluate(() => (window as any).assistantInputFixture.theme("dark"));
+    await page.getByRole("button", { name: "浮动画布助手" }).click();
+    await page.locator(".canvas-assistant-sidebar.is-floating[data-canvas-theme='dark']").waitFor();
+    await waitAtBottom();
+    await log.evaluate(node => { node.scrollTop = 0; });
+    await dots.first().waitFor();
+    const buttonBox = (await button.boundingBox())!;
+    const composerBox = (await page.locator(".canvas-assistant-composer").boundingBox())!;
+    expect(buttonBox.y + buttonBox.height).toBeLessThanOrEqual(composerBox.y);
+    expect(Math.abs(buttonBox.x + buttonBox.width / 2 - composerBox.x - composerBox.width / 2)).toBeLessThan(2);
+
+    active.reply += `\n\n${paragraphs("回看时到达的片段")}`;
+    await page.getByText("回看时到达的片段 24", { exact: true }).waitFor();
+    expect(await log.evaluate(node => node.scrollTop)).toBe(0);
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.waitForFunction(() => {
+        const dot = document.querySelector(".assistant-transcript-jump-dots > i");
+        return dot && getComputedStyle(dot).animationName === "assistant-transcript-dot-pulse";
+    });
+    await button.press("Enter");
+    await waitAtBottom();
+    await button.waitFor({ state: "hidden" });
+    expect(await log.evaluate(node => node === document.activeElement)).toBe(true);
+
+    active.reply += `\n\n${paragraphs("恢复跟随后到达的片段")}`;
+    await page.getByText("恢复跟随后到达的片段 24", { exact: true }).waitFor();
+    await waitAtBottom();
+    await button.waitFor({ state: "hidden" });
+
+    await log.evaluate(node => { node.scrollTop = 0; });
+    await dots.first().waitFor();
+    completed = true;
+    await button.locator("svg").waitFor();
+    expect(await dots.count()).toBe(0);
+    expect(await log.evaluate(node => node.scrollTop)).toBe(0);
+    await button.click();
+    await waitAtBottom();
+    await button.waitFor({ state: "hidden" });
+}, 20000);
+
 test("canvas sidebar keeps the draft when the model lacks credentials", async () => {
     const page = await browser.newPage();
     page.setDefaultTimeout(7000);

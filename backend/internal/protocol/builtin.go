@@ -181,8 +181,8 @@ func claudeAdapter() Adapter {
 }
 
 func openAIVideosAdapter() Adapter {
-	info := metadata("newapi", "OpenAI Videos", "OpenAI compatible", CapabilityVideo, "POST /v1/videos", "GET /v1/videos/{task_id}", "multipart/form-data")
-	info.LegacyAliases = []string{"openai-video", "openai-videos"}
+	info := metadata("openai-video", "OpenAI Videos", "OpenAI compatible", CapabilityVideo, "POST /v1/videos", "GET /v1/videos/{task_id}", "multipart/form-data")
+	info.LegacyAliases = []string{"newapi", "openai-videos"}
 	info.Parameters = openAIVideoParams()
 	return videoAdapter(info, func(r GenerationRequest) (RequestSpec, error) {
 		body := map[string]any{"model": r.Model, "prompt": r.Prompt}
@@ -297,7 +297,7 @@ func xAIVideosAdapter() Adapter {
 }
 
 func arkVideosAdapter() Adapter {
-	info := metadata("volcengine-ark-video", "火山方舟视频", "Volcengine Ark", CapabilityVideo, "POST /api/v3/contents/generations/tasks", "GET /api/v3/contents/generations/tasks/{task_id}", "application/json")
+	info := metadata("volcengine-ark-video", "火山方舟 · Seedance", "Volcengine Ark", CapabilityVideo, "POST /api/v3/contents/generations/tasks", "GET /api/v3/contents/generations/tasks/{task_id}", "application/json")
 	info.Parameters = videoParams()
 	return videoAdapter(info, func(r GenerationRequest) (RequestSpec, error) {
 		if len(r.Images) > 9 || len(r.Videos) > 3 || len(r.Audios) > 3 {

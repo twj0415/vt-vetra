@@ -128,7 +128,7 @@ function SettingsContent() {
             children: <div className="settings-pane settings-models-pane">
                 <div className="settings-card-stack">
                     <section className="settings-section settings-card settings-models-card" aria-label="模型渠道配置">
-                        <ChannelSettingsPane requestedChannelId={requestedChannelId} />
+                        <ChannelSettingsPane requestedChannelId={requestedChannelId} onOpenModels={() => selectSettingsTab("basic")} />
                     </section>
                 </div>
             </div>,

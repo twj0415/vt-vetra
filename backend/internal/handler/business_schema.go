@@ -3,6 +3,7 @@ package handler
 import (
 	"fmt"
 	yaml "github.com/goccy/go-yaml"
+	"infinite-canvas/backend/internal/project"
 	"infinite-canvas/backend/internal/task"
 	"reflect"
 	"strings"
@@ -99,6 +100,9 @@ func enrichBusinessSchemas(catalog *BusinessCatalog) {
 		content, _ := request["content"].(map[string]any)
 		jsonBody, _ := content["application/json"].(map[string]any)
 		if schema, ok := jsonBody["schema"]; ok {
+			if request["required"] == true {
+				t.require("body")
+			}
 			properties, _ := t.Params["properties"].(map[string]any)
 			properties["body"] = resolve(schema, 0)
 		}
@@ -108,6 +112,9 @@ func enrichBusinessSchemas(catalog *BusinessCatalog) {
 		enrichBusinessQueries(t)
 		var request any
 		switch t.Method + " " + t.Path {
+		case "POST /projects":
+			request = project.CreateProjectRequest{}
+			t.require("body")
 		case "POST /tasks":
 			request = task.CreateRequest{}
 		case "POST /timeline/renders":
@@ -129,7 +136,19 @@ func enrichBusinessSchemas(catalog *BusinessCatalog) {
 		}
 		if request != nil {
 			properties, _ := t.Params["properties"].(map[string]any)
-			properties["body"] = businessGoSchema(reflect.TypeOf(request), 0)
+			body := businessGoSchema(reflect.TypeOf(request), 0)
+			fields := body["properties"].(map[string]any)
+			switch request.(type) {
+			case project.CreateProjectRequest:
+				body["required"] = []string{"name"}
+			case task.CreateRequest:
+				body["required"] = []string{"type", "prompt"}
+				fields["type"] = map[string]any{"type": "string", "pattern": "^(text|canvas_(text|image|video|audio)|video_.+)$", "description": "画布任务使用 canvas_text、canvas_image、canvas_video 或 canvas_audio。"}
+				fields["prompt"] = map[string]any{"type": "string", "minLength": 1}
+				fields["projectId"] = map[string]any{"type": "string", "description": "画布任务填写画布 ID。"}
+				fields["input"] = map[string]any{"type": "object", "description": "模型输入参数，工具会将 operationId 写入 metadata.clientOperationId。"}
+			}
+			properties["body"] = body
 		}
 	}
 }

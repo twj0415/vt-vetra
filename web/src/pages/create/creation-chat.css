@@ -1,4 +1,4 @@
-.creation-chat { --creation-media-signal: var(--creation-mode-image); --creation-media-max-width: 176px; --creation-media-max-height: 176px; --creation-content-width: 960px; position: relative; display: flex; flex-direction: column; height: 100%; min-width: 0; min-height: 0; color: var(--user-ink); background: var(--user-page-bg); }
+.creation-chat { --creation-media-signal: var(--creation-mode-image); --creation-media-max-width: 176px; --creation-media-max-height: 176px; --creation-content-width: 960px; --assistant-transcript-jump-size: var(--space-10); position: relative; display: flex; flex-direction: column; height: 100%; min-width: 0; min-height: 0; color: var(--user-ink); background: var(--user-page-bg); }
 .creation-file-drop { position: absolute; inset: 0; z-index: var(--z-toolbar); display: grid; place-items: center; overflow: auto; padding: var(--space-6); border: 2px dashed var(--control-focus-ring); border-radius: var(--radius-xl); color: var(--foreground); background: var(--background); pointer-events: none; }
 .creation-file-drop-content { display: flex; flex-direction: column; align-items: center; width: 100%; max-width: 560px; gap: var(--space-3); padding-block: var(--space-6); text-align: center; }
 .creation-file-drop-icon { display: grid; place-items: center; width: 88px; height: 88px; margin-bottom: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-xl); color: var(--control-focus-ring); background: var(--muted); }
@@ -71,8 +71,8 @@
     .creation-chat:not(.is-home) .creation-chat-input .assistant-status-banner + .creation-composer-header .creation-mode-tabs { margin-bottom: 0; transform: none; z-index: 2; transition: none; }
 }
 @media (hover: hover) and (max-width: 760px) {
-    /* 窄窗口里居中的"回到最新"会和左侧升起的标签相撞，抬到标签上方。 */
-    .creation-chat:not(.is-home) .creation-chat-jump { bottom: calc(100% + 38px); }
+    /* 窄窗口保留升起的模式标签所需空间。 */
+    .creation-chat:not(.is-home) { --assistant-transcript-jump-offset: var(--space-10); }
 }
 /* 点击切换模式后，面板里随模式变化的内容（提示文字、模型和参数控件）淡入；悬停预览不触发。
    data-moved 在第一次切换后才出现，页面初次渲染不播放。参考 / 技能不随模式变化，不参与。 */
@@ -129,11 +129,10 @@
 .creation-chat-header h1 { overflow: hidden; margin: 0; font-size: var(--fs-heading); font-weight: 500; letter-spacing: -0.01em; line-height: 22px; text-overflow: ellipsis; white-space: nowrap; }
 .creation-chat-header nav { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 .creation-chat-header nav > .ant-btn { box-shadow: none; }
-.creation-chat-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable both-edges; }
+.creation-chat-scroll { scrollbar-gutter: stable both-edges; }
 .creation-chat-thread { width: 100%; max-width: var(--creation-content-width); margin: 0 auto; padding: var(--space-10) var(--space-6) var(--space-6); }
 /* 首页编辑区净宽 880px，两侧各留 24px。 */
 .creation-chat.is-home { --creation-content-width: 928px; overflow-y: auto; overscroll-behavior: contain; }
-.creation-chat.is-home .creation-chat-scroll { flex: none; overflow: visible; scrollbar-gutter: auto; }
 .creation-chat.is-home .creation-chat-thread { padding-top: clamp(36px, 11dvh, 112px); padding-bottom: var(--space-6); }
 .creation-chat-welcome { text-align: center; }
 .creation-chat-welcome h2 { margin: 0; font-size: clamp(18px, 1.5vw, 20px); font-weight: 500; line-height: 1.4; text-wrap: balance; }
@@ -306,9 +305,6 @@
 /* 输入框内的附件卡片：去掉边框，靠浅底与面板区分，避免框中套框。 */
 .creation-chat .canvas-assistant-composer-chat .assistant-attachment-compact { border: 0; border-radius: var(--r-md); background: var(--user-surface-muted); }
 .creation-chat .canvas-assistant-composer-chat .assistant-attachment-thumbnail { border-radius: 6px; background: var(--user-surface-hover); }
-/* 回到最新：浮在输入框上方的小胶囊，与底栏同一语言。 */
-.creation-chat .creation-chat-jump.ant-btn { height: 30px; padding-inline: var(--space-3); border: 0; border-radius: var(--r-full); color: var(--user-ink); background: var(--user-surface-raised); font-size: 12px; font-weight: 500; box-shadow: var(--elevation-card-hover); }
-.creation-chat .creation-chat-jump.ant-btn:hover { color: var(--user-ink); background: var(--user-surface-hover); }
 /* 提示条：浅底圆角条，操作按钮退成文字按钮。 */
 .creation-chat-thread > .creation-chat-notice { margin-bottom: var(--space-2); padding: var(--space-2) var(--space-3); border-radius: var(--r-md); color: var(--user-ink-muted); background: var(--user-surface-muted); }
 .creation-chat-notice > .ant-btn { height: 28px; padding-inline: var(--space-2); border: 0; border-radius: 6px; color: var(--user-ink); background: transparent; box-shadow: none; font-size: 12px; font-weight: 500; }
@@ -339,7 +335,6 @@
     .creation-chat .creation-parameter-short { display: inline; }
     .creation-chat .creation-parameter-trigger > svg:first-child { flex: none; }
 }
-.creation-chat-jump { position: absolute; bottom: calc(100% + 6px); left: 50%; transform: translateX(-50%); border-radius: var(--radius-lg); }
 .creation-chat-hint { color: var(--muted-foreground); font-size: var(--fs-caption); }
 /* 图片 / 视频模式下只回复了文字的消息：说明没有生成，并给出“仍然生成”。 */
 .creation-chat-not-generated { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); margin-top: var(--space-2); }
@@ -396,6 +391,7 @@
 .creation-input-attachments .assistant-attachment-file:has(.creation-attachment-retry) .assistant-attachment-name { padding-right: var(--space-10); }
 .creation-chat-history-drawer .creation-chat-history-scroll { overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
 .creation-chat-history { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: var(--space-3); }
+.creation-chat-history > .collection-search.ant-input-affix-wrapper { width: 100%; }
 /* 顶部两个范围页签：未归档与已归档各一个列表，删除只在已归档里提供。轨道和选中块沿用分段控件的表面 token。 */
 .creation-chat-history-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-half); padding: var(--space-half); border-radius: var(--radius-lg); background: var(--color-surface-tertiary); }
 .creation-chat-history-tabs > button { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-1-half); min-height: 30px; padding: 0 var(--space-2); border: 0; border-radius: var(--radius-md); background: transparent; color: var(--muted-foreground); font-size: var(--fs-caption); font-weight: 500; cursor: pointer; transition: background-color var(--motion-state) ease, color var(--motion-state) ease; }
@@ -442,14 +438,12 @@
     }
 }
 .creation-chat-history:has(.creation-chat-history-empty),
-.creation-chat-history-panel:has(.creation-chat-history-empty),
-.creation-chat-history-group:has(> .creation-chat-history-empty) {
+.creation-chat-history-panel:has(.creation-chat-history-empty) {
     display: flex;
     flex-direction: column;
 }
 .creation-chat-history:has(.creation-chat-history-empty) { min-height: 100%; }
 .creation-chat-history-panel:has(.creation-chat-history-empty),
-.creation-chat-history-group:has(> .creation-chat-history-empty),
 .creation-chat-history-empty { flex: 1 0 auto; }
 .creation-chat-history-empty {
     display: grid;

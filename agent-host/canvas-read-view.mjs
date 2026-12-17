@@ -134,12 +134,20 @@ export function canvasReadView(data, request = {}) {
     if (!selected) throw Error('canvas_read_node_missing');
     const parts = request.fieldPath === undefined || request.fieldPath === '' ? [] : request.fieldPath.split('/').slice(1).map(p => p.replace(/~1/g, '/').replace(/~0/g, '~'));
     if (request.fieldPath && !request.fieldPath.startsWith('/')) throw Error('invalid_canvas_field_path');
+    const optionalError = request.nodeId && request.fieldPath === '/metadata/errorDetails';
     for (const part of parts) {
+      if (optionalError && !Object.hasOwn(selected ?? {}, part)) {
+        selected = null;
+        break;
+      }
       if (!selected || typeof selected !== 'object' || !Object.hasOwn(selected, part)) throw Error('canvas_read_field_missing');
       selected = selected[part];
     }
     let value, pagination;
-    if (typeof selected === 'string') {
+    if (optionalError && selected == null) {
+      value = null;
+      pagination = { recordsComplete: true, note: '节点暂无错误详情' };
+    } else if (typeof selected === 'string') {
       const offset = request.textOffset ?? 0;
       value = selected.slice(offset, offset + (request.textLength ?? MAX_TEXT));
       while (bytes(value) > 30000) value = value.slice(0, Math.floor(value.length * 0.8));

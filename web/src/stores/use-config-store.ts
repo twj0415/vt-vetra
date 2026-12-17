@@ -4,6 +4,7 @@ import { createJSONStorage, persist } from "zustand/middleware";
 import { nanoid } from "nanoid";
 
 import { scopedLocalStorage } from "@/lib/user-scope";
+import { isLocalModelService } from "@/lib/local-model-service";
 import { DEFAULT_SKILL_LOADING_MODE, DEFAULT_THINKING_LEVEL, isSkillLoadingMode, isThinkingLevel, type SkillLoadingMode, type ThinkingLevel } from "@/constants/assistant";
 import { seedreamLayerDecompositionSupported, seedreamProtocolFamily } from "@/lib/seedream-image";
 import { defaultProtocolForCapability, defaultProtocolForModel, inferProtocolCapabilityFromModel, modelProtocolCapability, normalizeModelProtocol, usesOpenAICompatibleProtocolDefault, type ModelProtocol } from "@/lib/model-protocols";
@@ -678,7 +679,8 @@ export function configuredModelMatchesCapability(config: AiConfig, model: string
 
 
 
-export function channelHasGenerationCredential(channel: Pick<ModelChannel, "apiKey" | "modelProfiles">, model = "") {
+export function channelHasGenerationCredential(channel: Pick<ModelChannel, "apiKey" | "modelProfiles" | "baseUrl" | "apiFormat">, model = "") {
+    if (channel.apiFormat === "openai" && isLocalModelService(channel.baseUrl)) return true;
     if (model && channel.modelProfiles?.some((item) => item.model === modelOptionName(model) && item.authType === "none")) return true;
     return Boolean(channel.apiKey?.trim());
 }
@@ -1039,6 +1041,7 @@ export function resolveModelRequestConfig(config: AiConfig, value: string) {
         apiFormat: interfaceType ? (interfaceType === "gemini-veo" || interfaceType === "gemini-image" || interfaceType === "gemini-generate-content" ? ("gemini" as const) : interfaceType === "claude-api" ? ("claude" as const) : ("openai" as const)) : channel.apiFormat,
         interfaceType,
         channelId: channel.scope === "system" ? channel.id : "",
+        localChannelId: channel.scope === "system" ? undefined : channel.id,
         credentialRef: channel.credentialRef,
     };
 }
@@ -1092,7 +1095,7 @@ export function defaultBaseUrlForChannelInterface(interfaceType?: ChannelInterfa
     if (interfaceType === "volcengine-ark-image" || interfaceType === "volcengine-ark-video") return "https://ark.cn-beijing.volces.com/api/v3";
     if (interfaceType === "volcengine-jimeng-image" || interfaceType === "volcengine-jimeng-video") return "https://visual.volcengineapi.com";
     if (interfaceType === "minimax-video") return "https://api.minimaxi.com";
-    if (interfaceType === "grok-image" || interfaceType === "newapi" || interfaceType === "newapi-channel-1" || interfaceType === "newapi-channel-2" || interfaceType === "xai-video") return "";
+    if (interfaceType === "grok-image" || normalizeModelProtocol(interfaceType) === "openai-video" || interfaceType === "newapi-channel-1" || interfaceType === "newapi-channel-2" || interfaceType === "xai-video") return "";
     return OPENAI_BASE_URL;
 }
 

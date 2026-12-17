@@ -369,7 +369,7 @@ describe('内置助手节点更新投影', () => {
 });
 
 
-test('media discovery descriptions reach actual model-facing bridge tools without changing modes', async () => {
+test('media discovery exposes only modes the current connection can consume', async () => {
   // TestHostPolicyContract checks this fixture against the actual Go registry.
   const descriptors = JSON.parse(readFileSync(new URL('./operation-descriptors.fixture.json', import.meta.url), 'utf8'));
   const ops = descriptors.filter(op => ['media.overview', 'media.inspect', 'media.check'].includes(op.id));
@@ -381,7 +381,19 @@ test('media discovery descriptions reach actual model-facing bridge tools withou
   });
   const port = await listen(server);
   try {
-    const bridge = createOperationBridge({ opsUrl: `http://127.0.0.1:${port}`, hostToken: 'test-only', turnBudgetContext: new AsyncLocalStorage() });
+    const options = { opsUrl: `http://127.0.0.1:${port}`, hostToken: 'test-only', turnBudgetContext: new AsyncLocalStorage() };
+    const restricted = createOperationBridge({ ...options, mediaModel: { api: 'openai-completions', modelId: 'deepseek-v4.1-flash' } });
+    await restricted.loadDescriptors();
+    const log = [];
+    const limited = restricted.buildTools('canvas', log, { aborted: false }, newTurnAccumulator(), 'session');
+    for (const tool of limited) expect(tool.parameters.properties.mode.enum).toEqual(['frames']);
+    const inspect = limited.find(tool => tool.name === 'media_inspect');
+    expect(inspect.description).toContain('无法听取音频');
+    expect(inspect.parameters.required).toContain('expectedVersion');
+    expect(inspect.parameters.properties.imageCrop).toEqual(params.properties.imageCrop);
+    await expect(inspect.execute('audio', { mode: 'audio', expectedVersion: 'v1' })).rejects.toThrow('media_input_unsupported');
+    expect(log[0].errorReason).toBe('media_input_unsupported');
+    const bridge = createOperationBridge({ ...options, mediaModel: { api: 'openai-completions', modelId: 'gemini-test' } });
     await bridge.loadDescriptors();
     const tools = bridge.buildTools('canvas', [], { aborted: false }, newTurnAccumulator(), 'session');
     expect(new Set(tools.map(tool => tool.description)).size).toBe(3);

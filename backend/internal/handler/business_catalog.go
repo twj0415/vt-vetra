@@ -4,6 +4,7 @@ import (
 	"context"
 	"infinite-canvas/backend/internal/app"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 
@@ -68,12 +69,31 @@ func NewBusinessCatalog(routes gin.RoutesInfo) *BusinessCatalog {
 			properties["file"] = map[string]any{"type": "object", "properties": map[string]any{"name": map[string]any{"type": "string"}, "mimeType": map[string]any{"type": "string"}, "data": map[string]any{"type": "string", "description": "Base64 file bytes"}}, "required": []string{"name", "data"}, "additionalProperties": false}
 		}
 		id := "business_" + strings.ToLower(route.Method) + "_" + strings.NewReplacer("/", "_", ":", "", "-", "_").Replace(strings.TrimPrefix(p, "/"))
-		c.Tools = append(c.Tools, BusinessTool{ID: id, Summary: route.Method + " " + p, Method: route.Method, Path: p, ReadOnly: readOnly, Params: map[string]any{"type": "object", "properties": properties, "additionalProperties": false}})
+		params := map[string]any{"type": "object", "properties": properties, "additionalProperties": false}
+		if len(required) > 0 {
+			params["required"] = []string{"path"}
+		}
+		c.Tools = append(c.Tools, BusinessTool{ID: id, Summary: route.Method + " " + p, Method: route.Method, Path: p, ReadOnly: readOnly, Params: params})
 	}
 	sort.Slice(c.Tools, func(i, j int) bool { return c.Tools[i].ID < c.Tools[j].ID })
 	enrichBusinessSchemas(c)
 	for i := range c.Tools {
 		t := &c.Tools[i]
+		properties := t.Params["properties"].(map[string]any)
+		query := properties["query"].(map[string]any)
+		if required, _ := query["required"].([]string); len(required) > 0 {
+			t.require("query")
+		}
+		switch t.Method + " " + t.Path {
+		case "POST /tasks", "POST /timeline/renders", "POST /timeline/transcriptions":
+			properties["operationId"] = map[string]any{
+				"type": "string", "pattern": "^[A-Za-z0-9:_-]{8,128}$",
+				"description": "本次提交的唯一编号。重试复用原值，结果未知时先按此编号查询原任务。",
+			}
+			t.require("body", "operationId")
+		case "POST /resources", "POST /resources/uploads":
+			properties["operationId"] = map[string]any{"type": "string", "minLength": 1, "description": "上传去重编号，同一次上传重试时复用。"}
+		}
 		if t.Method == "POST" && (t.Path == "/tasks" || t.Path == "/tasks/:id/retry" || t.Path == "/creation-runs/:id/execute") {
 			t.SubmitsGeneration = true
 			t.Cost = "selected-channel"
@@ -81,6 +101,16 @@ func NewBusinessCatalog(routes gin.RoutesInfo) *BusinessCatalog {
 		}
 	}
 	return c
+}
+
+func (t *BusinessTool) require(names ...string) {
+	required, _ := t.Params["required"].([]string)
+	for _, name := range names {
+		if !slices.Contains(required, name) {
+			required = append(required, name)
+		}
+	}
+	t.Params["required"] = required
 }
 
 func (c *BusinessCatalog) Match(method, p string) (BusinessTool, bool) {

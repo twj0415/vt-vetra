@@ -22,12 +22,13 @@ export function ModelProtocolBrowser({
             label: protocol.label,
             subtitle: protocol.create,
             vendor: protocol.vendor,
+            sourceLabel: protocol.sourceLabel,
             searchText: protocol.value,
             details: [
                 { label: "请求", value: <code>{protocol.create}</code> },
                 { label: "请求体", value: protocol.contentType },
                 { label: "响应", value: protocol.poll ? "异步轮询" : "同步响应" },
-                { label: "来源", value: protocol.media },
+                { label: "来源", value: protocol.sourceLabel || protocol.media },
             ],
         }));
 

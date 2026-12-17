@@ -141,7 +141,7 @@ function inspectIsoBmff(bytes: Uint8Array) {
     return { hasFtyp, mdatPayload, tracks };
 }
 
-function hasIsoBmffTrack(bytes: Uint8Array, handler: "vide" | "soun") {
+export function hasIsoBmffTrack(bytes: Uint8Array, handler: "vide" | "soun") {
     const first = readIsoBox(bytes, 0, bytes.byteLength);
     if (!first || first.type !== "ftyp") return false;
     const info = inspectIsoBmff(bytes);

@@ -58,6 +58,15 @@ setActiveUserScope("canvas-window-a");
 const query = new URLSearchParams(location.search);
 useCanvasThemeStore.getState().setTheme(query.has("light") ? "light" : "dark");
 const noop = () => {};
+const keyboardDefaults = {
+    selectedConnectionId: null, setSelectedConnectionId: noop, setContextMenu: noop,
+    setShortcutRequestNonce: noop, setInfoNodeId: noop, setCropNodeId: noop, setMaskEditNodeId: noop, setAnnotationNodeId: noop,
+    saveCanvasProject: noop, zoomToActualSize: noop, fitCanvasContent: noop, fitCanvasSelection: noop, undoCanvas: noop, redoCanvas: noop,
+    cancelSelectionBox: noop, copySelectedNodes: noop, pasteCopiedNodes: () => false, restoreCopiedNodesFromText: () => false,
+    shouldPreferCopiedNodes: () => false, pasteSystemClipboard: () => false, deleteNodes: noop, deleteConnection: noop,
+    deselectCanvas: noop, zoomCanvasIn: noop, zoomCanvasOut: noop, autoArrangeCanvasNodes: noop, focusMode: false,
+    exitFocusMode: noop, toggleFocusMode: noop, onOpenSearch: noop, beginBatchConnection: noop,
+};
 const noSelection = new Set<string>();
 const noScriptScroll = {};
 const imageFixture = (color: string, height = 400) => "data:image/svg+xml," + encodeURIComponent(
@@ -210,13 +219,7 @@ function SelectionFixture({ openMenu }: { openMenu: (menu: FixtureMenu) => void 
     const shared = { nodesRef, setNodes, selectedNodeIdsRef, setSelectedNodeIds, setDialogNodeId: noop, setSelectedConnectionId: noop, setContextMenu: noop, setToolbarNodeId: noop };
     const { fitArrangement, fitCanvasContent, getCanvasCenter, getCanvasView, captureView, revealNewNodes, focusNodeContent, restoreNodeFocus } = useCanvasViewportController({ ...shared, size, viewportRef, setViewport, containerRef });
     useCanvasKeyboard({
-        ...shared, enabled: query.has("mediaFocus"), exitNodeInteraction: restoreNodeFocus, selectedConnectionId: null,
-        setShortcutRequestNonce: noop, setInfoNodeId: noop, setCropNodeId: noop, setMaskEditNodeId: noop, setAnnotationNodeId: noop,
-        saveCanvasProject: noop, zoomToActualSize: noop, fitCanvasContent, fitCanvasSelection: noop, undoCanvas: noop, redoCanvas: noop,
-        cancelSelectionBox: noop, copySelectedNodes: noop, pasteCopiedNodes: () => false, restoreCopiedNodesFromText: () => false,
-        shouldPreferCopiedNodes: () => false, pasteSystemClipboard: () => false, deleteNodes: noop, deleteConnection: noop,
-        deselectCanvas: noop, zoomCanvasIn: noop, zoomCanvasOut: noop, autoArrangeCanvasNodes: noop, focusMode: false,
-        exitFocusMode: noop, toggleFocusMode: noop, onOpenSearch: noop, beginBatchConnection: noop,
+        ...keyboardDefaults, ...shared, enabled: query.has("mediaFocus"), exitNodeInteraction: restoreNodeFocus, fitCanvasContent,
     });
     const ops = useCanvasNodeOperations({ ...shared, fitArrangement, getCanvasView, revealNewNodes, getCanvasCenter, projectId: "selection", connectionsRef, setConnections, defaultDrawingEngine: DEFAULT_DRAWING_ENGINE, onNodesDeleted: noop });
     const editor = useCanvasNodeEditor({ ...shared, canvasId: "selection", canvasTitle: "排列测试", setHoveredNodeId: noop });
@@ -265,7 +268,17 @@ function SelectionFixture({ openMenu }: { openMenu: (menu: FixtureMenu) => void 
 function VideoInteractionHarness() {
     const [nodes, setNodes] = useState<CanvasNodeData[]>([{
         id: "clip", title: "分镜03", type: CanvasNodeType.Video, position: { x: 240, y: 120 }, width: 480, height: 270,
-        metadata: { content: "/video.mp4", nodeRole: "result", resultOrigin: "generated", prompt: "镜头拉远" },
+        metadata: query.has("trim") ? {
+            content: "/video.mp4", nodeRole: "result", resultOrigin: "derived", videoTrimSourceNodeId: "parent", status: "success",
+        } : {
+            content: "/video.mp4", nodeRole: "result", resultOrigin: "upload", composerContent: "镜头拉远",
+            // 旧画布从上传的 V4 切回生成的 V3 后，节点仍带着 V4 的来源。
+            currentMediaVersionId: "v3",
+            mediaVersions: [
+                { id: "v3", number: 3, createdAt: "2026-01-03", source: "generate", media: { content: "/video.mp4" } },
+                { id: "v4", number: 4, createdAt: "2026-01-04", source: "upload", media: { content: "/other.mp4" } },
+            ],
+        },
     }]);
     const [selected, setSelected] = useState(new Set<string>());
     const [mediaActive, setMediaActive] = useState(false);
@@ -283,7 +296,12 @@ function VideoInteractionHarness() {
         onCanvasSelectionStart: noop, onNodeInteractionStart: noop, onDeselect: () => setPanelOpen(false),
         onNodeClick: node => setPanelOpen(canOpenCanvasNodePromptPanel(node)),
     });
+    useCanvasKeyboard({
+        ...keyboardDefaults, nodesRef, selectedNodeIdsRef, setSelectedNodeIds: setSelected,
+        deleteNodes: ids => setNodes(current => current.filter(node => !ids.has(node.id))),
+    });
     const node = nodes[0];
+    if (!node) return null;
     return <div className="canvas-workbench-theme absolute inset-0">
         <InfiniteCanvas containerRef={containerRef} viewport={viewportRef.current} onViewportChange={noop} onCanvasDeselect={ctrl.deselectCanvas}>
             <CanvasNode data={node} scale={1} isSelected={selected.has(node.id)} isRelated={false} isFocusRelated={false} isConnectionTarget={false}

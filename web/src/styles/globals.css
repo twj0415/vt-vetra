@@ -18212,7 +18212,7 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap { box-shadow: 0 
     --app-splash-bg: #090909;
     --app-splash-fg: #ffffff;
     --user-page-bg: #121212;
-    --user-sidebar-bg: var(--user-page-bg);
+    --user-sidebar-bg: #1a1a1a;
     --user-surface: #1a1a1a;
     --user-surface-raised: #1f1f1f;
     --user-surface-muted: #252525;

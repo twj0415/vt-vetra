@@ -4,6 +4,19 @@ import { defaultProtocolForModel, ensureModelProfilesWithUiDefaults, inferProtoc
 import { createModelChannel, defaultConfig, resolveModelRequestConfig } from "@/stores/use-config-store";
 
 describe("manual channel protocol defaults", () => {
+    test.each(["newapi", "openai-videos", "openai-video"])("saved %s channels and profiles resolve to OpenAI Videos", (protocol) => {
+        const channel = createModelChannel({
+            id: "saved", baseUrl: "https://gateway.example/v1", interfaceType: protocol,
+            models: ["sora-2"], modelProfiles: [{ model: "sora-2", capability: "video", protocol }],
+        });
+        expect(channel.interfaceType).toBe("openai-video");
+        expect(channel.modelProfiles?.[0].protocol).toBe("openai-video");
+        const request = resolveModelRequestConfig({ ...defaultConfig, channels: [channel] }, "saved::sora-2");
+        expect(request).toMatchObject({ interfaceType: "openai-video", baseUrl: "https://gateway.example/v1" });
+    });
+    test.each(["newapi-channel-1", "newapi-channel-2", "newapi-chat"])("%s keeps its own protocol", (interfaceType) => {
+        expect(createModelChannel({ interfaceType }).interfaceType).toBe(interfaceType);
+    });
     test("video models without an explicit protocol stay unconfigured through both list editing and submission", () => {
         for (const profiles of [undefined, [{ model: "seedance-2.5", capability: "video" as const }]]) {
             const next = ensureModelProfilesWithUiDefaults(["seedance-2.5"], profiles);

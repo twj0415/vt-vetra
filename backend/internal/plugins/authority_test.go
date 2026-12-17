@@ -477,7 +477,7 @@ func TestStartupMigratesLegacyBuiltInPackageIdentity(t *testing.T) {
 		t.Fatalf("load registry found=%v err=%v", found, err)
 	}
 	legacyExt := ".legacy-plugin"
-	const targetID = "adobe-firefly"
+	const targetID = "openai-images"
 	targetIndex := -1
 	var legacyBlobPath string
 	var legacyPackageBytes []byte

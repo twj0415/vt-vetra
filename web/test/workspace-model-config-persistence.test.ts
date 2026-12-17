@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 
 import * as workspaceBootstrap from "../src/components/workspace/workspace-bootstrap-hydrator";
 import { localWorkspaceConfig } from "../src/lib/user-session";
-import { createModelChannel, defaultConfig, type AiConfig } from "../src/stores/use-config-store";
+import { configWithoutCachedSecrets, createModelChannel, defaultConfig, type AiConfig } from "../src/stores/use-config-store";
 import { createModelConfigRepository } from "../src/services/model-config-repository";
 
 test("an unacknowledged config write remains dirty and can be retried", async () => {
@@ -164,6 +164,8 @@ test("model config repository keeps failed edits dirty and retries them on flush
     await repository.hydrate();
     await repository.commit({ ...defaultConfig, textModel: "custom::gpt-5.6-sol" });
     expect(repository.getState()).toMatchObject({ status: "error", dirty: true });
+    expect((await repository.hydrate()).config.textModel).toBe("custom::gpt-5.6-sol");
+    expect(repository.getState()).toMatchObject({ status: "error", dirty: true, revision: 1 });
     await repository.flush();
     expect(attempts).toBe(2);
     expect(repository.getState()).toMatchObject({ status: "saved", dirty: false, revision: 2 });
@@ -236,6 +238,27 @@ test("conflicting edits to the same channel credential keep the saved value", as
 });
 
 
+
+test("a fresh repository settles early saves without overwriting stored channel keys", async () => {
+    const stored = { ...defaultConfig, channels: [createModelChannel({ id: "custom", apiKey: "fixture-key" })] };
+    const writes: AiConfig[] = [];
+    const repository = createModelConfigRepository({
+        read: async () => ({ config: stored, revision: 3, health: "ready", source: "local" }),
+        write: async (config, revision) => {
+            writes.push(config);
+            return { saved: true, revision: revision + 1 };
+        },
+    });
+    await repository.commit(configWithoutCachedSecrets(stored));
+    await repository.flush();
+    expect(repository.getState()).toMatchObject({ status: "error", dirty: true });
+    const { config } = await repository.hydrate();
+    expect(writes).toHaveLength(0);
+    await repository.commit({ ...config, canvasImageCount: "2" });
+    expect(writes).toHaveLength(1);
+    expect(writes[0].channels[0].apiKey).toBe("fixture-key");
+    expect(repository.getState()).toMatchObject({ status: "saved", revision: 4, dirty: false });
+});
 
 test("model config repository does not save browser state before canonical hydration", async () => {
     let writes = 0;

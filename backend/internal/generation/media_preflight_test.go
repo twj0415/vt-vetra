@@ -47,41 +47,39 @@ func TestMediaTransportUsesSelectedContractBeforeReadingFiles(t *testing.T) {
 	}
 }
 
-func TestMiniMaxFrameRatioMatchesSelectedProtocolRoles(t *testing.T) {
+func TestMetasoFrameRatioMatchesSelectedProtocolRoles(t *testing.T) {
 	registry := LoadOfficialFallbackRegistry()
-	adapter, ok := registry.Resolve("minimax-video")
+	adapter, ok := registry.Resolve("metaso-video")
 	if !ok {
 		t.Fatal("MiniMax adapter missing")
 	}
 	for _, tc := range []struct {
-		name, operation, start, end, ratio string
-		roles                              []string
-		mixed                              bool
+		name, start, end string
+		roles            []string
+		mixed            bool
 	}{
-		{name: "ordinary reference", ratio: "9:16", roles: []string{"reference_image"}},
-		{name: "explicit first frame", start: "first", ratio: "adaptive", roles: []string{"first_frame"}},
-		{name: "explicit first and last frames", start: "first", end: "last", ratio: "adaptive", roles: []string{"first_frame", "last_frame"}},
-		{name: "reference mode ignores saved frame", operation: "reference_to_video", start: "first", ratio: "9:16", roles: []string{"reference_image"}},
-		{name: "frame mixed with character reference", start: "first", mixed: true},
+		{name: "ordinary reference", roles: []string{"reference_image"}},
+		{name: "explicit first frame", start: "first", roles: []string{"first_frame"}},
+		{name: "explicit first and last frames", start: "first", end: "last", roles: []string{"first_frame", "last_frame"}},
+		{name: "frame mixed with character reference", start: "first", mixed: true, roles: []string{"first_frame", "reference_image"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			input := Input{Mode: "video", Prompt: "test", Config: Config{InterfaceType: "minimax-video", Model: "MiniMax-H3", Size: "9:16", VideoSeconds: "5", VQuality: "768P"}, ReferenceImages: []Media{{ID: "first", DataURL: "data:image/png;base64,aW1hZ2U="}}, Metadata: map[string]interface{}{"videoStartFrameNodeId": tc.start, "videoEndFrameNodeId": tc.end, "videoEditOperation": tc.operation}}
+			input := Input{Mode: "video", Prompt: "test", Config: Config{InterfaceType: "metaso-video", Model: "MiniMax-H3", Size: "9:16", VideoSeconds: "5", VQuality: "768P"}, ReferenceImages: []Media{{ID: "first", DataURL: "data:image/png;base64,aW1hZ2U="}}, Metadata: map[string]interface{}{"videoStartFrameNodeId": tc.start, "videoEndFrameNodeId": tc.end}}
 			if tc.end != "" || tc.mixed {
 				input.ReferenceImages = append(input.ReferenceImages, Media{ID: "last", DataURL: "data:image/png;base64,aW1hZ2U="})
 			}
-			spec, err := adapter.BuildCreate(context.Background(), protocol.RequestContext{Request: ProtocolRequestFromInput(input)})
-			if tc.mixed {
-				if err == nil {
-					t.Fatal("mixed frame and reference request was accepted")
-				}
-				return
+			request := ProtocolRequestFromInput(input)
+			err := prepareModelParameters(WithProtocolRegistry(context.Background(), registry), input, adapter.Metadata(), &request)
+			if err != nil {
+				t.Fatal(err)
 			}
+			spec, err := adapter.BuildCreate(context.Background(), protocol.RequestContext{Request: request})
 			if err != nil {
 				t.Fatal(err)
 			}
 			body := ProtocolBodyObject(spec.Body)
-			if body["ratio"] != tc.ratio {
-				t.Fatalf("ratio=%v want=%s", body["ratio"], tc.ratio)
+			if body["ratio"] != "9:16" {
+				t.Fatalf("ratio=%v want=9:16", body["ratio"])
 			}
 			content := body["content"].([]any)
 			for i, role := range tc.roles {
@@ -93,9 +91,9 @@ func TestMiniMaxFrameRatioMatchesSelectedProtocolRoles(t *testing.T) {
 	}
 }
 
-func TestMiniMaxLocalReferenceHydratesIntoInlineCreateRequest(t *testing.T) {
+func TestMetasoLocalReferenceHydratesIntoInlineCreateRequest(t *testing.T) {
 	registry := LoadOfficialFallbackRegistry()
-	adapter, ok := registry.Resolve("minimax-video")
+	adapter, ok := registry.Resolve("metaso-video")
 	if !ok || adapter.Metadata().RequiresPublicMediaURLs {
 		t.Fatal("MiniMax plugin must support inline reference media")
 	}
@@ -104,7 +102,7 @@ func TestMiniMaxLocalReferenceHydratesIntoInlineCreateRequest(t *testing.T) {
 	ctx = WithRuntime(ctx, Runtime{Resources: stageResources{events: &events}})
 	input := Input{
 		Mode: "video", Prompt: "test",
-		Config:          Config{InterfaceType: "minimax-video", Model: "MiniMax-H3", BaseURL: "https://metaso.cn/api/minimax", VideoSeconds: "5", VQuality: "768P"},
+		Config:          Config{InterfaceType: "metaso-video", Model: "MiniMax-H3", BaseURL: "https://metaso.cn/api/minimax", VideoSeconds: "5", VQuality: "768P"},
 		ReferenceImages: []Media{{StorageKey: "resource:local"}, {URL: "https://cdn.example/reference.png"}},
 	}
 	if err := ValidateMediaTransport(ctx, input); err != nil {
@@ -242,10 +240,15 @@ func TestMediaTransportAppliesExplicitChoicesPerKind(t *testing.T) {
 	}
 }
 
-func TestDashScopeWanHydratesLocalImagesButRequiresOnlineAudio(t *testing.T) {
+func TestMediaTransportHydratesLocalImagesButRequiresOnlineAudio(t *testing.T) {
 	var events []string
 	ctx := WithProtocolRegistry(WithRuntime(context.Background(), Runtime{Resources: stageResources{events: &events}}), LoadOfficialFallbackRegistry())
-	input := Input{Mode: "video", Config: Config{InterfaceType: "dashscope-wan-video"}, ReferenceImages: []Media{{StorageKey: "resource:one"}}, ReferenceAudios: []Media{{URL: "https://cdn.example/audio.mp3"}}}
+	input := Input{
+		Mode:            "video",
+		Config:          Config{InterfaceType: "volcengine-ark-video", ReferenceMediaTransport: map[string]string{"image": "inline", "audio": "url"}},
+		ReferenceImages: []Media{{StorageKey: "resource:one"}},
+		ReferenceAudios: []Media{{URL: "https://cdn.example/audio.mp3"}},
+	}
 	if err := ValidateMediaTransport(ctx, input); err != nil {
 		t.Fatal(err)
 	}

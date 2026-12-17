@@ -10,6 +10,15 @@ const fixture = (count = 23) => ({ result: { canvasId: 'canvas', canvas: {
 } } });
 
 describe('bounded authenticated canvas read view', () => {
+  test('an absent node error is an empty result, while unknown fields and nodes still fail', () => {
+    const board = fixture(1);
+    const request = { nodeId: 'node-0', fieldPath: '/metadata/errorDetails', textLength: 100 };
+    expect(canvasReadView(board, request).result).toMatchObject({ value: null, revision: 399, readView: { complete: true } });
+    board.result.canvas.nodes[0].metadata.errorDetails = '生成失败';
+    expect(canvasReadView(board, request).result.value).toBe('生成失败');
+    expect(() => canvasReadView(board, { ...request, fieldPath: '/metadata/typo' })).toThrow('canvas_read_field_missing');
+    expect(() => canvasReadView(board, { ...request, nodeId: 'missing' })).toThrow('canvas_read_node_missing');
+  });
   test('layout pages contain only geometry and membership, with revision checks across pages', () => {
     const board = fixture(100);
     Object.assign(board.result.canvas.nodes[0], { parentId: 'group', position: { x: 20, y: 40 }, width: 140, height: 80 });

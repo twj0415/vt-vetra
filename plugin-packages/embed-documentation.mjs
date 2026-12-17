@@ -1,4 +1,4 @@
-import { readFile, readdir, writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -36,26 +36,23 @@ ${JSON.stringify(contract, null, 2)}
 ${contractEnd}`;
 }
 
-const entries = await readdir(root, { withFileTypes: true });
+const roster = JSON.parse(await readFile(join(root, "desktop-protocols.json"), "utf8"));
+if (Object.keys(roster).length !== 12 || new Set(Object.values(roster)).size !== 12) {
+  throw new Error("expected 12 distinct desktop protocols");
+}
 const requestedPackageIDs = new Set(process.argv.slice(2).map((value) => value.trim()).filter(Boolean));
-const packageDirectories = entries
-  .filter((entry) => entry.isDirectory())
-  .map((entry) => entry.name)
+const packageDirectories = Object.keys(roster)
   .filter((name) => requestedPackageIDs.size === 0 || requestedPackageIDs.has(name))
   .sort();
 
 let updated = 0;
 for (const packageID of packageDirectories) {
   const packageRoot = join(root, packageID);
-  let manifestSource;
-  try {
-    manifestSource = normalizeNewlines(await readFile(join(packageRoot, "manifest.json"), "utf8"));
-  } catch (error) {
-    if (error?.code === "ENOENT") continue;
-    throw error;
+  const manifest = JSON.parse(await readFile(join(packageRoot, "manifest.json"), "utf8"));
+  const providers = manifest.contributes?.providers;
+  if (manifest.enabled === false || providers?.length !== 1 || providers[0].id !== roster[packageID]) {
+    throw new Error(`${packageID} must provide only the enabled protocol ${roster[packageID]}`);
   }
-
-  const manifest = JSON.parse(manifestSource);
   const readmePath = join(packageRoot, "README.md");
   const readme = normalizeNewlines(await readFile(readmePath, "utf8")).trim();
   const interfacePath = join(packageRoot, "docs", "interface.md");

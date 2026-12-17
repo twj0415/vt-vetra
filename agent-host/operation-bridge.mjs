@@ -6,7 +6,7 @@
 import { collectTurnEffects, extendWriteChain, rebaseOntoWriteChain } from './canvas-turn.mjs';
 import { toolOperationId } from './session-identity.mjs';
 import { budgetError, spendToolStep } from './request-budget.mjs';
-import { mediaToolResult } from './media-content.mjs';
+import { mediaToolResult, supportsNativeMedia, unsupportedMediaInput } from './media-content.mjs';
 import { canvasReadView, CANVAS_READ_VIEW_SCHEMA, prepareCanvasRead } from './canvas-read-view.mjs';
 
 const CANVAS_NODE_UPDATE = 'canvas.node.update';
@@ -233,6 +233,7 @@ export function createOperationBridge({
   nativePartStore,
 }) {
   const descriptors = new Map();
+  const nativeMedia = supportsNativeMedia(mediaModel);
   const pendingReads = new Map();
   const readQueue = [];
   let reading = 0;
@@ -371,6 +372,9 @@ export function createOperationBridge({
         const importing = IMPORT_WRITES.has(descriptor.id);
         const started = Date.now();
         try {
+          if (descriptor.id === 'media.inspect' && !nativeMedia && ['audio', 'video'].includes(params.mode)) {
+            throw unsupportedMediaInput();
+          }
           if (descriptor.id === 'canvas.nodes.create' && Array.isArray(params.nodes)) {
             params.nodes = params.nodes.map(node => {
               if (!node?.position || requestedCoordinates(generation.placementText || '', node.position)) return node;
@@ -567,6 +571,19 @@ export function createOperationBridge({
         }
       },
     }));
+    if (!nativeMedia) {
+      for (const tool of tools) {
+        if (!['media.inspect', 'media.check', 'media.overview'].includes(tool.label)) continue;
+        if (tool.parameters.properties?.mode) {
+          tool.parameters.properties.mode = { type: 'string', enum: ['frames'], description: '当前连接仅支持静态画面，无法听取音频或观看连续视频。' };
+        }
+        if (tool.label === 'media.inspect') {
+          tool.description = '查看图片、局部裁剪或视频截图，每次最多 15 秒。先从 media.overview 获取同一素材的 source.version 作为 expectedVersion。当前连接无法听取音频或观看连续视频。';
+        } else if (tool.label === 'media.check') {
+          tool.description = '测量黑屏、音量和静音停顿。必须传同一素材的 source.version 作为 expectedVersion。停顿只能作为候选切点，无法据此判断对白或声音内容。';
+        }
+      }
+    }
     const batchCreate = tools.find(tool => tool.name === 'canvas_nodes_create');
     const batchFields = batchCreate?.parameters?.properties;
     const nodeFields = batchFields?.nodes?.items?.properties;

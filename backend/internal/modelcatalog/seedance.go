@@ -45,8 +45,8 @@ const (
 )
 
 func isSeedance2Family(protocol, modelName string) bool {
-	normalizedProtocol := strings.TrimSpace(protocol)
-	if normalizedProtocol != "newapi-channel-2" && normalizedProtocol != "newapi" && normalizedProtocol != "openai" && normalizedProtocol != "openai-videos" && !model.IsVolcengineArkVideoProtocol(model.ChannelInterfaceType(normalizedProtocol)) {
+	normalizedProtocol := model.CanonicalChannelInterface(protocol)
+	if normalizedProtocol != model.ChannelInterfaceNewAPIChannel2 && normalizedProtocol != model.ChannelInterfaceOpenAIVideo && normalizedProtocol != "openai" && !model.IsVolcengineArkVideoProtocol(normalizedProtocol) {
 		return false
 	}
 	name := strings.ToLower(strings.TrimSpace(modelName))

@@ -27,7 +27,7 @@ import (
 
 func recoveryTestAdapter(t *testing.T) protocol.Adapter {
 	t.Helper()
-	body, err := os.ReadFile("../../../plugin-packages/newapi-video-generations-v1/manifest.json")
+	body, err := os.ReadFile("../../../plugin-packages/openai-videos/manifest.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func TestVideoRecoveryLostReceiptNeverResubmits(t *testing.T) {
 		polls.Add(1)
 	}))
 	defer server.Close()
-	result, err := runProtocolAdapterTaskWithPolicy(context.Background(), canvasGenerationInput{Mode: "video", Prompt: "test", Config: providerConfig{BaseURL: server.URL, Model: "seedance-2.0-mini", InterfaceType: "newapi-channel-2"}}, recoveryTestAdapter(t), fastVideoPollPolicy())
+	result, err := runProtocolAdapterTaskWithPolicy(context.Background(), canvasGenerationInput{Mode: "video", Prompt: "test", Config: providerConfig{BaseURL: server.URL, Model: "sora-2", InterfaceType: "openai-video"}}, recoveryTestAdapter(t), fastVideoPollPolicy())
 	var unknown providerSubmissionUnknownError
 	if creates.Load() != 1 || polls.Load() != 0 || result != nil || !errors.As(err, &unknown) {
 		t.Fatalf("creates=%d polls=%d result=%v err=%v", creates.Load(), polls.Load(), result, err)
@@ -84,7 +84,7 @@ func TestVideoRecoverySocketResetNeverResubmits(t *testing.T) {
 	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
 			creates.Add(1)
-			_, _ = io.WriteString(w, `{"code":"success","data":{"task_id":"original-paid-task","status":"IN_PROGRESS"}}`)
+			_, _ = io.WriteString(w, `{"id":"original-paid-task","status":"in_progress"}`)
 			return
 		}
 		if r.URL.Path == "/result.mp4" {
@@ -105,13 +105,13 @@ func TestVideoRecoverySocketResetNeverResubmits(t *testing.T) {
 			_ = conn.Close()
 			return
 		}
-		if r.URL.Path != "/v1/video/generations/original-paid-task" {
+		if r.URL.Path != "/v1/videos/original-paid-task" {
 			t.Errorf("unexpected task query: %s", r.URL.Path)
 		}
-		_, _ = fmt.Fprintf(w, `{"code":"success","data":{"task_id":"original-paid-task","status":"SUCCESS","result_url":%q}}`, server.URL+"/result.mp4")
+		_, _ = fmt.Fprintf(w, `{"id":"original-paid-task","status":"completed","video_url":%q}`, server.URL+"/result.mp4")
 	}))
 	defer server.Close()
-	input := canvasGenerationInput{Mode: "video", Prompt: "test", Config: providerConfig{BaseURL: server.URL, Model: "seedance-2.0-mini", InterfaceType: "newapi-channel-2"}}
+	input := canvasGenerationInput{Mode: "video", Prompt: "test", Config: providerConfig{BaseURL: server.URL, Model: "sora-2", InterfaceType: "openai-video"}}
 	result, err := runProtocolAdapterTaskWithPolicy(context.Background(), input, recoveryTestAdapter(t), fastVideoPollPolicy())
 	if err != nil || result == nil || creates.Load() != 1 || polls.Load() != 2 || downloads.Load() != 1 {
 		t.Fatalf("creates=%d polls=%d downloads=%d result=%v err=%v", creates.Load(), polls.Load(), downloads.Load(), result, err)
@@ -128,7 +128,7 @@ func TestVideoRecoveryDownloadDisconnectKeepsOriginalTask(t *testing.T) {
 				w.Header().Set("Content-Type", "application/json")
 				if r.Method == http.MethodPost {
 					creates.Add(1)
-					_, _ = io.WriteString(w, `{"code":"success","data":{"task_id":"original-paid-task","status":"IN_PROGRESS"}}`)
+					_, _ = io.WriteString(w, `{"id":"original-paid-task","status":"in_progress"}`)
 					return
 				}
 				if r.URL.Path == "/result.mp4" {
@@ -142,14 +142,14 @@ func TestVideoRecoveryDownloadDisconnectKeepsOriginalTask(t *testing.T) {
 					_, _ = w.Write([]byte("test-video"))
 					return
 				}
-				if r.URL.Path != "/v1/video/generations/original-paid-task" {
+				if r.URL.Path != "/v1/videos/original-paid-task" {
 					t.Error("download renewal changed original task identity")
 				}
 				polls.Add(1)
-				_, _ = fmt.Fprintf(w, `{"code":"success","data":{"task_id":"original-paid-task","status":"SUCCESS","result_url":%q}}`, server.URL+"/result.mp4")
+				_, _ = fmt.Fprintf(w, `{"id":"original-paid-task","status":"completed","video_url":%q}`, server.URL+"/result.mp4")
 			}))
 			defer server.Close()
-			input := canvasGenerationInput{Mode: "video", Prompt: "test", Config: providerConfig{BaseURL: server.URL, Model: "seedance-2.0-mini", InterfaceType: "newapi-channel-2"}}
+			input := canvasGenerationInput{Mode: "video", Prompt: "test", Config: providerConfig{BaseURL: server.URL, Model: "sora-2", InterfaceType: "openai-video"}}
 			result, err := runProtocolAdapterTaskWithPolicy(context.Background(), input, recoveryTestAdapter(t), fastVideoPollPolicy())
 			if creates.Load() != 1 || polls.Load() < 1 || polls.Load() > 4 || downloads.Load() < 2 || (alwaysBroken && polls.Load() < 2) {
 				t.Fatalf("creates=%d polls=%d downloads=%d", creates.Load(), polls.Load(), downloads.Load())
@@ -160,19 +160,16 @@ func TestVideoRecoveryDownloadDisconnectKeepsOriginalTask(t *testing.T) {
 				}
 				return
 			}
+			var downloadErr videoDownloadError
+			if !errors.As(err, &downloadErr) || downloadErr.TaskID != "original-paid-task" {
+				t.Fatalf("download lost original task: %v", err)
+			}
 			started := time.Now()
-			task := model.Task{ID: "local", Type: "canvas_video", ProviderRequestID: "original-paid-task", StartedAt: &started}
+			task := model.Task{ID: "local", Type: "canvas_video", ProviderRequestID: downloadErr.TaskID, StartedAt: &started}
 			body, _ := json.Marshal(input)
 			svc := &Service{}
-			if err == nil || !svc.shouldDeferVideoProviderTask(task, string(body), err) {
-				t.Fatalf("download result abandoned: %v", err)
-			}
-			started = started.Add(-25 * time.Hour)
 			if svc.shouldDeferVideoProviderTask(task, string(body), err) {
-				t.Fatal("automatic recovery is unbounded")
-			}
-			if svc.shouldDeferVideoProviderTask(task, string(body), context.Canceled) {
-				t.Fatal("cancelled task resurrected")
+				t.Fatal("OpenAI Videos entered the legacy channel recovery queue")
 			}
 		})
 	}
@@ -347,7 +344,7 @@ func TestFailedHandwrittenVideoRecoveryQueriesOriginalTaskWithoutCreating(t *tes
 		terminal                                    bool
 	}{
 		{name: "empty interface generic nested result", model: "unlisted-future-video", shape: "nested"},
-		{name: "empty interface Seedance metadata", model: "seedance-2.0-mini", shape: "metadata"},
+		{name: "empty interface Seedance metadata", model: "sora-2", shape: "metadata"},
 		{name: "empty interface Grok nested result", model: "grok-imagine-video", shape: "nested"},
 		{name: "empty interface Ark Plan", model: "unlisted-future-video", shape: "ark"},
 		{name: "legacy Ark Plan interface", model: "unlisted-future-video", interfaceType: "legacy-agent-plan", shape: "ark"},

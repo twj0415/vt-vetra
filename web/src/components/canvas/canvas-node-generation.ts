@@ -791,6 +791,7 @@ function readReferenceAudio(node: CanvasNodeData): ReferenceAudio | null {
         url: node.metadata.content || "",
         storageKey: node.metadata.storageKey,
         bytes: node.metadata.bytes,
-        durationMs: node.metadata.durationMs,
+        // 同一节点可换绑文件。工作区音频由 hydrateNodeGenerationContext 按当前资源读取时长。
+        durationMs: resourceIdFromStorageKey(node.metadata.storageKey) ? undefined : node.metadata.durationMs,
     };
 }

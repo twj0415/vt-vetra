@@ -196,7 +196,8 @@ func DefaultModelCapabilityConfigForModel(protocol string, modelName string) *Mo
 		Operations:        []string{"text_to_video", "image_to_video"},
 		DefaultOperation:  "text_to_video",
 	}
-	switch model.ChannelInterfaceType(protocol) {
+	videoProtocol := model.CanonicalChannelInterface(protocol)
+	switch videoProtocol {
 	case model.ChannelInterfaceVolcengineJiMengVideo:
 		video.Duration = VideoDurationConfig{Selection: "enum", Values: []int{5, 10}, Default: 5}
 		video.Resolutions = []string{"720p"}
@@ -223,10 +224,10 @@ func DefaultModelCapabilityConfigForModel(protocol string, modelName string) *Mo
 		video.References.MaxVideoBytes, video.References.MaxAudioBytes = 200*1024*1024, 15*1024*1024
 		video.References.MaxVideoDuration, video.References.MaxAudioDuration = 15, 15
 		video.GenerateAudio = VideoBooleanConfig{Supported: true, Default: true}
-		if model.ChannelInterfaceType(protocol) == model.ChannelInterfaceNewAPIChannel1 {
+		if videoProtocol == model.ChannelInterfaceNewAPIChannel1 {
 			video.Resolutions = []string{"480p", "720p", "1080p"}
 		}
-	case model.ChannelInterfaceNewAPIVideo, model.ChannelInterfaceXAIVideo:
+	case model.ChannelInterfaceOpenAIVideo, model.ChannelInterfaceXAIVideo:
 		video.GenerateAudio = VideoBooleanConfig{Supported: false, Default: false}
 	case model.ChannelInterfaceNovitaVideo:
 		video.References.MaxImages, video.References.MaxImageBytes = 1, 10*1024*1024
@@ -260,7 +261,7 @@ func DefaultModelCapabilityConfigForModel(protocol string, modelName string) *Mo
 		video.Operations = appendUniqueString(video.Operations, "reference_to_video")
 	}
 	if isSeedance2Family(protocol, modelName) {
-		if model.ChannelInterfaceType(protocol) == model.ChannelInterfaceNewAPIVideo {
+		if videoProtocol == model.ChannelInterfaceOpenAIVideo {
 			video.GenerateAudio = VideoBooleanConfig{Supported: true, Default: true}
 		}
 		video.References = overlayOfficialSeedance2References(video.References, isSeedance25Model(modelName))

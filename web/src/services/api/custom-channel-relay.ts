@@ -1,7 +1,7 @@
 import { apiBaseURL } from "@/services/api/request";
 import { isSystemProxyBaseUrl, type AiConfig, type ChannelHeader } from "@/stores/use-config-store";
 
-type RelayConfig = Pick<AiConfig, "baseUrl" | "apiKey" | "apiFormat"> & { headers?: ChannelHeader[]; credentialRef?: string };
+type RelayConfig = Pick<AiConfig, "baseUrl" | "apiKey" | "apiFormat"> & { headers?: ChannelHeader[]; credentialRef?: string; localChannelId?: string };
 
 export type ChannelRequest = {
     url: string;
@@ -22,7 +22,10 @@ export function channelRequest(config: RelayConfig, upstreamUrl: string, headers
     const normalizedUpstreamUrl = requireHttpUrl(upstreamUrl, "当前模型请求地址");
     normalizedHeaders.delete("X-Canvas-Upstream-Headers");
     normalizedHeaders.delete("x-goog-api-key");
-    normalizedHeaders.set("Authorization", `Bearer ${config.apiKey}`);
+    normalizedHeaders.delete("X-Canvas-Channel-ID");
+    if (config.localChannelId) normalizedHeaders.set("X-Canvas-Channel-ID", config.localChannelId);
+    if (config.apiKey) normalizedHeaders.set("Authorization", `Bearer ${config.apiKey}`);
+    else normalizedHeaders.delete("Authorization");
     normalizedHeaders.set("X-Canvas-Upstream-URL", normalizedUpstreamUrl);
     normalizedHeaders.set("X-Canvas-Upstream-Format", config.apiFormat === "gemini" ? "gemini" : config.apiFormat === "claude" ? "claude" : "openai");
     normalizedHeaders.set("X-Canvas-Upstream-Base-URL", normalizedBaseUrl);

@@ -836,6 +836,10 @@ async function exercisePackagedRuntime(page) {
 
     const plugins = await api("/plugins");
     assert.equal(plugins.code, 0, `plugin listing failed with HTTP ${plugins.status}`);
+    const protocolRoster = JSON.parse(await readFile(join(repo, "plugin-packages", "desktop-protocols.json"), "utf8"));
+    const catalog = await api("/plugins/catalog?scope=user.custom-channel");
+    assert.equal(catalog.code, 0, `protocol catalog failed with HTTP ${catalog.status}`);
+    assert.deepEqual(catalog.data.providers.map(({ id }) => id).sort(), Object.values(protocolRoster).sort());
     const packageName = "openai-images.vetra-plugin";
     const protocolPlugin = plugins.data.plugins.find(({ fileName }) => fileName === packageName);
     assert.equal(protocolPlugin?.management?.kind, "protocol");

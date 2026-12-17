@@ -703,7 +703,7 @@ export function skinCSSVariables(skin: SkinDefinition, mode: SkinThemeMode): Rec
     const component = skin.tokens.components;
     const shadows = skinShadowVariables(component.shadowStyle, mode);
     const sidebarBackground = skin.id === DEFAULT_CLASSIC_SKIN.id
-        ? mode === "light" ? color.surfaceSubtle : color.canvas
+        ? mode === "light" ? color.surfaceSubtle : color.surface
         : color.surface;
     return {
         "--user-page-bg": color.canvas,

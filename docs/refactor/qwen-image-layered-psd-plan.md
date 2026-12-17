@@ -1,8 +1,8 @@
-# Qwen 分层 PSD 当前接入
+# 分层 PSD 与历史 Qwen 接入
 
-当前实现使用用户配置的 302.AI 渠道与 `302-qwen-image-layered` 声明式协议。创作页自动拆层保存提交回执、查询原任务并取回独立 PNG 图层，再由本地图层整理和 PSD 导出流程处理。当前协议合同见[接口文档](../../plugin-packages/302-qwen-image-layered/docs/interface.md)及同目录 manifest。
+桌面预装清单已移除 `302-qwen-image-layered`。自动拆层需要选择已启用拆层能力的模型，例如支持原生拆层的 Seedream 模型。创作页保存提交回执，取回 PNG 图层后在本地整理并导出 PSD。参见[预装协议清单](../../plugin-packages/desktop-protocols.json)和[拆层模型选择逻辑](../../web/src/services/image-layers/provider.ts)。
 
-## 输入与请求
+## 历史 302.AI 协议的输入与请求
 
 - 模型标识为 `qwen-image-layered`，配置由本机后端加密持久化。
 - 恰好一张图片通过 `image_url` 字段提交 Base64 Data URL；宿主读取本地源图后内联，不要求先上传为公网 URL。

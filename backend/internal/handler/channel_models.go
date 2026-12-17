@@ -29,7 +29,8 @@ func RegisterChannelModelRoutes(r *gin.RouterGroup, svc *app.Service) {
 			fail(c, http.StatusBadRequest, errors.New("模型渠道参数格式错误"))
 			return
 		}
-		// handler 不接触上游响应细节，密钥校验和模型目录解析统一收敛到 service。
+		_, external := externalBusiness(c)
+		input.Desktop = !external && trustedDesktopUI(c)
 		models, err := svc.FetchChannelModelCatalog(c.Request.Context(), user, input)
 		if err != nil {
 			failService(c, err)

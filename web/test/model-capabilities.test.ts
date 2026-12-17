@@ -122,6 +122,8 @@ test("documented prompt contracts are specific to the provider endpoint", () => 
         ["dashscope-wan-video", "wan2.6-i2v", 1500],
         ["dashscope-wan-video", "wan2.7-r2v", 5000],
         ["dashscope-wan-video", "wan3.0-t2v", 20000],
+        ["openai-video", "sora-2", 32000],
+        ["newapi", "sora-2-pro", 32000],
         ["openai-videos", "sora-2-pro", 32000],
         ["full-video", "sd-native-full-2.0", 4000],
         ["kling-video", "kling-v3", 0],

@@ -1,4 +1,4 @@
-# Volcengine Ark Seedance
+# 火山方舟 · Seedance
 
 该目录是 vetra 声明式协议插件源码。后端从生成的 `volcengine-ark-seedance.vetra-plugin` 包加载，不依赖系统内置 `host:` 适配器。
 

@@ -1427,6 +1427,42 @@ test("desktop creation deletion confirms scope and preserves dialog after reject
     } finally { await page.close(); }
 });
 
+for (const dark of [false, true]) test(`creation history searches titles in the current tab dark=${dark}`, async () => {
+    createdRecords = [
+        { id: "city-active", runtimeKind: "durable", revision: 1, document: { id: "city-active", title: "City 城市草图", messages: [] } },
+        { id: "city-archived", runtimeKind: "durable", revision: 1, document: { id: "city-archived", title: "CITY 归档参考", messages: [] } },
+        { id: "other-archived", runtimeKind: "durable", revision: 1, document: { id: "other-archived", title: "森林旧稿", messages: [] } },
+    ];
+    archivedIds = new Set(["city-archived", "other-archived"]);
+    const page = await open(dark ? 390 : 1280, dark);
+    try {
+        const openHistory = page.getByRole("button", { name: "历史对话", exact: true });
+        await openHistory.click();
+        const search = page.getByRole("textbox", { name: "搜索对话标题", exact: true });
+        const scroll = page.locator(".creation-chat-history-scroll");
+        expect(await scroll.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+        const panel = page.getByRole("tabpanel");
+        const titles = panel.locator(".creation-chat-history-title");
+        await search.fill("  ciTy  ");
+        expect(await titles.allInnerTexts()).toEqual(["City 城市草图"]);
+
+        await page.getByRole("tab", { name: /^已归档/ }).click();
+        expect(await search.inputValue()).toBe("  ciTy  ");
+        expect(await titles.allInnerTexts()).toEqual(["CITY 归档参考"]);
+        await search.fill("没有这个标题");
+        await panel.getByText("没有匹配的对话", { exact: true }).waitFor();
+        await page.locator(".creation-chat-history .ant-input-clear-icon").click();
+        expect(await titles.allInnerTexts()).toEqual(["CITY 归档参考", "森林旧稿"]);
+
+        await search.fill("归档参考");
+        await panel.getByRole("button", { name: "CITY 归档参考", exact: true }).click();
+        await page.getByRole("heading", { name: "CITY 归档参考", exact: true }).waitFor();
+        await openHistory.click();
+        expect(await search.inputValue()).toBe("");
+        expect(pageErrors.get(page)).toEqual([]);
+    } finally { await page.close(); }
+});
+
 test("creation history keeps one activity-ordered list and clears status after viewing", async () => {
     createdRecords = [
         { id: "running-one", runtimeKind: "durable", revision: 1, document: { id: "running-one", title: "正在写的剧本", messages: [] } },
@@ -2589,18 +2625,31 @@ test("reading older messages keeps position during media growth and jump returns
     const page = await open();
     try {
         await send(page);
+        await page.emulateMedia({ reducedMotion: "no-preference" });
         const scroll = page.locator(".creation-chat-scroll");
         await scroll.evaluate(element => { element.scrollTop = 200; element.dispatchEvent(new Event("scroll")); });
-        await page.getByRole("button", { name: "回到最新", exact: true }).waitFor();
+        const jump = page.getByRole("button", { name: "回到底部", exact: true });
+        const dots = jump.locator(".assistant-transcript-jump-dots > i");
+        await dots.first().waitFor();
+        expect(await dots.count()).toBe(3);
+        expect((await jump.innerText()).trim()).toBe("");
         const before = await scroll.evaluate(element => element.scrollTop);
         drafts = [makeDraft("late-media")];
         streams[0].enqueue(line({ type: "lifecycle", phase: "tool_end", toolName: "creation_draft_upsert", toolCallId: "late", success: true }));
         await page.getByRole("button", { name: "将原生成内容放入输入区", exact: true }).waitFor({ state: "attached" });
         await page.waitForTimeout(100);
         expect(Math.abs(await scroll.evaluate(element => element.scrollTop) - before)).toBeLessThan(3);
-        await page.getByRole("button", { name: "回到最新", exact: true }).click();
-        await page.waitForFunction(() => { const element = document.querySelector(".creation-chat-scroll")!; return element.scrollHeight - element.scrollTop - element.clientHeight < 100; });
-        finish(0); expect(pageErrors.get(page)).toEqual([]);
+        finish(0);
+        await jump.locator("svg").waitFor();
+        expect(await dots.count()).toBe(0);
+        expect(Math.abs(await scroll.evaluate(element => element.scrollTop) - before)).toBeLessThan(3);
+        await jump.click();
+        await page.waitForFunction(() => {
+            const element = document.querySelector(".creation-chat-scroll")!;
+            return element.scrollHeight - element.scrollTop - element.clientHeight <= 1;
+        });
+        await jump.waitFor({ state: "hidden" });
+        expect(pageErrors.get(page)).toEqual([]);
     } finally { await page.close(); }
 });
 

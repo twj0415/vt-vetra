@@ -5,7 +5,6 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } fro
 import { validateChannelHeaders } from "@/components/channel-headers-editor";
 import { WorkspaceState } from "@/components/layout/workspace-state";
 import { mergeFetchedChannelModelProfiles, refreshModelCapabilities } from "@/lib/channel-model-catalog";
-import { MetasoAccount } from "./metaso-account";
 import { fetchPluginProviderCatalog } from "@/services/api/plugin-catalog";
 import type { ModelProtocolDefinition } from "@/lib/model-protocols";
 import { seedancePortraitModel } from "@/lib/seedance-portrait";
@@ -38,6 +37,7 @@ export function ChannelSettingsPane({ onOpenModels, onOpenRunningHub, requestedC
     const persistence = useSyncExternalStore(subscribeModelConfigPersistence, getModelConfigPersistenceState, getModelConfigPersistenceState);
     const [loadingChannelIds, setLoadingChannelIds] = useState<string[]>([]);
     const [serviceEditor, setServiceEditor] = useState<ModelChannel | null | undefined>(undefined);
+    const [serviceEditorTab, setServiceEditorTab] = useState<"connection" | "models">("connection");
     const requests = useRef(createChannelCatalogRequests());
     const deleting = useRef(new Set<string>());
     const [deleteFailures, setDeleteFailures] = useState<Record<string, string>>({});
@@ -66,7 +66,14 @@ export function ChannelSettingsPane({ onOpenModels, onOpenRunningHub, requestedC
     };
 
     const addChannel = () => {
+        setServiceEditorTab("connection");
         setServiceEditor(null);
+    };
+
+    const openServiceEditor = (channel: ModelChannel, tab: "connection" | "models") => {
+        cancelCatalog(channel.id);
+        setServiceEditorTab(tab);
+        setServiceEditor(channel);
     };
 
     const saveService = async (channel: ModelChannel) => {
@@ -81,9 +88,9 @@ export function ChannelSettingsPane({ onOpenModels, onOpenRunningHub, requestedC
         updateChannels(channels, latest);
         await flushModelConfig();
         const saved = getModelConfigPersistenceState();
-        if (saved.status === "error" || saved.dirty) throw new Error(saved.error || "渠道尚未保存，请重试");
+        if (saved.status !== "saved" || saved.dirty) throw new Error(saved.error || "渠道尚未保存，请重试");
         setPickedChannelId(channel.id);
-        message.success("渠道已保存，可在创作页选择模型");
+        message.success("渠道已保存，可在基础设置选择默认模型");
     };
 
     const deleteChannel = async (id: string) => {
@@ -146,7 +153,7 @@ export function ChannelSettingsPane({ onOpenModels, onOpenRunningHub, requestedC
             await flushModelConfig();
             const saved = getModelConfigPersistenceState();
             if (saved.status === "error" || saved.dirty) throw new Error(saved.error || "模型列表尚未保存，请重试");
-            message.success(`${latestChannel.name || "当前渠道"}模型列表已更新并保存`);
+            message.success(`${latestChannel.name || "当前渠道"}已选模型规格已更新并保存`);
         } catch (error) {
             if (requests.current.current(channel.id, request)) message.error(channelModelFetchErrorMessage(error));
         } finally {
@@ -180,6 +187,11 @@ export function ChannelSettingsPane({ onOpenModels, onOpenRunningHub, requestedC
                 </section>
             ) : null}
             {userChannels.length ? (
+                <>
+                <div className="settings-pane-header">
+                    <h2>模型渠道</h2>
+                    {onOpenModels ? <Button type="link" size="small" onClick={onOpenModels}>设置默认模型</Button> : null}
+                </div>
                 <div className="settings-channel-layout">
                     <aside className="settings-channel-master" aria-label="模型渠道">
                         <div className="settings-channel-master-head">
@@ -220,25 +232,22 @@ export function ChannelSettingsPane({ onOpenModels, onOpenRunningHub, requestedC
                                         <ChannelStatus channel={channel} persistence={persistence} />
                                     </div>
                                     <div className="settings-channel-detail-actions">
-                                    {servicePresetFor(channel) === "metaso" && <MetasoAccount channel={channel} />}
                                     <Button
                                         size="small"
                                         icon={<RefreshCw className="size-3.5" />}
                                         loading={loadingChannelIds.includes(channel.id)}
                                         onClick={() => void refreshChannelModels(channel)}
                                     >
-                                        获取模型列表
+                                        刷新已选模型规格
                                     </Button>
                                     <Button
                                         size="small"
                                         icon={<Pencil className="size-3.5" />}
-                                        onClick={() => {
-                                            cancelCatalog(channel.id);
-                                            setServiceEditor(channel);
-                                        }}
+                                        onClick={() => openServiceEditor(channel, "connection")}
                                     >
-                                        编辑
+                                        编辑渠道
                                     </Button>
+                                    <Button size="small" onClick={() => openServiceEditor(channel, "models")}>管理模型</Button>
                                     <Popconfirm classNames={{ root: "model-channel-delete-confirm" }} title="删除个人模型渠道？" description="该渠道关联的模型选择会同时移除。" okText="删除" cancelText="取消" okButtonProps={{ danger: true }} onOpenChange={recordChannelDeleteConfirmOpen} onConfirm={() => deleteChannel(channel.id)}>
                                         <Button
                                             title="删除渠道"
@@ -266,6 +275,7 @@ export function ChannelSettingsPane({ onOpenModels, onOpenRunningHub, requestedC
                 </div>
                     </div>
                 </div>
+                </>
             ) : (
                 <WorkspaceState
                     icon="settings"
@@ -278,7 +288,7 @@ export function ChannelSettingsPane({ onOpenModels, onOpenRunningHub, requestedC
                     }
                 />
             )}
-            {serviceEditor !== undefined && <ModelServiceEditor initial={serviceEditor || undefined} onClose={() => setServiceEditor(undefined)} onSave={saveService} />}
+            {serviceEditor !== undefined && <ModelServiceEditor initial={serviceEditor || undefined} initialTab={serviceEditorTab} onClose={() => setServiceEditor(undefined)} onSave={saveService} />}
         </Form>
     );
 }
@@ -400,10 +410,8 @@ function normalizeDefaultModel(value: string, options: string[]) {
 }
 
 function channelModelFetchErrorMessage(error: unknown) {
-    if (getTransportFailureKind(error) === "timeout") return "读取模型目录超时，请检查地址和网络后重试；也可以手动添加模型 ID";
-    const detail = getErrorMessage(error, "读取模型失败");
-    if (detail.includes("不允许访问本机") || detail.includes("不允许访问保留地址")) return `${detail}；可信私网服务需由部署管理员配置 CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS`;
-    return `${detail}；也可以直接在模型列表中手动输入模型名`;
+    if (getTransportFailureKind(error) === "timeout") return "读取模型目录超时，请检查地址和网络后重试";
+    return getErrorMessage(error, "读取模型失败");
 }
 
 function channelConnectionError(channel: ModelChannel) {

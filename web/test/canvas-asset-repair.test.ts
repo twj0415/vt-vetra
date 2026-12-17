@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 
-import { findCanvasNodeAsset } from "@/lib/canvas/canvas-node-asset";
+import { findCanvasNodeAsset, refreshCanvasAudioDurations } from "@/lib/canvas/canvas-node-asset";
 import { collectCanvasMediaAssetIds, rebindInconsistentCanvasAssets, repairMissingCanvasAssets } from "@/services/canvas-asset-repair";
 import { canvasAssetSaveFilter } from "@/services/project-asset-sync";
 import { useAssetStore, type Asset } from "@/stores/use-asset-store";
@@ -32,6 +32,23 @@ function videoNode(id: string, assetId: string | undefined, storageKey: string):
         metadata: { assetId, storageKey, content: "blob:http://localhost/preview" },
     };
 }
+
+test("音频节点只同步同一素材、同一文件的已确认时长", () => {
+    const asset: Asset = {
+        ...videoAsset("voice"), kind: "audio", status: "confirmed",
+        data: { url: "/api/resources/new/file", storageKey: "resource:new", durationMs: 7000, bytes: 336044, mimeType: "audio/wav" },
+    };
+    const node = { ...videoNode("audio", asset.id, "resource:new"), type: CanvasNodeType.Audio, metadata: { assetId: asset.id, storageKey: "resource:new", durationMs: 9980 } };
+    const other = { ...node, id: "old", metadata: { ...node.metadata, storageKey: "resource:old" } };
+    const nodes = [node, other];
+    const repaired = refreshCanvasAudioDurations(nodes, [asset]);
+    expect(repaired[0]?.metadata).toEqual({ ...node.metadata, durationMs: 7000 });
+    expect(repaired[1]).toBe(other);
+    expect(node.metadata.durationMs).toBe(9980);
+    expect(refreshCanvasAudioDurations(repaired, [asset])).toBe(repaired);
+    expect(refreshCanvasAudioDurations(nodes, [{ ...asset, status: "draft" }])).toBe(nodes);
+    expect(refreshCanvasAudioDurations(nodes, [{ ...asset, id: "different" }])).toBe(nodes);
+});
 
 test("只有当前内容已确认入库才收起保存操作，保留上传重试、分类变更和关联作品的入口", () => {
     const asset: Asset = { ...videoAsset("owned", "resource:source"), status: "confirmed", category: "material" };

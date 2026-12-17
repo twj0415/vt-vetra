@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"infinite-canvas/backend/internal/app"
+	"infinite-canvas/backend/internal/outbound"
 
 	"github.com/gin-gonic/gin"
 )
@@ -54,10 +55,18 @@ func proxyCustomRelayRequest(c *gin.Context, policy app.RuntimeRequestPolicy) {
 }
 
 func proxyCustomRelayRequestWithService(c *gin.Context, policy app.RuntimeRequestPolicy, svc *app.Service) {
-	target, err := app.ValidateCustomRelayURL(c.GetHeader("X-Canvas-Upstream-URL"))
+	route, err := svc.SavedChannelRoute(c.GetHeader("X-Canvas-Channel-ID"), c.GetHeader("X-Canvas-Upstream-Base-URL"))
 	if err != nil {
 		failService(c, err)
 		return
+	}
+	target, err := outbound.ValidateRelayTarget(c.GetHeader("X-Canvas-Upstream-URL"), route)
+	if err != nil {
+		failService(c, app.BadAuthRequest(err.Error()))
+		return
+	}
+	if !route.Matches(target) {
+		route = outbound.ChannelRoute{}
 	}
 	apiFormat := strings.ToLower(strings.TrimSpace(c.GetHeader("X-Canvas-Upstream-Format")))
 	if apiFormat == "" {
@@ -78,7 +87,7 @@ func proxyCustomRelayRequestWithService(c *gin.Context, policy app.RuntimeReques
 			apiKey = parsed
 		}
 	}
-	if apiKey == "" {
+	if apiKey == "" && !(route.Local() && apiFormat == "openai") {
 		fail(c, http.StatusUnauthorized, errors.New("自定义渠道 API Key 无效"))
 		return
 	}
@@ -122,19 +131,21 @@ func proxyCustomRelayRequestWithService(c *gin.Context, policy app.RuntimeReques
 	}
 	app.ApplyOutboundHeaders(upstreamReq, headers)
 	app.ApplyDefaultOutboundHeaders(upstreamReq)
-	if target.Host == "metaso.cn" && target.Path == "/api/h3/prices" {
-		// Public prices are outside the authenticated MiniMax API prefix.
-		upstreamReq.Header = http.Header{"Accept": {"application/json"}}
-	} else if apiFormat == "gemini" {
+	if apiFormat == "gemini" {
 		upstreamReq.Header.Set("x-goog-api-key", apiKey)
 	} else if apiFormat == "claude" {
 		upstreamReq.Header.Set("x-api-key", apiKey)
 		upstreamReq.Header.Set("anthropic-version", "2023-06-01")
-	} else {
+	} else if apiKey != "" {
 		upstreamReq.Header.Set("Authorization", "Bearer "+apiKey)
 	}
 
-	resp, err := customRelayClient(time.Duration(policy.CustomRelayTimeoutMinutes) * time.Minute).Do(upstreamReq)
+	timeout := time.Duration(policy.CustomRelayTimeoutMinutes) * time.Minute
+	client := customRelayClient(timeout)
+	if route.Active() {
+		client = route.Client(timeout)
+	}
+	resp, err := client.Do(upstreamReq)
 	if err != nil {
 		fail(c, http.StatusBadGateway, errors.New(userFacingRelayError(svc, errors.New("自定义渠道上游连接失败"))))
 		return

@@ -55,6 +55,7 @@ export async function modelFixture(directory, selected, available, onRequest = (
       frame({ role: 'assistant', tool_calls: toolCalls.map((call, index) => ({ index, id: call.id || 'fixture-tool-' + index, type: 'function', function: { name: call.name, arguments: JSON.stringify(call.args) } })) });
       frame({}, 'tool_calls');
     } else { frame({ role: 'assistant', content: completedTool ? '' : scripted?.text || `Actual ${body.model} reply` }); frame({}, 'stop'); }
+    if (scripted?.usage) res.write('data: ' + JSON.stringify({ id: 'fixture', object: 'chat.completion.chunk', choices: [], usage: scripted.usage }) + '\n\n');
     res.end('data: [DONE]\n\n');
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));

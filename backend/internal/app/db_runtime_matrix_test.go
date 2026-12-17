@@ -35,7 +35,7 @@ func TestDBRuntimeVideoRestartRecovery(t *testing.T) {
 						_, _ = w.Write([]byte(`{"code":"success","data":{}}`))
 						return
 					}
-					_, _ = w.Write([]byte(`{"code":"success","data":{"task_id":"persisted-provider-id"}}`))
+					_, _ = w.Write([]byte(`{"id":"persisted-provider-id","status":"queued"}`))
 					return
 				}
 				if r.URL.Path == "/video.mp4" {
@@ -43,11 +43,11 @@ func TestDBRuntimeVideoRestartRecovery(t *testing.T) {
 					_, _ = w.Write([]byte("matrix video bytes"))
 					return
 				}
-				if r.URL.Path != "/v1/video/generations/persisted-provider-id" {
+				if r.URL.Path != "/v1/videos/persisted-provider-id" {
 					t.Errorf("wrong recovery URL %s", r.URL.Path)
 				}
 				polls.Add(1)
-				_, _ = w.Write([]byte(`{"code":"success","data":{"task_id":"persisted-provider-id","status":"SUCCESS","result_url":"` + upstream.URL + `/video.mp4"}}`))
+				_, _ = w.Write([]byte(`{"id":"persisted-provider-id","status":"completed","video_url":"` + upstream.URL + `/video.mp4"}`))
 			}))
 			defer upstream.Close()
 			dir := t.TempDir()
@@ -67,7 +67,7 @@ func TestDBRuntimeVideoRestartRecovery(t *testing.T) {
 					t.Fatalf("claim: %v", err)
 				}
 				ctx := withProviderAnalytics(context.Background(), s, *claimed)
-				input := canvasGenerationInput{Mode: "video", Config: providerConfig{BaseURL: upstream.URL, APIKey: "fixture-key", Model: "fixture-model", InterfaceType: "newapi-channel-2"}}
+				input := canvasGenerationInput{Mode: "video", Config: providerConfig{BaseURL: upstream.URL, APIKey: "fixture-key", Model: "fixture-model", InterfaceType: "openai-video"}}
 				policy := fastVideoPollPolicy()
 				policy.InitialDelay = time.Millisecond
 				policy.Sleep = func(context.Context, time.Duration) error { return context.Canceled }
@@ -139,10 +139,10 @@ func TestDBRuntimeGenerationMatrix(t *testing.T) {
 						_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"matrix text output"}}]}`))
 					case "/v1/images/generations":
 						_, _ = w.Write([]byte(`{"data":[{"b64_json":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a9l8AAAAASUVORK5CYII="}]}`))
-					case "/v1/video/generations":
-						_, _ = w.Write([]byte(`{"code":"success","data":{"task_id":"matrix-original"}}`))
-					case "/v1/video/generations/matrix-original":
-						_, _ = w.Write([]byte(`{"code":"success","data":{"task_id":"matrix-original","status":"SUCCESS","result_url":"` + upstream.URL + `/video.mp4"}}`))
+					case "/v1/videos":
+						_, _ = w.Write([]byte(`{"id":"matrix-original","status":"queued"}`))
+					case "/v1/videos/matrix-original":
+						_, _ = w.Write([]byte(`{"id":"matrix-original","status":"completed","video_url":"` + upstream.URL + `/video.mp4"}`))
 					case "/video.mp4":
 						w.Header().Set("Content-Type", "video/mp4")
 						_, _ = w.Write([]byte("matrix video bytes"))
@@ -204,7 +204,7 @@ func TestDBRuntimeGenerationMatrix(t *testing.T) {
 }
 
 func dbRuntimeRequest(mode, base string) CreateTaskRequest {
-	protocol := map[string]string{"text": "chat-completion", "image": "openai-image", "video": "newapi-channel-2"}[mode]
+	protocol := map[string]string{"text": "chat-completion", "image": "openai-image", "video": "openai-video"}[mode]
 	return CreateTaskRequest{Type: "canvas_" + mode, Prompt: "matrix fixture", Input: map[string]any{"mode": mode, "config": map[string]any{"baseUrl": base, "apiKey": "fixture-key", "model": "fixture-model", "interfaceType": protocol}}}
 }
 

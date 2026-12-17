@@ -132,7 +132,7 @@ func Execute(ctx context.Context, input Input) (map[string]any, error) {
 			return nil, err
 		}
 	}
-	result, taskErr := dispatch(ctx, input)
+	result, taskErr := dispatch(input.Config.ChannelRoute.Bind(ctx), input)
  if taskErr == nil && input.Mode == "text" && outputContract(input) != "" {
   value, err := structured.Parse(outputContract(input), stringField(result, "text"))
   if err != nil { return nil, err }
@@ -230,7 +230,8 @@ func validatePreparedInput(ctx context.Context, input Input) error {
 			return errors.New("后端任务队列暂不支持该 Gemini 调用格式，请选择已安装的 Gemini 协议插件")
 		}
 	}
-	if strings.TrimSpace(input.Config.BaseURL) == "" || strings.TrimSpace(input.Config.APIKey) == "" || strings.TrimSpace(input.Config.Model) == "" {
+	keyOptional := input.Config.ChannelRoute.Local() && input.Config.APIFormat == "openai"
+	if strings.TrimSpace(input.Config.BaseURL) == "" || (!keyOptional && strings.TrimSpace(input.Config.APIKey) == "") || strings.TrimSpace(input.Config.Model) == "" {
 		return errors.New("后端生成任务缺少 Base URL、API Key 或模型名")
 	}
 	if err := validateInterfaceForContext(ctx, input.Mode, input.Config.InterfaceType); err != nil {

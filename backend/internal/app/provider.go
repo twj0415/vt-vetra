@@ -450,6 +450,13 @@ func (s *Service) resolveProviderConfig(config providerConfig) (providerConfig, 
 		channelID = modelcatalog.SystemChannelIDFromBaseURL(config.BaseURL)
 	}
 	if channelID == "" {
+		config.ChannelRoute, err = s.SavedChannelRoute(config.LocalChannelID, config.BaseURL)
+		if err != nil {
+			return providerConfig{}, err
+		}
+		if config.ChannelRoute.Active() {
+			return config, nil
+		}
 		if _, err := ValidateOutboundURL(config.BaseURL); err != nil {
 			return providerConfig{}, err
 		}

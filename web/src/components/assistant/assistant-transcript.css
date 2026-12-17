@@ -1,0 +1,57 @@
+.assistant-transcript {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    min-width: 0;
+}
+.assistant-transcript-viewport {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+.assistant-transcript[data-scrollable="false"],
+.assistant-transcript[data-scrollable="false"] > .assistant-transcript-viewport {
+    flex: none;
+    overflow: visible;
+    scrollbar-gutter: auto;
+}
+.assistant-transcript-jump {
+    position: absolute;
+    z-index: 1;
+    inset-inline: 0;
+    inset-block-end: var(--assistant-transcript-jump-offset, var(--space-2));
+    margin-inline: auto;
+    display: grid;
+    place-items: center;
+    inline-size: var(--assistant-transcript-jump-size, var(--space-8));
+    block-size: var(--assistant-transcript-jump-size, var(--space-8));
+    padding: 0;
+    border: var(--stroke-1) solid var(--assistant-transcript-jump-border, var(--user-border));
+    border-radius: var(--r-full);
+    background: var(--assistant-transcript-jump-bg, var(--user-surface-raised));
+    color: var(--assistant-transcript-jump-fg, var(--user-ink));
+    box-shadow: var(--elevation-card-hover);
+    cursor: pointer;
+}
+.assistant-transcript-jump:hover { background: var(--assistant-transcript-jump-hover, var(--user-surface-hover)); }
+.assistant-transcript-jump:focus-visible { outline: 2px solid var(--user-focus-ring); outline-offset: 2px; }
+.assistant-transcript-jump-dots { display: flex; align-items: center; gap: var(--space-half); }
+.assistant-transcript-jump-dots > i {
+    inline-size: var(--space-1);
+    block-size: var(--space-1);
+    border-radius: var(--r-full);
+    background: currentColor;
+    animation: assistant-transcript-dot-pulse 450ms var(--motion-ease-out) infinite alternate;
+}
+.assistant-transcript-jump-dots > i:nth-child(2) { animation-delay: 75ms; }
+.assistant-transcript-jump-dots > i:nth-child(3) { animation-delay: 150ms; }
+@keyframes assistant-transcript-dot-pulse {
+    from { opacity: .35; transform: translateY(0); }
+    to { opacity: 1; transform: translateY(calc(-1 * var(--space-half))); }
+}
+@media (prefers-reduced-motion: reduce) {
+    .assistant-transcript-jump-dots > i { animation: none; }
+}

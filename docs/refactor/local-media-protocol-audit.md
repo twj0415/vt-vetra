@@ -1,6 +1,6 @@
-# 本地素材传输协议审查
+# 本地素材传输协议审查（历史记录）
 
-本报告针对当前工作区的本地素材、Base64、文件上传和在线地址约束。它是代码审查记录，不是全部供应商或模型的生产验收结论。
+本报告记录协议精简前的本地素材、Base64、文件上传和在线地址约束。下文包数、协议名和审查结论均对应当时的代码。当前桌面预装 12 个协议，见[预装协议清单](../../plugin-packages/desktop-protocols.json)。
 
 ## 范围与证据
 
@@ -26,17 +26,17 @@
 
 | 协议 ID | 代码表现与判断 |
 | --- | --- |
-| [agnes-video](../../plugin-packages/agnes-video-25/manifest.json) | 所有参考素材被前置拦截；已查资料不足以确认本 profile 的内嵌合同 |
-| [agnes-video-v20](../../plugin-packages/agnes-video-v20/manifest.json) | 所有参考素材被前置拦截；需供应商原始合同确认，不能据同品牌推断 |
-| [autodl-comfyui](../../plugin-packages/autodl-comfyui/manifest.json) | 前置强制 HTTPS；工作流媒体类型需逐工作流确认 |
-| [autodl-comfyui-audio](../../plugin-packages/autodl-comfyui/manifest.json) | 参考音频前置强制 HTTPS；需工作流原始合同确认 |
-| [dashscope-wan-video](../../plugin-packages/dashscope-wan-video/manifest.json) | 已确认首帧 img_url 支持 Base64，却被统一拦截；audio_url 仍要求公网地址，应按素材类型拆分 |
-| [dashscope-wanx-image](../../plugin-packages/dashscope-wanx-image/manifest.json) | 旧 text2image/image-synthesis profile；不能套用新 Wan 图像接口的 Base64 结论；REST ref_image 与当前 ref_img 映射也需纠正 |
-| [newapi-channel-1](../../plugin-packages/newapi-media-task-v1/manifest.json) | manifest 为 true，但 media_policy.go 提前返回 false；实际不走该 URL 拦截，存在声明与执行矛盾 |
-| [newapi-channel-2](../../plugin-packages/newapi-video-generations-v1/manifest.json) | 前置强制 HTTPS；/v1/video/generations 包装需按实际网关合同确认 |
-| [novita-video](../../plugin-packages/novita-video/manifest.json) | 当前 /v3/video/create + image_url；官方另有 /v3/async/img2video + image_file(Base64)，不能只改开关冒充该接口 |
-| [rolldek-wan-video](../../plugin-packages/rolldek-wan-video/manifest.json) | 前置强制 HTTPS；尚未获得可核实的对应官方内嵌/上传合同 |
-| [xai-video](../../plugin-packages/xai-video/manifest.json) | 已确认官方图生视频支持 Data URI，但插件 requiresPublicMediaUrls=true 导致本地图片提前被拦截 |
+| `agnes-video` | 所有参考素材被前置拦截；已查资料不足以确认本 profile 的内嵌合同 |
+| `agnes-video-v20` | 所有参考素材被前置拦截；需供应商原始合同确认，不能据同品牌推断 |
+| `autodl-comfyui` | 前置强制 HTTPS；工作流媒体类型需逐工作流确认 |
+| `autodl-comfyui-audio` | 参考音频前置强制 HTTPS；需工作流原始合同确认 |
+| `dashscope-wan-video` | 已确认首帧 img_url 支持 Base64，却被统一拦截；audio_url 仍要求公网地址，应按素材类型拆分 |
+| `dashscope-wanx-image` | 旧 text2image/image-synthesis profile；不能套用新 Wan 图像接口的 Base64 结论；REST ref_image 与当前 ref_img 映射也需纠正 |
+| `newapi-channel-1` | manifest 为 true，但 media_policy.go 提前返回 false；实际不走该 URL 拦截，存在声明与执行矛盾 |
+| `newapi-channel-2` | 前置强制 HTTPS；/v1/video/generations 包装需按实际网关合同确认 |
+| `novita-video` | 当前 /v3/video/create + image_url；官方另有 /v3/async/img2video + image_file(Base64)，不能只改开关冒充该接口 |
+| `rolldek-wan-video` | 前置强制 HTTPS；尚未获得可核实的对应官方内嵌/上传合同 |
+| `xai-video` | 已确认官方图生视频支持 Data URI，但插件 requiresPublicMediaUrls=true 导致本地图片提前被拦截 |
 
 ## 全量协议清单
 
@@ -46,107 +46,107 @@ true/false 是 manifest 的 requiresPublicMediaUrls；未声明在此字段上�
 
 | 协议 ID | 强制在线声明 | 当前本地素材路径与问题 |
 | --- | --- | --- |
-| [adobe-firefly](../../plugin-packages/adobe-firefly/manifest.json) | false | 通用 JSON 模板；未实现专用素材上传或资源 ID 映射，待核对 |
-| [agnes-image](../../plugin-packages/agnes-image/manifest.json) | false | 明确优先使用 media.dataUrl，再使用 media.url；代码可组装内嵌图片 |
-| [baidu-qianfan-image](../../plugin-packages/baidu-qianfan-image/manifest.json) | false | 通用 images/videos/audios JSON 模板；无供应商专用本地转换或上传，需按实际 endpoint/model 核对 |
-| [bfl-flux](../../plugin-packages/bfl-flux/manifest.json) | false | 通用 images/videos/audios JSON 模板；无供应商专用本地转换或上传，需按实际 endpoint/model 核对 |
-| [dashscope-qwen-image](../../plugin-packages/dashscope-qwen-image/manifest.json) | false | 明确将本地 Data URI 映射到 input.messages[].content[].image |
-| [dashscope-wanx-image](../../plugin-packages/dashscope-wanx-image/manifest.json) | true | 旧 text2image/image-synthesis profile；不能套用新 Wan 图像接口的 Base64 结论；REST ref_image 与当前 ref_img 映射也需纠正 |
-| [fal-queue-image](../../plugin-packages/fal-queue-image/manifest.json) | false | 允许 Data URI 进入默认 input，但实际字段和大小限制依具体模型 schema；无通用自动上传 |
-| [gemini-image](../../plugin-packages/google-gemini-image/manifest.json) | false | 明确转 inlineData.mimeType/data；存在专用本地图片转换 |
-| [ideogram-image](../../plugin-packages/ideogram-image/manifest.json) | false | 声明 multipart 文件，宿主读取素材字节后上传；无需手填公网地址 |
-| [kling-image](../../plugin-packages/kling-image/manifest.json) | false | 通用 images/videos/audios JSON 模板；无供应商专用本地转换或上传，需按实际 endpoint/model 核对 |
-| [minimax-image](../../plugin-packages/minimax-image/manifest.json) | false | 通用 images/videos/audios JSON 模板；无供应商专用本地转换或上传，需按实际 endpoint/model 核对 |
-| [openai-image](../../plugin-packages/openai-images/manifest.json) | false | 有内容类型条件分支和 multipart 编辑文件映射；本地素材走文件字节 |
-| [recraft-image](../../plugin-packages/recraft-image/manifest.json) | false | 通用 images/videos/audios JSON 模板；无供应商专用本地转换或上传，需按实际 endpoint/model 核对 |
-| [replicate-prediction-image](../../plugin-packages/replicate-prediction-image/manifest.json) | false | 默认 input 接收 Data URI；用户自定义完整 input 时需确保字段引用本地素材，不能假定自动填对 |
-| [runway-image](../../plugin-packages/runway-image/manifest.json) | false | 通用 images 模板；官方支持 Data URI，但仍需改为该 endpoint 的专用字段 |
-| [stability-image](../../plugin-packages/stability-image/manifest.json) | false | 声明 multipart 文件，宿主读取素材字节；不依赖公网 URL |
-| [tencent-hunyuan-image](../../plugin-packages/tencent-hunyuan-image/manifest.json) | false | 通用 images/videos/audios JSON 模板；无供应商专用本地转换或上传，需按实际 endpoint/model 核对 |
-| [vertex-imagen](../../plugin-packages/vertex-imagen/manifest.json) | false | 通用 images/videos/audios JSON 模板；无供应商专用本地转换或上传，需按实际 endpoint/model 核对 |
-| [volcengine-ark-agent-plan-image](../../plugin-packages/volcengine-ark-agent-plan-seedream/manifest.json) | false | image 字段接受本地 Data URI 映射；未发现统一 URL 拦截 |
-| [volcengine-ark-image](../../plugin-packages/volcengine-ark-seedream/manifest.json) | false | image 字段接受本地 Data URI 映射；未发现统一 URL 拦截 |
-| [volcengine-jimeng-image](../../plugin-packages/volcengine-jimeng-image/manifest.json) | false | 本地图片专门拆为 binary_data_base64；外链单独放 image_urls |
-| [grok-image](../../plugin-packages/xai-grok-images/manifest.json) | false | image.url 接收 media.value；未发现统一 URL 拦截 |
-| [zhipu-cogview](../../plugin-packages/zhipu-cogview/manifest.json) | false | 通用 images/videos/audios JSON 模板；无供应商专用本地转换或上传，需按实际 endpoint/model 核对 |
+| `adobe-firefly` | false | 通用 JSON 模板；未实现专用素材上传或资源 ID 映射，待核对 |
+| `agnes-image` | false | 明确优先使用 media.dataUrl，再使用 media.url；代码可组装内嵌图片 |
+| `baidu-qianfan-image` | false | 通用 images/videos/audios JSON 模板；无供应商专用本地转换或上传，需按实际 endpoint/model 核对 |
+| `bfl-flux` | false | 通用 images/videos/audios JSON 模板；无供应商专用本地转换或上传，需按实际 endpoint/model 核对 |
+| `dashscope-qwen-image` | false | 明确将本地 Data URI 映射到 input.messages[].content[].image |
+| `dashscope-wanx-image` | true | 旧 text2image/image-synthesis profile；不能套用新 Wan 图像接口的 Base64 结论；REST ref_image 与当前 ref_img 映射也需纠正 |
+| `fal-queue-image` | false | 允许 Data URI 进入默认 input，但实际字段和大小限制依具体模型 schema；无通用自动上传 |
+| `gemini-image` | false | 明确转 inlineData.mimeType/data；存在专用本地图片转换 |
+| `ideogram-image` | false | 声明 multipart 文件，宿主读取素材字节后上传；无需手填公网地址 |
+| `kling-image` | false | 通用 images/videos/audios JSON 模板；无供应商专用本地转换或上传，需按实际 endpoint/model 核对 |
+| `minimax-image` | false | 通用 images/videos/audios JSON 模板；无供应商专用本地转换或上传，需按实际 endpoint/model 核对 |
+| `openai-image` | false | 有内容类型条件分支和 multipart 编辑文件映射；本地素材走文件字节 |
+| `recraft-image` | false | 通用 images/videos/audios JSON 模板；无供应商专用本地转换或上传，需按实际 endpoint/model 核对 |
+| `replicate-prediction-image` | false | 默认 input 接收 Data URI；用户自定义完整 input 时需确保字段引用本地素材，不能假定自动填对 |
+| `runway-image` | false | 通用 images 模板；官方支持 Data URI，但仍需改为该 endpoint 的专用字段 |
+| `stability-image` | false | 声明 multipart 文件，宿主读取素材字节；不依赖公网 URL |
+| `tencent-hunyuan-image` | false | 通用 images/videos/audios JSON 模板；无供应商专用本地转换或上传，需按实际 endpoint/model 核对 |
+| `vertex-imagen` | false | 通用 images/videos/audios JSON 模板；无供应商专用本地转换或上传，需按实际 endpoint/model 核对 |
+| `volcengine-ark-agent-plan-image` | false | image 字段接受本地 Data URI 映射；未发现统一 URL 拦截 |
+| `volcengine-ark-image` | false | image 字段接受本地 Data URI 映射；未发现统一 URL 拦截 |
+| `volcengine-jimeng-image` | false | 本地图片专门拆为 binary_data_base64；外链单独放 image_urls |
+| `grok-image` | false | image.url 接收 media.value；未发现统一 URL 拦截 |
+| `zhipu-cogview` | false | 通用 images/videos/audios JSON 模板；无供应商专用本地转换或上传，需按实际 endpoint/model 核对 |
 
 ### 视频协议（30）
 
 | 协议 ID | 强制在线声明 | 当前本地素材路径与问题 |
 | --- | --- | --- |
-| [agnes-video](../../plugin-packages/agnes-video-25/manifest.json) | true | 所有参考素材被前置拦截；已查资料不足以确认本 profile 的内嵌合同 |
-| [agnes-video-v20](../../plugin-packages/agnes-video-v20/manifest.json) | true | 所有参考素材被前置拦截；需供应商原始合同确认，不能据同品牌推断 |
-| [autodl-comfyui](../../plugin-packages/autodl-comfyui/manifest.json) | true | 前置强制 HTTPS；工作流媒体类型需逐工作流确认 |
-| [baidu-video](../../plugin-packages/baidu-video/manifest.json) | false | 通用 images/videos/audios JSON 模板；无供应商专用本地转换或上传，需按实际 endpoint/model 核对 |
-| [dashscope-wan-video](../../plugin-packages/dashscope-wan-video/manifest.json) | true | 已确认首帧 img_url 支持 Base64，却被统一拦截；audio_url 仍要求公网地址，应按素材类型拆分 |
-| [fal-queue-video](../../plugin-packages/fal-queue-video/manifest.json) | false | 允许 Data URI 进入默认 input，但实际字段和大小限制依具体模型 schema；无通用自动上传 |
-| [full-video](../../plugin-packages/full-video/manifest.json) | 未声明 | 保留本地资源引用，经宿主分片上传 /v1/media/uploads 后再创建任务；已有上传流程 |
-| [gemini-veo](../../plugin-packages/google-gemini-veo/manifest.json) | false | 存在 Data URI 拆分，但 predictLongRunning 模板使用 image.inlineData；需核对所选 Veo API 版本，不标为已验证可用 |
-| [kling-video](../../plugin-packages/kling-video/manifest.json) | false | 通用 images/videos/audios JSON 模板；无供应商专用本地转换或上传，需按实际 endpoint/model 核对 |
-| [luma-dream-machine](../../plugin-packages/luma-dream-machine/manifest.json) | false | 错误放行本地 Data URI：官方当前文档明确要求 CDN 图片 URL，并使用 keyframes；当前为通用 images 模板 |
-| [minimax-video](../../plugin-packages/metaso/manifest.json) | false | 已在前一轮改为 2.0.1，解除强制 URL；已测本地图片→Data URI→content[]，秘塔实际兼容待用户生成验证 |
-| [newapi-channel-1](../../plugin-packages/newapi-media-task-v1/manifest.json) | true | manifest 为 true，但 media_policy.go 提前返回 false；实际不走该 URL 拦截，存在声明与执行矛盾 |
-| [newapi-channel-2](../../plugin-packages/newapi-video-generations-v1/manifest.json) | true | 前置强制 HTTPS；/v1/video/generations 包装需按实际网关合同确认 |
-| [novita-video](../../plugin-packages/novita-video/manifest.json) | true | 当前 /v3/video/create + image_url；官方另有 /v3/async/img2video + image_file(Base64)，不能只改开关冒充该接口 |
-| [newapi](../../plugin-packages/openai-videos/manifest.json) | false | OpenAI Videos profile 使用 multipart input_reference；无需公网 URL，仍取决于网关实现 |
-| [pika-via-fal](../../plugin-packages/pika-via-fal/manifest.json) | false | 经 fal 模型 schema；默认 input 接收 Data URI，未实现所有模型的专用字段/上传流程 |
-| [pixverse-video](../../plugin-packages/pixverse-video/manifest.json) | false | 通用 images/videos/audios JSON 模板；无供应商专用本地转换或上传，需按实际 endpoint/model 核对 |
-| [replicate-prediction-video](../../plugin-packages/replicate-prediction-video/manifest.json) | false | 默认 input 接收 Data URI；具体模型 input schema 和大小限制待逐模型确认 |
-| [rolldek-wan-video](../../plugin-packages/rolldek-wan-video/manifest.json) | true | 前置强制 HTTPS；尚未获得可核实的对应官方内嵌/上传合同 |
-| [runninghub-workflow](../../plugin-packages/runninghub-workflow/manifest.json) | false | 这是独立声明式入口，默认地址还是本机 8188，body 为通用 input；不能与 3 个 RunningHub 专用宿主入口混为一谈 |
-| [runway-video](../../plugin-packages/runway-video/manifest.json) | false | 通用 prompt/images/aspect_ratio 模板；官方需要 promptText/promptImage/ratio 等字段；放行 Base64 仍会有参数问题 |
-| [seedance-videos-compatible](../../plugin-packages/seedance-videos-compatible/manifest.json) | false | 自定义网关通用 JSON 包装，字段和内嵌能力由该网关决定 |
-| [tencent-hunyuan-video](../../plugin-packages/tencent-hunyuan-video/manifest.json) | false | 通用 images/videos/audios JSON 模板；无供应商专用本地转换或上传，需按实际 endpoint/model 核对 |
-| [vertex-veo](../../plugin-packages/vertex-veo/manifest.json) | false | 通用 images/videos/audios JSON 模板；无供应商专用本地转换或上传，需按实际 endpoint/model 核对 |
-| [vidu-video](../../plugin-packages/vidu-video/manifest.json) | false | 通用 images/videos/audios JSON 模板；无供应商专用本地转换或上传，需按实际 endpoint/model 核对 |
-| [volcengine-ark-agent-plan-video](../../plugin-packages/volcengine-ark-agent-plan-seedance/manifest.json) | false | 宿主提前采用 PreferHTTPS，失败后可读本地 Data URI；manifest=false，但生成器仍写 true |
-| [volcengine-ark-video](../../plugin-packages/volcengine-ark-seedance/manifest.json) | false | 宿主提前采用 PreferHTTPS，失败后可读本地 Data URI；manifest=false，但生成器仍写 true |
-| [volcengine-jimeng-video](../../plugin-packages/volcengine-jimeng-video/manifest.json) | false | image_urls 直接使用 media.value；未见本地 Base64 专用字段转换，须核对 req_key 对应合同 |
-| [xai-video](../../plugin-packages/xai-video/manifest.json) | true | 已确认官方图生视频支持 Data URI，但插件 requiresPublicMediaUrls=true 导致本地图片提前被拦截 |
-| [zhipu-cogvideox](../../plugin-packages/zhipu-cogvideox/manifest.json) | false | 通用 images/videos/audios JSON 模板；无供应商专用本地转换或上传，需按实际 endpoint/model 核对 |
+| `agnes-video` | true | 所有参考素材被前置拦截；已查资料不足以确认本 profile 的内嵌合同 |
+| `agnes-video-v20` | true | 所有参考素材被前置拦截；需供应商原始合同确认，不能据同品牌推断 |
+| `autodl-comfyui` | true | 前置强制 HTTPS；工作流媒体类型需逐工作流确认 |
+| `baidu-video` | false | 通用 images/videos/audios JSON 模板；无供应商专用本地转换或上传，需按实际 endpoint/model 核对 |
+| `dashscope-wan-video` | true | 已确认首帧 img_url 支持 Base64，却被统一拦截；audio_url 仍要求公网地址，应按素材类型拆分 |
+| `fal-queue-video` | false | 允许 Data URI 进入默认 input，但实际字段和大小限制依具体模型 schema；无通用自动上传 |
+| `full-video` | 未声明 | 保留本地资源引用，经宿主分片上传 /v1/media/uploads 后再创建任务；已有上传流程 |
+| `gemini-veo` | false | 存在 Data URI 拆分，但 predictLongRunning 模板使用 image.inlineData；需核对所选 Veo API 版本，不标为已验证可用 |
+| `kling-video` | false | 通用 images/videos/audios JSON 模板；无供应商专用本地转换或上传，需按实际 endpoint/model 核对 |
+| `luma-dream-machine` | false | 错误放行本地 Data URI：官方当前文档明确要求 CDN 图片 URL，并使用 keyframes；当前为通用 images 模板 |
+| `minimax-video` | false | 已在前一轮改为 2.0.1，解除强制 URL；已测本地图片→Data URI→content[]，秘塔实际兼容待用户生成验证 |
+| `newapi-channel-1` | true | manifest 为 true，但 media_policy.go 提前返回 false；实际不走该 URL 拦截，存在声明与执行矛盾 |
+| `newapi-channel-2` | true | 前置强制 HTTPS；/v1/video/generations 包装需按实际网关合同确认 |
+| `novita-video` | true | 当前 /v3/video/create + image_url；官方另有 /v3/async/img2video + image_file(Base64)，不能只改开关冒充该接口 |
+| `openai-video` | false | OpenAI Videos profile 使用 multipart input_reference，无需公网 URL，仍取决于网关实现 |
+| `pika-via-fal` | false | 经 fal 模型 schema；默认 input 接收 Data URI，未实现所有模型的专用字段/上传流程 |
+| `pixverse-video` | false | 通用 images/videos/audios JSON 模板；无供应商专用本地转换或上传，需按实际 endpoint/model 核对 |
+| `replicate-prediction-video` | false | 默认 input 接收 Data URI；具体模型 input schema 和大小限制待逐模型确认 |
+| `rolldek-wan-video` | true | 前置强制 HTTPS；尚未获得可核实的对应官方内嵌/上传合同 |
+| `runninghub-workflow` | false | 这是独立声明式入口，默认地址还是本机 8188，body 为通用 input；不能与 3 个 RunningHub 专用宿主入口混为一谈 |
+| `runway-video` | false | 通用 prompt/images/aspect_ratio 模板；官方需要 promptText/promptImage/ratio 等字段；放行 Base64 仍会有参数问题 |
+| `seedance-videos-compatible` | false | 自定义网关通用 JSON 包装，字段和内嵌能力由该网关决定 |
+| `tencent-hunyuan-video` | false | 通用 images/videos/audios JSON 模板；无供应商专用本地转换或上传，需按实际 endpoint/model 核对 |
+| `vertex-veo` | false | 通用 images/videos/audios JSON 模板；无供应商专用本地转换或上传，需按实际 endpoint/model 核对 |
+| `vidu-video` | false | 通用 images/videos/audios JSON 模板；无供应商专用本地转换或上传，需按实际 endpoint/model 核对 |
+| `volcengine-ark-agent-plan-video` | false | 宿主提前采用 PreferHTTPS，失败后可读本地 Data URI；manifest=false，但生成器仍写 true |
+| `volcengine-ark-video` | false | 宿主提前采用 PreferHTTPS，失败后可读本地 Data URI；manifest=false，但生成器仍写 true |
+| `volcengine-jimeng-video` | false | image_urls 直接使用 media.value；未见本地 Base64 专用字段转换，须核对 req_key 对应合同 |
+| `xai-video` | true | 已确认官方图生视频支持 Data URI，但插件 requiresPublicMediaUrls=true 导致本地图片提前被拦截 |
+| `zhipu-cogvideox` | false | 通用 images/videos/audios JSON 模板；无供应商专用本地转换或上传，需按实际 endpoint/model 核对 |
 
 ### 文本协议（30）
 
 | 协议 ID | 强制在线声明 | 当前本地素材路径与问题 |
 | --- | --- | --- |
-| [claude-api](../../plugin-packages/anthropic-messages/manifest.json) | false | 无 URL 拦截；普通声明式 create 直接转发 OpenAI 形状的消息，未转 Claude source；Agent 专用路径另有转换，不能混淆 |
-| [atlascloud-chat](../../plugin-packages/atlascloud-chat/manifest.json) | false | OpenAI 形状 messages 直传；本地图片可进入 Data URI 消息，实际视觉/音视频能力取决于所选模型与渠道 |
-| [aws-bedrock-converse](../../plugin-packages/aws-bedrock-converse/manifest.json) | false | 通用 messages/input 模板；缺少 Converse 媒体 source.bytes 等专用映射 |
-| [aws-bedrock-invoke-model](../../plugin-packages/aws-bedrock-invoke-model/manifest.json) | false | 通用 messages/input 模板；InvokeModel 必须按所选模型组织原生 body |
-| [azure-openai](../../plugin-packages/azure-openai/manifest.json) | false | OpenAI 形状消息直传；本地图片可进入 Data URI 消息，但仍要求所选模型支持视觉 |
-| [baichuan-chat](../../plugin-packages/baichuan-chat/manifest.json) | false | OpenAI 形状 messages 直传；本地图片可进入 Data URI 消息，实际视觉/音视频能力取决于所选模型与渠道 |
-| [cohere-chat-v2](../../plugin-packages/cohere-chat-v2/manifest.json) | false | 消息直传；应核对所选模型的多模态内容块和限制，不等于全部支持图片 |
-| [dashscope-qwen-native](../../plugin-packages/dashscope-qwen-native/manifest.json) | false | 当前原生 text-generation endpoint + 通用 messages/input，不等于 Qwen VL 多模态协议 |
-| [deepseek-chat](../../plugin-packages/deepseek-chat/manifest.json) | false | OpenAI 形状 messages 直传；本地图片可进入 Data URI 消息，实际视觉/音视频能力取决于所选模型与渠道 |
-| [fireworks-chat](../../plugin-packages/fireworks-chat/manifest.json) | false | OpenAI 形状 messages 直传；本地图片可进入 Data URI 消息，实际视觉/音视频能力取决于所选模型与渠道 |
-| [gemini-generate-content](../../plugin-packages/google-gemini-generate-content/manifest.json) | false | 无 URL 拦截；普通 create 把 message.content 整体塞到 parts[].text，未对图片生成 inlineData；Agent 专用路径另算 |
-| [groq-chat](../../plugin-packages/groq-chat/manifest.json) | false | OpenAI 形状 messages 直传；本地图片可进入 Data URI 消息，实际视觉/音视频能力取决于所选模型与渠道 |
-| [kimi-chat](../../plugin-packages/kimi-chat/manifest.json) | false | OpenAI 形状 messages 直传；本地图片可进入 Data URI 消息，实际视觉/音视频能力取决于所选模型与渠道 |
-| [litellm-proxy-chat](../../plugin-packages/litellm-proxy-chat/manifest.json) | false | OpenAI 形状 messages 直传；本地图片可进入 Data URI 消息，实际视觉/音视频能力取决于所选模型与渠道 |
-| [localai-chat](../../plugin-packages/localai-chat/manifest.json) | false | OpenAI 形状 messages 直传；本地图片可进入 Data URI 消息，实际视觉/音视频能力取决于所选模型与渠道 |
-| [minimax-text-native](../../plugin-packages/minimax-text-native/manifest.json) | false | 通用 messages/input；需按具体原生文本模型能力确认附件，不据 false 判断可看图 |
-| [mistral-chat](../../plugin-packages/mistral-chat/manifest.json) | false | OpenAI 形状 messages 直传；本地图片可进入 Data URI 消息，实际视觉/音视频能力取决于所选模型与渠道 |
-| [newapi-chat](../../plugin-packages/newapi-chat/manifest.json) | false | OpenAI 形状 messages 直传；本地图片可进入 Data URI 消息，实际视觉/音视频能力取决于所选模型与渠道 |
-| [nvidia-nim-chat](../../plugin-packages/nvidia-nim-chat/manifest.json) | false | OpenAI 形状 messages 直传；本地图片可进入 Data URI 消息，实际视觉/音视频能力取决于所选模型与渠道 |
-| [ollama-chat](../../plugin-packages/ollama-chat/manifest.json) | false | /api/chat 原生接口转发 OpenAI message.content 图片块；未生成官方要求的 message.images[] 原始 Base64 |
-| [chat-completion](../../plugin-packages/openai-chat-completions/manifest.json) | false | OpenAI 形状 messages 直传；本地图片可进入 Data URI 消息，实际视觉/音视频能力取决于所选模型与渠道 |
-| [openai-response](../../plugin-packages/openai-responses/manifest.json) | false | 无 URL 拦截；普通 create 直接复用 request.messages，图片块仍是 image_url 形状；应与专用 Agent 的 input_image 转换分开核查 |
-| [openrouter-chat](../../plugin-packages/openrouter-chat/manifest.json) | false | OpenAI 形状 messages 直传；本地图片可进入 Data URI 消息，实际视觉/音视频能力取决于所选模型与渠道 |
-| [siliconflow-chat](../../plugin-packages/siliconflow-chat/manifest.json) | false | OpenAI 形状 messages 直传；本地图片可进入 Data URI 消息，实际视觉/音视频能力取决于所选模型与渠道 |
-| [together-chat](../../plugin-packages/together-chat/manifest.json) | false | OpenAI 形状 messages 直传；本地图片可进入 Data URI 消息，实际视觉/音视频能力取决于所选模型与渠道 |
-| [vertex-gemini](../../plugin-packages/vertex-gemini/manifest.json) | false | 原生 generateContent endpoint 却使用通用 messages/input；没有 contents.parts 的图片转换 |
-| [vllm-chat](../../plugin-packages/vllm-chat/manifest.json) | false | OpenAI 形状 messages 直传；本地图片可进入 Data URI 消息，实际视觉/音视频能力取决于所选模型与渠道 |
-| [xai-grok-chat](../../plugin-packages/xai-grok-chat/manifest.json) | false | OpenAI 形状 messages 直传；本地图片可进入 Data URI 消息，实际视觉/音视频能力取决于所选模型与渠道 |
-| [yi-chat](../../plugin-packages/yi-chat/manifest.json) | false | OpenAI 形状 messages 直传；本地图片可进入 Data URI 消息，实际视觉/音视频能力取决于所选模型与渠道 |
-| [zhipu-glm-chat](../../plugin-packages/zhipu-glm-chat/manifest.json) | false | OpenAI 形状 messages 直传；本地图片可进入 Data URI 消息，实际视觉/音视频能力取决于所选模型与渠道 |
+| `claude-api` | false | 无 URL 拦截；普通声明式 create 直接转发 OpenAI 形状的消息，未转 Claude source；Agent 专用路径另有转换，不能混淆 |
+| `atlascloud-chat` | false | OpenAI 形状 messages 直传；本地图片可进入 Data URI 消息，实际视觉/音视频能力取决于所选模型与渠道 |
+| `aws-bedrock-converse` | false | 通用 messages/input 模板；缺少 Converse 媒体 source.bytes 等专用映射 |
+| `aws-bedrock-invoke-model` | false | 通用 messages/input 模板；InvokeModel 必须按所选模型组织原生 body |
+| `azure-openai` | false | OpenAI 形状消息直传；本地图片可进入 Data URI 消息，但仍要求所选模型支持视觉 |
+| `baichuan-chat` | false | OpenAI 形状 messages 直传；本地图片可进入 Data URI 消息，实际视觉/音视频能力取决于所选模型与渠道 |
+| `cohere-chat-v2` | false | 消息直传；应核对所选模型的多模态内容块和限制，不等于全部支持图片 |
+| `dashscope-qwen-native` | false | 当前原生 text-generation endpoint + 通用 messages/input，不等于 Qwen VL 多模态协议 |
+| `deepseek-chat` | false | OpenAI 形状 messages 直传；本地图片可进入 Data URI 消息，实际视觉/音视频能力取决于所选模型与渠道 |
+| `fireworks-chat` | false | OpenAI 形状 messages 直传；本地图片可进入 Data URI 消息，实际视觉/音视频能力取决于所选模型与渠道 |
+| `gemini-generate-content` | false | 无 URL 拦截；普通 create 把 message.content 整体塞到 parts[].text，未对图片生成 inlineData；Agent 专用路径另算 |
+| `groq-chat` | false | OpenAI 形状 messages 直传；本地图片可进入 Data URI 消息，实际视觉/音视频能力取决于所选模型与渠道 |
+| `kimi-chat` | false | OpenAI 形状 messages 直传；本地图片可进入 Data URI 消息，实际视觉/音视频能力取决于所选模型与渠道 |
+| `litellm-proxy-chat` | false | OpenAI 形状 messages 直传；本地图片可进入 Data URI 消息，实际视觉/音视频能力取决于所选模型与渠道 |
+| `localai-chat` | false | OpenAI 形状 messages 直传；本地图片可进入 Data URI 消息，实际视觉/音视频能力取决于所选模型与渠道 |
+| `minimax-text-native` | false | 通用 messages/input；需按具体原生文本模型能力确认附件，不据 false 判断可看图 |
+| `mistral-chat` | false | OpenAI 形状 messages 直传；本地图片可进入 Data URI 消息，实际视觉/音视频能力取决于所选模型与渠道 |
+| `newapi-chat` | false | OpenAI 形状 messages 直传；本地图片可进入 Data URI 消息，实际视觉/音视频能力取决于所选模型与渠道 |
+| `nvidia-nim-chat` | false | OpenAI 形状 messages 直传；本地图片可进入 Data URI 消息，实际视觉/音视频能力取决于所选模型与渠道 |
+| `ollama-chat` | false | /api/chat 原生接口转发 OpenAI message.content 图片块；未生成官方要求的 message.images[] 原始 Base64 |
+| `chat-completion` | false | OpenAI 形状 messages 直传；本地图片可进入 Data URI 消息，实际视觉/音视频能力取决于所选模型与渠道 |
+| `openai-response` | false | 无 URL 拦截；普通 create 直接复用 request.messages，图片块仍是 image_url 形状；应与专用 Agent 的 input_image 转换分开核查 |
+| `openrouter-chat` | false | OpenAI 形状 messages 直传；本地图片可进入 Data URI 消息，实际视觉/音视频能力取决于所选模型与渠道 |
+| `siliconflow-chat` | false | OpenAI 形状 messages 直传；本地图片可进入 Data URI 消息，实际视觉/音视频能力取决于所选模型与渠道 |
+| `together-chat` | false | OpenAI 形状 messages 直传；本地图片可进入 Data URI 消息，实际视觉/音视频能力取决于所选模型与渠道 |
+| `vertex-gemini` | false | 原生 generateContent endpoint 却使用通用 messages/input；没有 contents.parts 的图片转换 |
+| `vllm-chat` | false | OpenAI 形状 messages 直传；本地图片可进入 Data URI 消息，实际视觉/音视频能力取决于所选模型与渠道 |
+| `xai-grok-chat` | false | OpenAI 形状 messages 直传；本地图片可进入 Data URI 消息，实际视觉/音视频能力取决于所选模型与渠道 |
+| `yi-chat` | false | OpenAI 形状 messages 直传；本地图片可进入 Data URI 消息，实际视觉/音视频能力取决于所选模型与渠道 |
+| `zhipu-glm-chat` | false | OpenAI 形状 messages 直传；本地图片可进入 Data URI 消息，实际视觉/音视频能力取决于所选模型与渠道 |
 
 ### 音频协议（3）
 
 | 协议 ID | 强制在线声明 | 当前本地素材路径与问题 |
 | --- | --- | --- |
-| [async-audio](../../plugin-packages/async-audio/manifest.json) | false | 当前仅映射文本合成；未消费参考音频，不等于支持音色参考 |
-| [autodl-comfyui-audio](../../plugin-packages/autodl-comfyui/manifest.json) | true | 参考音频前置强制 HTTPS；需工作流原始合同确认 |
-| [openai-audio](../../plugin-packages/openai-audio/manifest.json) | false | 当前仅映射 speech 文本合成，不消费参考音频；转录/克隆不能据此判定 |
+| `async-audio` | false | 当前仅映射文本合成；未消费参考音频，不等于支持音色参考 |
+| `autodl-comfyui-audio` | true | 参考音频前置强制 HTTPS；需工作流原始合同确认 |
+| `openai-audio` | false | 当前仅映射 speech 文本合成，不消费参考音频；转录/克隆不能据此判定 |
 
 ### 插件包之外的 RunningHub 专用宿主入口（3）
 
@@ -168,7 +168,7 @@ true/false 是 manifest 的 requiresPublicMediaUrls；未声明在此字段上�
 - [Agent 图片占位转换](../../backend/internal/protocol/placeholders.go)：仅针对对应已结构化的 Agent 请求转换 Claude source、Gemini inlineData；不能证明普通 create 同样正确。
 - [全参视频上传](../../backend/internal/generation/fullvideo_upload.go)：直接读取本地资源，向所选服务 /v1/media/uploads 分片上传，并核对上传回执。
 - [RunningHub 客户端](../../backend/internal/provider/workflow/client.go)：runRunningHub 与 UploadMedia 显式拒绝 LocalWorkspace；其后已有 multipart 上传实现。
-- [插件生成器](../../plugin-packages/generate-catalog.mjs)：standardFields/standard 产生通用媒体模板，并保留多处 URL 强制声明。
+- 历史插件生成器使用 `standardFields/standard` 产生通用媒体模板，并保留多处 URL 强制声明。该生成器已移除。
 
 ## 官方文档核对
 

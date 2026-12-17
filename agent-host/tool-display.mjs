@@ -101,6 +101,7 @@ export function toolOutcome(name, message) {
       if (reason === 'unsupported_node_type') return '当前画布不支持直接创建这种节点';
     }
     if (tool === 'mediainspect' && reason === 'media_resource_required') return '找到多个素材，需要先确定要读取哪一个';
+    if (tool === 'mediainspect' && reason === 'media_input_unsupported') return '当前模型连接不支持原生音视频';
     return '';
   }
   const result = envelope(message);

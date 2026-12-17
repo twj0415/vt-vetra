@@ -5,19 +5,20 @@ import (
 	"testing"
 )
 
-func TestMetasoAccountRoutes(t *testing.T) {
+func TestMetasoRelayKeepsVideoRoutesWithoutAccountPanelRoutes(t *testing.T) {
 	for _, check := range []struct {
 		method, address string
 		allowed         bool
 	}{
-		{"GET", "https://metaso.cn/api/h3/prices", true},
-		{"GET", "https://metaso.cn/api/minimax/v2/credits/balance", true},
-		{"GET", "https://metaso.cn/api/minimax/v2/query/video_generation/123/usage", true},
-		{"GET", "https://metaso.cn/api/minimax/v2/query/video_generation?page_num=2&page_size=20&filter.status=running", true},
-		{"GET", "https://metaso.cn/api/minimax/v2/query/video_generation?filter.task_ids=123,456&filter.model=seedance-2.5&filter.task_type=generation", true},
+		{"POST", "https://metaso.cn/api/minimax/v2/video_generation", true},
+		{"GET", "https://metaso.cn/api/minimax/v2/query/video_generation/123", true},
+		{"GET", "https://metaso.cn/api/h3/prices", false},
+		{"GET", "https://metaso.cn/api/minimax/v2/credits/balance", false},
+		{"GET", "https://metaso.cn/api/minimax/v2/query/video_generation/123/usage", false},
+		{"GET", "https://metaso.cn/api/minimax/v2/query/video_generation?page_num=2&page_size=20&filter.status=running", false},
 		{"GET", "https://metaso.cn/api/minimax/v2/query/video_generation?filter.task_ids=123,,456", false},
 		{"GET", "https://metaso.cn/api/minimax/v2/query/video_generation?filter.task_type=other", false},
-		{"POST", "https://metaso.cn/api/minimax/v2/credits/estimate", true},
+		{"POST", "https://metaso.cn/api/minimax/v2/credits/estimate", false},
 		{"GET", "https://other.example/api/minimax/v2/credits/balance", false},
 		{"GET", "https://metaso.cn/api/minimax/v2/credits/transactions?page_size=101", false},
 		{"GET", "https://metaso.cn/api/minimax/v2/credits/transactions?filter.status=running", false},

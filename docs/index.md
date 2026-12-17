@@ -30,7 +30,7 @@ Vetra 是一个本地优先的通用 AI 创作平台。本页提供使用、开�
 | Agent 通用底座 | 统一工作区和专业插件/技能已有接入记录 | 完整应用交互、恢复矩阵与真实模型验收未完整完成，见[落地与验收](refactor/agent-foundation-rollout.md) |
 | 短剧 Agent 首期 | 方案已写；该方案的首期业务代码尚未实施 | 把“读取材料、写/改单集、确认保存、重读续做”接入现有底座，见[首期方案](refactor/agent-work-modes-plan.md)；不代表仓库没有既有助手能力 |
 | 创作 Agent 交互优化 | 第一批代码及本批定向验收有完成记录 | 第二批连续协作、第三批效率体验未启动；历史全局类型检查阻塞不在本次复判，见[分批表](refactor/creation-agent-interaction-plan.md#批次总览) |
-| 分层 PSD | 当前 302.AI 协议、本地图层整理及导出已有接入说明 | Base64 真实上游联调、上游质量、Photoshop 兼容与低配设备验收未完成，见[当前接入](refactor/qwen-image-layered-psd-plan.md) |
+| 分层 PSD | 支持选择拆层模型、本地图层整理及导出 | 上游质量、Photoshop 兼容与低配设备验收待完成，见[接入说明](refactor/qwen-image-layered-psd-plan.md) |
 | Windows 安装与升级 | 有 Tauri 安装器测试和更新验签工具 | 正式验收使用同一签名候选，覆盖真实历史安装包和已有工作区，见[构建与安装验收](desktop-release.md#构建与安装验收) |
 
 本表是导航，不另建一套任务清单。具体批次仍在对应方案中维护；历史测试数量、版本回执和旧待办保留原记录，不相互覆盖。
@@ -117,7 +117,7 @@ Vetra 是一个本地优先的通用 AI 创作平台。本页提供使用、开�
 | [context-policy-foundation-design.md](refactor/context-policy-foundation-design.md) | 保留整套产品规则，统一装配、预算、发送门禁和证据 | 设计建议，尚未实施 |
 | [context-foundation-implementation-spec.md](refactor/context-foundation-implementation-spec.md) | 细化通用上下文的字段归属、执行快照、状态恢复和分层验收 | 待实施的落地规格 |
 | [creation-agent-interaction-plan.md](refactor/creation-agent-interaction-plan.md) | 分批改进发送、等待、确认、作品展示和继续创作 | 第一批有记录，第二、三批未启动 |
-| [qwen-image-layered-psd-plan.md](refactor/qwen-image-layered-psd-plan.md) | 说明当前 302.AI 分层图片协议、本地图层整理和 PSD 导出 | 有接入，真实上游与兼容性待验 |
+| [qwen-image-layered-psd-plan.md](refactor/qwen-image-layered-psd-plan.md) | 说明拆层模型选择、本地图层整理和 PSD 导出 | 有接入，真实上游与兼容性待验 |
 
 ### 领域实现与专题记录
 

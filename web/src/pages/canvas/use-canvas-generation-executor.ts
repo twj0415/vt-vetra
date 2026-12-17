@@ -511,7 +511,12 @@ export function useCanvasGenerationExecutor({
                                 );
                                 return;
                             }
-                            if (!pendingNodeIds.length && (hasPreviousResult || !markSourceStatus)) message.error(failure.errorDetails);
+                            const localParameterError = failure.generationErrorCode === "invalid_params" && failure.generationFailure?.basis === "local";
+                            if (localParameterError && !options?.waitForTaskCapacity) {
+                                message.error(failure.errorDetails, 5);
+                            } else if (!pendingNodeIds.length && (hasPreviousResult || !markSourceStatus)) {
+                                message.error(failure.errorDetails);
+                            }
                             setNodes((current) =>
                                 current.map((node) => {
                                     if (node.id !== nodeId && !pendingNodeIds.includes(node.id)) return node;

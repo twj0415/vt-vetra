@@ -7,6 +7,7 @@ import (
 	"unicode/utf16"
 
 	"infinite-canvas/backend/internal/kernel"
+	"infinite-canvas/backend/internal/model"
 )
 
 // Endpoint-specific contracts; see docs/content/docs/backend/video-prompt-limits.mdx.
@@ -15,10 +16,10 @@ func videoPromptLimits(protocol, modelName string) (chars, utf16Units int) {
 	parts := strings.Split(strings.ToLower(strings.TrimSpace(modelName)), "/")
 	name := parts[len(parts)-1]
 	match := func(pattern string) bool { return regexp.MustCompile(pattern).MatchString(name) }
-	switch protocol {
+	switch model.CanonicalChannelInterface(protocol) {
 	case "full-video":
 		chars = 4000
-	case "openai", "openai-videos", "newapi":
+	case "openai", model.ChannelInterfaceOpenAIVideo:
 		if match(`^sora-2(?:-pro)?$`) {
 			chars = 32000
 		}

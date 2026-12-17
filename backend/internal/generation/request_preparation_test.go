@@ -10,32 +10,33 @@ import (
 )
 
 func TestProtocolValidationIsConfirmedBeforeDispatch(t *testing.T) {
-	adapter, ok := LoadOfficialFallbackRegistry().Resolve("302-qwen-image-layered")
+	adapter, ok := LoadOfficialFallbackRegistry().Resolve("agnes-image")
 	if !ok {
-		t.Fatal("302 layered image protocol is unavailable")
+		t.Fatal("Agnes image protocol is unavailable")
 	}
 	_, err := RunProtocolAdapterTaskWithPolicy(context.Background(), Input{
 		Mode: "image",
 		Config: Config{
-			Model:         "qwen-image-layered",
-			InterfaceType: "302-qwen-image-layered",
-			BaseURL:       "https://api.302.ai",
+			Model:         "agnes-image",
+			InterfaceType: "agnes-image",
+			Size:          "9:21",
+			BaseURL:       "https://provider.invalid",
 		},
 	}, adapter, VideoPollPolicy{})
 	var preparation RequestPreparationError
-	if !errors.As(err, &preparation) || !strings.Contains(err.Error(), "恰好一张") {
-		t.Fatalf("expected missing source image to fail before dispatch: %v", err)
+	if !errors.As(err, &preparation) || !strings.Contains(err.Error(), "比例") {
+		t.Fatalf("expected unsupported aspect ratio to fail before dispatch: %v", err)
 	}
 	if failure := ClassifyError(err); failure.Uncertain || !SafeRouteRejection(err) {
 		t.Fatalf("local validation was classified as uncertain submission: %#v", failure)
 	}
 }
 
-func Test302QwenLayeredLocalReferenceHydratesWithoutUpload(t *testing.T) {
+func TestAgnesLocalReferenceHydratesWithoutUpload(t *testing.T) {
 	registry := LoadOfficialFallbackRegistry()
-	adapter, ok := registry.Resolve("302-qwen-image-layered")
+	adapter, ok := registry.Resolve("agnes-image")
 	if !ok {
-		t.Fatal("302 layered image protocol is unavailable")
+		t.Fatal("Agnes image protocol is unavailable")
 	}
 	var events []string
 	storage := &referenceStorageFixture{}
@@ -43,7 +44,7 @@ func Test302QwenLayeredLocalReferenceHydratesWithoutUpload(t *testing.T) {
 	ctx = WithRuntime(ctx, Runtime{Resources: stageResources{events: &events}, ReferenceStorage: storage})
 	input := Input{
 		Mode:            "image",
-		Config:          Config{InterfaceType: "302-qwen-image-layered", Model: "qwen-image-layered", BaseURL: "https://api.302.ai"},
+		Config:          Config{InterfaceType: "agnes-image", Model: "agnes-image", BaseURL: "https://provider.invalid"},
 		ReferenceImages: []Media{{StorageKey: "resource:one"}},
 	}
 	if err := ValidateMediaTransport(ctx, input); err != nil {
@@ -62,8 +63,9 @@ func Test302QwenLayeredLocalReferenceHydratesWithoutUpload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := ProtocolBodyObject(spec.Body)["image_url"]; got != "data:image/png;base64,aW1hZ2U=" {
-		t.Fatalf("image_url = %#v, want inline local image", got)
+	extra := ProtocolBodyObject(ProtocolBodyObject(spec.Body)["extra_body"])
+	if images, ok := extra["image"].([]any); !ok || len(images) != 1 || images[0] != "data:image/png;base64,aW1hZ2U=" {
+		t.Fatalf("image = %#v, want inline local image", extra["image"])
 	}
 }
 

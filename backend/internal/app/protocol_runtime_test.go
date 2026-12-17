@@ -142,46 +142,6 @@ func TestPluginRuntimeRefreshesExistingOfficialPackageDocumentation(t *testing.T
 	t.Fatal("refreshed OpenAI Images plugin is missing")
 }
 
-func TestPluginRuntimeUpgradesInstalledWanMediaTransport(t *testing.T) {
-	packageData, err := os.ReadFile(filepath.Join("..", "..", "..", "plugin-packages", "dashscope-wan-video.vetra-plugin"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	pkg, err := protocol.ParsePluginPackage(packageData)
-	if err != nil {
-		t.Fatal(err)
-	}
-	stale := pkg.Manifest
-	stale.Metadata.Version = "2.0.0"
-	stale.Metadata.MediaTransport = nil
-	stale.Contributes.Providers[0].MediaTransport = nil
-	staleRaw, err := json.Marshal(stale)
-	if err != nil {
-		t.Fatal(err)
-	}
-	records, err := json.Marshal([]pluginRegistryRecord{{ID: "dashscope-wan-video", Raw: staleRaw, Source: plugins.OriginOfficial, FileName: "dashscope-wan-video.vetra-plugin", PackageSHA256: "stale"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "plugin_registry.json"), records, 0600); err != nil {
-		t.Fatal(err)
-	}
-	center, err := newPluginRuntime(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	svc := &Service{pluginRuntime: center}
-	adapter, ok := svc.protocolRegistry().Resolve("dashscope-wan-video")
-	if !ok {
-		t.Fatal("installed Wan provider missing")
-	}
-	metadata := adapter.Metadata()
-	if metadata.Version != "2.0.1" || metadata.MediaTransport["image"] != "inline" || metadata.MediaTransport["audio"] != "url" {
-		t.Fatalf("installed provider retained stale transport: %#v", metadata)
-	}
-}
-
 func TestBundledWorkflowPluginsControlAvailability(t *testing.T) {
 	center, err := newPluginRuntime(t.TempDir())
 	if err != nil {
@@ -215,15 +175,15 @@ func TestBundledProviderCatalogExposesUpstreamOperation(t *testing.T) {
 	}
 	catalog := (&Service{pluginRuntime: center}).PluginProviderCatalog(string(protocol.SurfaceAdminSystemChannel), string(protocol.CapabilityVideo), false)
 	for _, item := range catalog {
-		if item.ID != "xai-video" {
+		if item.ID != "openai-video" {
 			continue
 		}
-		if item.Create != "POST /v1/videos/generations" || strings.Contains(item.Create, "__host__") {
-			t.Fatalf("xAI catalog create operation = %q", item.Create)
+		if item.Create != "POST /v1/videos" {
+			t.Fatalf("OpenAI Videos catalog create operation = %q", item.Create)
 		}
 		return
 	}
-	t.Fatal("xAI bundled provider missing from administrator catalog")
+	t.Fatal("OpenAI Videos provider missing from administrator catalog")
 }
 
 func TestPluginRuntimeIsTheProtocolSourceOfTruth(t *testing.T) {
@@ -268,7 +228,7 @@ func TestPluginRuntimeIsTheProtocolSourceOfTruth(t *testing.T) {
 	}
 }
 
-func TestSeedanceLegacyProtocolResolvesInstalledProvider(t *testing.T) {
+func TestOpenAIVideoAliasesResolveInstalledProvider(t *testing.T) {
 	dataDir := t.TempDir()
 	center, err := newPluginRuntime(dataDir)
 	if err != nil {
@@ -276,8 +236,8 @@ func TestSeedanceLegacyProtocolResolvesInstalledProvider(t *testing.T) {
 	}
 	for _, id := range []string{"newapi", "openai-video", "openai-videos"} {
 		adapter, ok := center.registrySnapshot().Resolve(id)
-		if !ok || adapter.Metadata().ID != "newapi" {
-			t.Fatalf("%s did not resolve installed newapi provider", id)
+		if !ok || adapter.Metadata().ID != "openai-video" {
+			t.Fatalf("%s did not resolve installed OpenAI Videos provider", id)
 		}
 		if err := validateGenerationInterfaceWithRegistry(center.registrySnapshot(), "video", id); err != nil {
 			t.Fatal(err)
@@ -345,40 +305,6 @@ func TestPluginRuntimeRejectsDeprecatedPaymentContribution(t *testing.T) {
 		return
 	}
 	t.Fatal("deprecated payment plugin was not retained as invalid")
-}
-
-func TestAutoDLPluginPackageLoadsAsOfficialRuntime(t *testing.T) {
-	center, err := newPluginRuntime(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	var plugin *PluginView
-	for _, item := range center.list() {
-		if item.Manifest.ID == "autodl-comfyui" {
-			copy := item
-			plugin = &copy
-			break
-		}
-	}
-	if plugin == nil || plugin.Status != "enabled" || plugin.Source != plugins.OriginOfficial || plugin.Package != protocol.PluginPackageFormat {
-		t.Fatalf("official AutoDL plugin = %#v", plugin)
-	}
-	if !center.registrySnapshot().IsCapability("autodl-comfyui", protocol.CapabilityVideo) {
-		t.Fatal("AutoDL package provider was not registered")
-	}
-	catalog := (&Service{pluginRuntime: center}).PluginProviderCatalog(string(protocol.SurfaceAdminSystemChannel), string(protocol.CapabilityVideo), false)
-	var autoDL *PluginProviderCatalogItem
-	for index := range catalog {
-		if catalog[index].ID == "autodl-comfyui" {
-			autoDL = &catalog[index]
-		}
-		if catalog[index].ID == "autodl-comfyui-plugin" {
-			t.Fatal("legacy AutoDL provider ID leaked into administrator catalog")
-		}
-	}
-	if autoDL == nil || len(autoDL.Workflows) == 0 {
-		t.Fatalf("AutoDL administrator catalog = %#v", catalog)
-	}
 }
 
 func TestDeclarativeProtocolRuntimeExecutesCreatePollAndDownload(t *testing.T) {

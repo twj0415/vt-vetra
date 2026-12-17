@@ -20,8 +20,8 @@ func MediaHydrationPolicyFor(ctx context.Context, input Input) MediaHydrationPol
 		policy.PreferURL = false
 		return policy
 	}
-	switch strings.TrimSpace(input.Config.InterfaceType) {
-	case string(model.ChannelInterfaceNewAPIVideo), string(model.ChannelInterfaceNewAPIChannel1), string(model.ChannelInterfaceNewAPIChannel2), string(model.ChannelInterfaceVolcengineArkVideo), string(model.ChannelInterfaceVolcengineArkAgentPlanVideo):
+	switch model.CanonicalChannelInterface(input.Config.InterfaceType) {
+	case model.ChannelInterfaceOpenAIVideo, model.ChannelInterfaceNewAPIChannel1, model.ChannelInterfaceNewAPIChannel2, model.ChannelInterfaceVolcengineArkVideo, model.ChannelInterfaceVolcengineArkAgentPlanVideo:
 		policy.RequireURL = true
 		policy.PreferURL = true
 	}
@@ -76,13 +76,13 @@ func PrefersMediaURLs(interfaceType string, input Input) bool {
 	if input.Mode == "image" && input.Mask != nil {
 		return false
 	}
-	switch strings.TrimSpace(interfaceType) {
-	case string(model.ChannelInterfaceChatCompletion), string(model.ChannelInterfaceOpenAIResponse), string(model.ChannelInterfaceClaudeAPI),
-		string(model.ChannelInterfaceGrokImage), string(model.ChannelInterfaceVolcengineArkImage), string(model.ChannelInterfaceVolcengineArkAgentPlanImage),
-		string(model.ChannelInterfaceXAIVideo), string(model.ChannelInterfaceNovitaVideo),
-		string(model.ChannelInterfaceMiniMaxVideo), "metaso-video", "metaso-h3-image", "metaso-h3-ir", string(model.ChannelInterfaceNewAPIVideo),
-		string(model.ChannelInterfaceNewAPIChannel1), string(model.ChannelInterfaceNewAPIChannel2),
-		string(model.ChannelInterfaceVolcengineArkVideo), string(model.ChannelInterfaceVolcengineArkAgentPlanVideo):
+	switch model.CanonicalChannelInterface(interfaceType) {
+	case model.ChannelInterfaceChatCompletion, model.ChannelInterfaceOpenAIResponse, model.ChannelInterfaceClaudeAPI,
+		model.ChannelInterfaceGrokImage, model.ChannelInterfaceVolcengineArkImage, model.ChannelInterfaceVolcengineArkAgentPlanImage,
+		model.ChannelInterfaceXAIVideo, model.ChannelInterfaceNovitaVideo,
+		model.ChannelInterfaceMiniMaxVideo, "metaso-video", "metaso-h3-image", "metaso-h3-ir", model.ChannelInterfaceOpenAIVideo,
+		model.ChannelInterfaceNewAPIChannel1, model.ChannelInterfaceNewAPIChannel2,
+		model.ChannelInterfaceVolcengineArkVideo, model.ChannelInterfaceVolcengineArkAgentPlanVideo:
 		return true
 	}
 	if IsGrokVideoConfig(input.Config) || IsSeedanceVideoConfig(input.Config) || IsArkPlanVideoConfig(input.Config) {

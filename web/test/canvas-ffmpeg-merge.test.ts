@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, mock, test } from "bun:test";
+import type { FFmpegInstance } from "../src/lib/canvas/canvas-ffmpeg-session";
 
 (globalThis as { __VETRA_HEAVY_MEDIA_ENABLED__?: boolean }).__VETRA_HEAVY_MEDIA_ENABLED__ = true;
 
@@ -51,6 +52,7 @@ function isoBmff() {
 
 const videoBytes = isoBmff();
 const instances: FakeFFmpeg[] = [];
+const media = new Map<string, Blob>();
 
 class FakeFFmpeg {
     terminated = false;
@@ -62,7 +64,11 @@ class FakeFFmpeg {
     async load() {}
     on() {}
     async writeFile(name: string) { this.written.push(name); }
-    async readFile() { return videoBytes; }
+    async ffprobe() { return -1; }
+    async readFile(name: string) {
+        if (name.endsWith(".json")) return JSON.stringify({ streams: [{ codec_type: "video", duration: "1" }] });
+        return videoBytes;
+    }
     async deleteFile() {}
     async exec() {
         this.execCount += 1;
@@ -87,10 +93,10 @@ class FakeFFmpeg {
 }
 
 mock.module("@ffmpeg/ffmpeg", () => ({ FFmpeg: FakeFFmpeg }));
-mock.module("@ffmpeg/util", () => ({ fetchFile: async () => new Uint8Array([1]) }));
+mock.module("@ffmpeg/util", () => ({ fetchFile: async (blob: Blob) => new Uint8Array(await blob.arrayBuffer()) }));
 mock.module("@ffmpeg/core?url", () => ({ default: "core.js" }));
 mock.module("@ffmpeg/core/wasm?url", () => ({ default: "core.wasm" }));
-mock.module("@/services/file-storage", () => ({ getMediaBlob: async () => new Blob(["fixture"], { type: "video/mp4" }) }));
+mock.module("@/services/file-storage", () => ({ getMediaBlob: async (key: string) => media.get(key) ?? new Blob(["fixture"], { type: "video/mp4" }) }));
 
 const { mergeVideos, loadFFmpeg, warmFFmpeg } = await import("../src/lib/canvas/canvas-video-merge");
 const { trimVideoSegment } = await import("../src/lib/canvas/canvas-video-segment");
@@ -114,6 +120,7 @@ beforeEach(() => {
 });
 afterEach(() => {
     resetCanvasFFmpegSessionForTests();
+    media.clear();
 });
 
 test("canceling a queued merge does not terminate the active merge worker", async () => {
@@ -177,3 +184,72 @@ test("warmFFmpeg parks an idle worker that merge can steal", async () => {
     await merging;
     expect(await loadFFmpeg()).toBe(instances[0]);
 });
+
+test("canvas merge keeps each clip's sound at its own position with the bundled FFmpeg core", async () => {
+    const globals = globalThis as any;
+    const previousSelf = globals.self, previousImportScripts = globals.importScripts;
+    globals.self = { location: { href: "file:///ffmpeg-core.js" } };
+    globals.importScripts = () => undefined;
+    try {
+        const coreUrl = new URL("../node_modules/@ffmpeg/core/dist/esm/ffmpeg-core.js", import.meta.url);
+        const { default: createCore } = await import(coreUrl.href);
+        const core = await createCore({ wasmBinary: await Bun.file(new URL("ffmpeg-core.wasm", coreUrl)).arrayBuffer() });
+        const run = (command: "ffprobe" | "exec", args: string[]) => {
+            core.reset();
+            core[command](...args);
+            return core.ret;
+        };
+        const worker = {
+            ffprobe: async (args: string[]) => run("ffprobe", args),
+            exec: async (args: string[]) => run("exec", args),
+            writeFile: async (name: string, data: string | Uint8Array) => core.FS.writeFile(name, data),
+            readFile: async (name: string, encoding = "binary") => core.FS.readFile(name, { encoding }),
+            deleteFile: async (name: string) => core.FS.unlink(name),
+            terminate() {},
+        } as FFmpegInstance;
+        resetCanvasFFmpegSessionForTests({ spawn: async () => worker });
+
+        const clip = (id: string, frequency = 0, sampleRate = 44100, channels = 1) => {
+            const sound = frequency ? ["-f", "lavfi", "-i", `sine=frequency=${frequency}:sample_rate=${sampleRate}:duration=1`, "-ac", String(channels), "-c:a", "aac"] : [];
+            expect(run("exec", ["-f", "lavfi", "-i", "color=blue:s=96x64:r=25:d=1", ...sound, "-c:v", "libx264", "input.mp4"])).toBe(0);
+            media.set(id, new Blob([core.FS.readFile("input.mp4")], { type: "video/mp4" }));
+            return { id, storageKey: id };
+        };
+        const silent = clip("silent");
+        const mono = clip("mono", 440);
+        const stereo = clip("stereo", 880, 48000, 2);
+        const check = async (clips: typeof silent[], tones: number[]) => {
+            const merged = await mergeVideos(clips);
+            core.FS.writeFile("result.mp4", new Uint8Array(await merged.arrayBuffer()));
+            expect(run("exec", ["-i", "result.mp4", "-map", "0:a:0", "-ac", "1", "-ar", "8000", "-f", "f32le", "result.pcm"])).toBe(0);
+            const samples = new Float32Array(core.FS.readFile("result.pcm").buffer);
+            expect(Math.abs(samples.length / 8000 - clips.length)).toBeLessThan(0.08);
+            for (const [index, frequency] of tones.entries()) {
+                // Measure the middle half-second, away from AAC priming at the cuts.
+                const window = samples.subarray(index * 8000 + 2000, index * 8000 + 6000);
+                if (!frequency) {
+                    expect(window.every((sample) => Math.abs(sample) < 0.001)).toBe(true);
+                    continue;
+                }
+                let real = 0, imaginary = 0;
+                for (const [i, sample] of window.entries()) {
+                    const phase = 2 * Math.PI * frequency * i / 8000;
+                    real += sample * Math.cos(phase);
+                    imaginary += sample * Math.sin(phase);
+                }
+                expect(Math.hypot(real, imaginary) / window.length).toBeGreaterThan(0.02);
+            }
+        };
+        await check([silent, mono], [0, 440]);
+        await check([mono, silent, stereo, silent], [440, 0, 880, 0]);
+        await check([stereo, mono], [880, 440]);
+        await check([mono, mono], [440, 440]);
+        const silentResult = await mergeVideos([silent, silent]);
+        core.FS.writeFile("result.mp4", new Uint8Array(await silentResult.arrayBuffer()));
+        run("ffprobe", ["-v", "error", "-show_entries", "stream=codec_type", "-of", "json", "result.mp4", "-o", "streams.json"]);
+        expect(JSON.parse(core.FS.readFile("streams.json", { encoding: "utf8" })).streams).toEqual([{ codec_type: "video" }]);
+    } finally {
+        globals.self = previousSelf;
+        globals.importScripts = previousImportScripts;
+    }
+}, 30000);

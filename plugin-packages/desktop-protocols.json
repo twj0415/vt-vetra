@@ -1,0 +1,14 @@
+{
+  "openai-chat-completions": "chat-completion",
+  "openai-responses": "openai-response",
+  "anthropic-messages": "claude-api",
+  "google-gemini-generate-content": "gemini-generate-content",
+  "openai-images": "openai-image",
+  "google-gemini-image": "gemini-image",
+  "volcengine-ark-seedream": "volcengine-ark-image",
+  "openai-videos": "openai-video",
+  "google-gemini-veo": "gemini-veo",
+  "volcengine-ark-seedance": "volcengine-ark-video",
+  "metaso": "metaso-video",
+  "agnes-image": "agnes-image"
+}

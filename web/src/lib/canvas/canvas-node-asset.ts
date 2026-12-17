@@ -20,6 +20,23 @@ export function canvasAssetContent(node: CanvasNodeData) {
     return node.type === CanvasNodeType.Markdown ? content : content.trim();
 }
 
+export function refreshCanvasAudioDurations(nodes: CanvasNodeData[], assets: Asset[]) {
+    const audioAssets = new Map(assets.filter((asset) => asset.kind === "audio").map((asset) => [asset.id, asset]));
+    if (!audioAssets.size) return nodes;
+    let changed = false;
+    const next = nodes.map((node) => {
+        const metadata = node.metadata;
+        if (node.type !== CanvasNodeType.Audio || !metadata?.assetId || !metadata.storageKey) return node;
+        const asset = audioAssets.get(metadata.assetId);
+        if (asset?.status !== "confirmed" || asset.data.storageKey !== metadata.storageKey) return node;
+        const durationMs = asset.data.durationMs;
+        if (!durationMs || !Number.isFinite(durationMs) || durationMs <= 0 || durationMs === metadata.durationMs) return node;
+        changed = true;
+        return { ...node, metadata: { ...metadata, durationMs } };
+    });
+    return changed ? next : nodes;
+}
+
 export function canvasNodeToAsset(node: CanvasNodeData, options: CanvasNodeAssetOptions): NewAsset | null {
     const content = canvasAssetContent(node);
     const inferredResourceId = extractOwnedResourceId(node.metadata?.storageKey, content);

@@ -18,15 +18,10 @@ type ModelConfigRepositoryDependencies = {
 
 export function createModelConfigRepository(dependencies: ModelConfigRepositoryDependencies) {
     let state: ModelConfigPersistenceState = { status: "idle", revision: 0, dirty: false, error: "" };
-    let hydrated = false;
     let latestConfig: AiConfig | null = null;
     let baseConfig: AiConfig | null = null;
     let generation = 0;
     let drainPromise: Promise<void> | null = null;
-    let resolveHydration: (() => void) | null = null;
-    const hydrationBarrier = new Promise<void>((resolve) => {
-        resolveHydration = resolve;
-    });
     const listeners = new Set<(next: ModelConfigPersistenceState) => void>();
     const configListeners = new Set<(config: AiConfig) => void>();
     const normalize = (config: AiConfig) => dependencies.normalize?.(config) ?? config;
@@ -45,21 +40,28 @@ export function createModelConfigRepository(dependencies: ModelConfigRepositoryD
         listeners.forEach((listener) => listener(state));
     };
 
-    const hydrate = async () => {
+    const hydrate = async (): Promise<LocalModelConfigPayload> => {
+        // A replacement store needs the pending edits and their original revision for retry.
+        if (drainPromise) await drainPromise;
+        if (baseConfig && state.dirty && latestConfig) {
+            return { config: latestConfig, revision: state.revision, health: "ready", source: "local" };
+        }
         publish({ status: "hydrating", error: "" });
         try {
             const result = await read();
             baseConfig = result.config;
-            state = { status: "idle", revision: result.revision, dirty: Boolean(latestConfig), error: "" };
+            // Only a brand-new workspace can adopt settings queued before startup.
+            if (result.health === "default" && state.dirty && latestConfig) {
+                publish({ revision: result.revision, status: "idle", error: "" });
+                await scheduleDrain();
+                return { ...result, config: latestConfig, revision: state.revision };
+            }
+            latestConfig = null;
+            publish({ status: "idle", revision: result.revision, dirty: false, error: "" });
             return result;
         } catch (error) {
             publish({ status: "error", error: getErrorMessage(error, "读取模型配置失败") });
             throw error;
-        } finally {
-            hydrated = Boolean(baseConfig);
-            resolveHydration?.();
-            resolveHydration = null;
-            if (hydrated && latestConfig) void scheduleDrain();
         }
     };
 
@@ -71,7 +73,7 @@ export function createModelConfigRepository(dependencies: ModelConfigRepositoryD
             }
             return result;
         };
-        while (hydrated && latestConfig && state.dirty) {
+        while (baseConfig && latestConfig && state.dirty) {
             let config = latestConfig;
             let savingGeneration = generation;
             publish({ status: "saving", error: "" });
@@ -103,7 +105,7 @@ export function createModelConfigRepository(dependencies: ModelConfigRepositoryD
     };
 
     const scheduleDrain = (): Promise<void> => {
-        if (!hydrated) return hydrationBarrier.then(() => hydrated ? scheduleDrain() : undefined);
+        if (!baseConfig || !state.dirty) return Promise.resolve();
         if (!drainPromise) {
             drainPromise = runDrain().finally(() => {
                 drainPromise = null;
@@ -115,13 +117,17 @@ export function createModelConfigRepository(dependencies: ModelConfigRepositoryD
     const commit = (config: AiConfig) => {
         latestConfig = config;
         generation += 1;
+        if (!baseConfig) {
+            publish({ status: "error", dirty: true, error: state.error || "模型配置尚未加载，请重新加载工作区后再保存" });
+            return Promise.resolve();
+        }
         publish({ dirty: true });
         return scheduleDrain();
     };
 
     const refresh = async () => {
         if (drainPromise) await drainPromise;
-        if (!hydrated || state.dirty) return;
+        if (!baseConfig || state.dirty) return;
         const current = await read();
         if (state.dirty || drainPromise || current.revision <= state.revision) return;
         state = { status: "saved", revision: current.revision, dirty: false, error: "" };

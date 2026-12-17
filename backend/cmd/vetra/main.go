@@ -87,6 +87,7 @@ type client struct {
 
 type opDescriptor struct {
 	ID       string          `json:"id"`
+	Replay   string          `json:"replay"`
 	Summary  string          `json:"summary"`
 	ReadOnly bool            `json:"readOnly"`
 	Scope    string          `json:"scope"`
@@ -179,9 +180,17 @@ func (c *client) do(ctx context.Context, method, path string, body any) (json.Ra
 		return nil, &cliError{code: exitTransportFailure, reason: "transport_failed", msg: fmt.Sprintf("无法连接本地工作区 %s：%v", base, err)}
 	}
 	defer resp.Body.Close()
-	raw, readErr := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	limit := int64(8 << 20)
+	if path == "/ops/media.overview" || path == "/ops/media.inspect" {
+		// A media part can already reach 8 MiB before base64 and the JSON envelope.
+		limit = 64 << 20
+	}
+	raw, readErr := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if readErr != nil {
 		return nil, &cliError{code: exitTransportFailure, reason: "read_failed", msg: readErr.Error()}
+	}
+	if int64(len(raw)) > limit {
+		return nil, &cliError{code: exitUnsupported, reason: "response_too_large", msg: "工作区返回的数据过大，请缩小读取范围"}
 	}
 	if resp.StatusCode == http.StatusOK {
 		var envelope struct {
@@ -397,7 +406,7 @@ func usage() {
   vetra asset get --asset <id> [--json]
   vetra task get --task <id> [--json]
   vetra client register --label <label> [--kind codex|claude|cursor|other] [--mode read-only|read-write]
-  vetra mcp serve [--read-only]
+  vetra mcp serve [--read-only] [--all-tools]
   vetra workspace-transfer export --archive <绝对路径.zip>
   vetra workspace-transfer cleanup --archive <绝对路径.zip> --snapshot-id <ID>
   vetra workspace-transfer restore --archive <绝对路径.zip> --snapshot-id <ID>
@@ -415,7 +424,8 @@ VETRA_DATA_DIR 可以指向非默认数据目录。Windows 从用户目录下 .v
 填进环境变量即可，不需要桌面令牌。新连接默认开放全部业务工具，操作审批由外部 Agent 管理。
 历史只读凭据继续保持只读；CLI 仍支持显式签发只读凭据。
 
-写操作必须带幂等键（CLI 的 --op-id，MCP 工具参数里的 operationId）：重试同一操作要复用同一个值。
+MCP 默认提供创作工具。--all-tools 切换到共享操作和完整 business_* 目录。
+共享写操作和任务提交必须带幂等键，重试同一操作时复用原值。其他接口以工具参数声明为准。
 
 环境变量：VETRA_BASE_URL、VETRA_DATA_DIR、VETRA_CLIENT_ID、VETRA_CLIENT_TOKEN、
 VETRA_OWNER_TOKEN（owner 可信通道）、VETRA_DESKTOP_TOKEN（桌面自身调用）
@@ -642,6 +652,7 @@ func runMCP(c *client, args []string) error {
 	}
 	fs := flag.NewFlagSet("mcp serve", flag.ContinueOnError)
 	readOnly := fs.Bool("read-only", false, "只暴露只读工具")
+	allTools := fs.Bool("all-tools", false, "使用共享操作与完整 business_* 目录")
 	if err := fs.Parse(args[1:]); err != nil {
 		return flagError(err)
 	}
@@ -666,17 +677,12 @@ func runMCP(c *client, args []string) error {
 			return businessErr
 		}
 	} else {
-		registerBusinessMCP(server, c, business, *readOnly)
-		for _, tool := range business {
-			if !*readOnly || tool.ReadOnly {
-				registeredTools++
-			}
-		}
+		registeredTools += registerBusinessMCP(server, c, business, *readOnly, *allTools)
 	}
 	for _, op := range ops {
 		descriptor := op
 		server.AddTool(&mcp.Tool{Name: descriptor.ID, Description: descriptor.Summary, InputSchema: descriptor.Params,
-			Annotations: &mcp.ToolAnnotations{ReadOnlyHint: descriptor.ReadOnly}},
+			Annotations: &mcp.ToolAnnotations{ReadOnlyHint: descriptor.ReadOnly, IdempotentHint: descriptor.Replay == "safe"}},
 			func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 				args := map[string]any{}
 				if req.Params != nil && req.Params.Arguments != nil {
@@ -708,7 +714,7 @@ func runMCP(c *client, args []string) error {
 				if err != nil {
 					return toolError(err), nil
 				}
-				return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(result)}}}, nil
+				return operationMCPResult(descriptor.ID, result), nil
 			})
 	}
 	_, baseSource := resolveBaseURL()

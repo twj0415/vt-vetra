@@ -67,6 +67,10 @@ func ValidateOutboundURL(rawURL string) (*url.URL, error) {
 // 用户自定义渠道不接受 URL 凭据；默认限制私网出站，
 // 只有部署者精确放行的主机可以使用 HTTP。
 func ValidateCustomRelayURL(rawURL string) (*url.URL, error) {
+	return ValidateRelayTarget(rawURL, ChannelRoute{})
+}
+
+func ValidateRelayTarget(rawURL string, route ChannelRoute) (*url.URL, error) {
 	if len(strings.TrimSpace(rawURL)) > 4096 {
 		return nil, BadAuthRequest("自定义渠道地址过长")
 	}
@@ -77,6 +81,9 @@ func ValidateCustomRelayURL(rawURL string) (*url.URL, error) {
 	scheme := strings.ToLower(parsed.Scheme)
 	if scheme != "https" && scheme != "http" {
 		return nil, BadAuthRequest("自定义渠道地址只支持 http/https")
+	}
+	if route.Matches(parsed) {
+		return parsed, nil
 	}
 	if scheme == "http" && !(allowPrivateUpstreams() || AllowedPrivateUpstreamHost(parsed.Hostname())) {
 		return nil, BadAuthRequest("自定义渠道 HTTP 仅允许访问已配置的可信上游主机")
@@ -248,9 +255,13 @@ func blockedOutboundHeader(name string) bool {
 }
 
 func newOutboundTransport(resolveHost func(context.Context, string) ([]net.IP, error)) *http.Transport {
+	return newTransport(resolveHost, desktopnet.Proxy)
+}
+
+func newTransport(resolveHost func(context.Context, string) ([]net.IP, error), proxy func(*http.Request) (*url.URL, error)) *http.Transport {
 	dialer := &net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}
 	return &http.Transport{
-		Proxy: desktopnet.Proxy,
+		Proxy: proxy,
 		DialContext: func(ctx context.Context, network string, address string) (net.Conn, error) {
 			host, port, err := net.SplitHostPort(address)
 			if err != nil {
@@ -258,7 +269,7 @@ func newOutboundTransport(resolveHost func(context.Context, string) ([]net.IP, e
 			}
 			// Only configured proxy hosts bypass target DNS validation. Target URLs
 			// still pass the outbound policy before transport dispatch.
-			if configuredProxyAddress(address) {
+			if proxy != nil && configuredProxyAddress(address) {
 				return dialer.DialContext(ctx, network, address)
 			}
 			addresses, err := resolveHost(ctx, host)

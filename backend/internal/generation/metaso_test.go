@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -31,7 +30,7 @@ func metasoSpec(t *testing.T, input Input) (protocol.RequestSpec, error) {
 }
 
 func TestMetasoPackagedCapabilities(t *testing.T) {
-	for _, id := range []string{"metaso-video", "metaso-h3-image"} {
+	for _, id := range []string{"metaso-video"} {
 		adapter, ok := LoadOfficialFallbackRegistry().Resolve(id)
 		if !ok {
 			t.Fatal(id)
@@ -62,9 +61,6 @@ func TestMetasoPackagedCapabilities(t *testing.T) {
 				t.Fatal(body)
 			}
 			if model == "happywan" && (body["generate_audio"] != nil || body["model_parameters"].(map[string]any)["generate_audio"] != true) {
-				t.Fatal(body)
-			}
-			if kind == "image" && body["size"] != "2560x1440" {
 				t.Fatal(body)
 			}
 		}
@@ -113,15 +109,7 @@ func TestMetasoModelWithoutTemplate(t *testing.T) {
 	if _, err := metasoSpec(t, input); err == nil || !strings.Contains(err.Error(), "不支持参数") {
 		t.Fatal("accepted an undeclared extension", err)
 	}
-	input = Input{Mode: "image", Prompt: "夕阳", Config: Config{Model: "future-image", InterfaceType: "metaso-h3-image", Count: "1"}}
-	spec, err = metasoSpec(t, input)
-	if err != nil {
-		t.Fatal(err)
-	}
-	body = spec.Body.(map[string]any)
-	if body["model"] != input.Config.Model || body["size"] != "1024x1024" || body["enhance_prompt"] != nil {
-		t.Fatal(body)
-	}
+	input.Metadata = nil
 	input.Config.Model = ""
 	if _, err := metasoSpec(t, input); err == nil {
 		t.Fatal("accepted an empty model ID")
@@ -180,31 +168,7 @@ func TestMetasoFileFrameRoles(t *testing.T) {
 	}
 }
 
-func TestMetasoImageSlots(t *testing.T) {
-	input := Input{Mode: "image", Prompt: "用@图片1的颜色调整图片2，保留图片10", Config: Config{InterfaceType: "metaso-h3-image", Model: "MiniMax-H3-Image", Size: "2560x1440", SystemPrompt: "水彩"}, Metadata: map[string]any{"providerOptions": map[string]any{"metaso-h3-image": map[string]any{"file_ids": "1,2"}}}}
-	spec, err := metasoSpec(t, input)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if prompt := spec.Body.(map[string]any)["prompt"]; prompt != "水彩\n\n用<Picture 1>的颜色调整<Picture 2>，保留图片10" {
-		t.Fatal(prompt)
-	}
-	input.Prompt = strings.Repeat("图", 1992) + "@图片1"
-	if _, err = metasoSpec(t, input); err == nil {
-		t.Fatal("accepted more than 2000 characters after slot replacement")
-	}
-}
-
-func TestMetasoImageAndRegeneration(t *testing.T) {
-	input := Input{Mode: "image", Prompt: "<Picture 1>", Config: Config{InterfaceType: "metaso-h3-image", Model: "MiniMax-H3-Image", Size: "5472x3072"}, ReferenceImages: []Media{{URL: "https://example.com/a.jpg"}}, Metadata: map[string]any{"providerOptions": map[string]any{"metaso-h3-image": map[string]any{"output_format": "png", "enhance_prompt": false}}}}
-	spec, err := metasoSpec(t, input)
-	if err != nil {
-		t.Fatal(err)
-	}
-	body := spec.Body.(map[string]any)
-	if body["output_compression"] != nil || body["enhance_prompt"] != false || body["images"].([]any)[0].(map[string]any)["image_url"] != "https://example.com/a.jpg" {
-		t.Fatal(body)
-	}
+func TestMetasoRegeneration(t *testing.T) {
 	t.Setenv("CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS", "127.0.0.1")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "GET" || r.URL.Path != "/api/minimax/v2/query/video_generation/123" {
@@ -213,12 +177,12 @@ func TestMetasoImageAndRegeneration(t *testing.T) {
 		fmt.Fprintf(w, `{"task":{"id":"123","model":"MiniMax-H3","resolution":"768P","status":"succeeded","created_at":%d,"duration":15}}`, time.Now().Unix())
 	}))
 	defer server.Close()
-	input = Input{Mode: "video", Prompt: "升级", Config: Config{InterfaceType: "metaso-video", BaseURL: server.URL + "/api/minimax", Model: "MiniMax-H3", VideoSeconds: "6", Size: "16:9"}, Metadata: map[string]any{"providerOptions": map[string]any{"metaso-video": map[string]any{"mode": "regeneration", "source_task_id": "123"}}}}
-	spec, err = metasoSpec(t, input)
+	input := Input{Mode: "video", Prompt: "升级", Config: Config{InterfaceType: "metaso-video", BaseURL: server.URL + "/api/minimax", Model: "MiniMax-H3", VideoSeconds: "6", Size: "16:9"}, Metadata: map[string]any{"providerOptions": map[string]any{"metaso-video": map[string]any{"mode": "regeneration", "source_task_id": "123"}}}}
+	spec, err := metasoSpec(t, input)
 	if err != nil {
 		t.Fatal(err)
 	}
-	body = spec.Body.(map[string]any)
+	body := spec.Body.(map[string]any)
 	if spec.Path != "/v2/video_regeneration" || body["content"] != nil || body["source_task_id"] != "123" || body["resolution"] != "2K" || body["fast_mode"] != nil || body["duration"] != nil {
 		t.Fatal(spec)
 	}
@@ -281,94 +245,6 @@ func TestMetasoPollAndTail(t *testing.T) {
 		delete(result, "video")
 		data, _ := json.Marshal(result)
 		t.Fatal(string(data))
-	}
-}
-
-func TestMetasoContextIRAndOwnedFiles(t *testing.T) {
-	options := map[string]any{"file_ids": "123,video:456,audio:789"}
-	input := Input{Mode: "text", Prompt: "夕阳", Config: Config{Model: "MiniMax-H3", InterfaceType: "metaso-h3-ir", VideoSeconds: "30", Size: "9:16", VQuality: "2K"}, Metadata: map[string]any{"providerOptions": map[string]any{"metaso-h3-ir": options}}}
-	spec, err := metasoSpec(t, input)
-	if err != nil {
-		t.Fatal(err)
-	}
-	body := spec.Body.(map[string]any)
-	if body["resolution"] != nil || body["fast_mode"] != nil || spec.Path != "/v2/h3_context_ir" || body["ratio"] != "9:16" || fmt.Sprint(body["duration"]) != "30" {
-		t.Fatal(body)
-	}
-	blocks := body["content"].([]any)
-	if len(blocks) != 4 || blocks[1].(map[string]any)["image_url"].(map[string]any)["url"] != "mm_file://123" || blocks[3].(map[string]any)["role"] != "reference_audio" {
-		t.Fatal(blocks)
-	}
-	options["callback_url"] = "https://127.0.0.1/private"
-	if _, err = metasoSpec(t, input); err == nil {
-		t.Fatal("accepted non-public callback")
-	}
-	delete(options, "callback_url")
-	options["file_ids"] = "1,2,3,4,5,6,7,8,9,10"
-	if _, err = metasoSpec(t, input); err == nil {
-		t.Fatal("accepted 10 images")
-	}
-	options["file_ids"] = "1,2"
-	input.Config.VideoSeconds = "31"
-	if _, err = metasoSpec(t, input); err == nil {
-		t.Fatal("accepted 31 seconds")
-	}
-}
-
-func TestMetasoImageAndIRPolling(t *testing.T) {
-	t.Setenv("CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS", "127.0.0.1")
-	var imagePolls atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/api/minimax/v2/image_generation", "/api/minimax/v2/h3_context_ir":
-			if r.Method != http.MethodPost || r.Header.Get("Idempotency-Key") == "" {
-				t.Error("invalid create", r.Method, r.URL.Path)
-			}
-			fmt.Fprint(w, `{"task_id":"123"}`)
-		case "/api/minimax/v2/query/image_generation/123":
-			if imagePolls.Add(1) == 1 {
-				fmt.Fprint(w, `{"task":{"status":"pending","enhanced_prompt":"partial"}}`)
-				return
-			}
-			fmt.Fprint(w, `{"task":{"status":"succeeded","enhanced_prompt":"sunset","seed":42,"content":{"url":"https://example.com/image?signature=abc","file_id":"321"}}}`)
-		case "/api/minimax/v2/query/video_generation/123":
-			fmt.Fprint(w, `{"task":{"status":"succeeded","content":{"prompt":"warm sunset"}}}`)
-		default:
-			t.Error(r.URL.Path)
-			http.NotFound(w, r)
-		}
-	}))
-	defer server.Close()
-	policy := DefaultVideoPollPolicy()
-	policy.InitialDelay = 0
-	policy.Interval = time.Millisecond
-	for _, input := range []Input{
-		{Mode: "image", Config: Config{Model: "MiniMax-H3-Image", InterfaceType: "metaso-h3-image"}},
-		{Mode: "text", Config: Config{Model: "MiniMax-H3", InterfaceType: "metaso-h3-ir", VideoSeconds: "6", Size: "16:9"}},
-	} {
-		input.Config.BaseURL = server.URL + "/api/minimax/v1"
-		input.Prompt = "sunset"
-		adapter, ok := LoadOfficialFallbackRegistry().Resolve(input.Config.InterfaceType)
-		if !ok {
-			t.Fatal(input.Config.InterfaceType)
-		}
-		output, err := RunProtocolAdapterTaskWithPolicy(context.Background(), input, adapter, policy)
-		if err != nil || output["providerRequestId"] != "123" {
-			t.Fatal(err, output)
-		}
-		if input.Mode == "text" {
-			if output["text"] != "warm sunset" {
-				t.Fatal(output)
-			}
-			continue
-		}
-		usage, _ := output["usage"].(map[string]any)
-		if imagePolls.Load() != 2 || output["resultPrompt"] != "sunset" || usage["fileId"] != "321" || fmt.Sprint(usage["seed"]) != "42" {
-			t.Fatal(output)
-		}
-		if output["images"].([]any)[0].(map[string]any)["url"] != "https://example.com/image?signature=abc" {
-			t.Fatal(output)
-		}
 	}
 }
 

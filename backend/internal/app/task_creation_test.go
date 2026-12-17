@@ -130,13 +130,13 @@ func TestResolveTaskModelSelectionAllowsExplicitSystemChannelWhenFrontendModelsE
 		t.Fatal(err)
 	}
 	channel := model.ModelChannel{ID: "channel-1", Scope: model.ChannelScopeSystem, Enabled: true, Name: "Agnes"}
-	capabilityJSON, err := json.Marshal(DefaultModelCapabilityConfigForModel(string(model.ChannelInterfaceNewAPIVideo), "agnes-video-2.5"))
+	capabilityJSON, err := json.Marshal(DefaultModelCapabilityConfigForModel(string(model.ChannelInterfaceOpenAIVideo), "agnes-video-2.5"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	channelModel := model.ChannelModel{
 		ID: "channel-model-1", ChannelID: channel.ID, ModelKey: "agnes-video-2.5", Capability: "video",
-		Protocol: model.ChannelInterfaceNewAPIVideo, Enabled: true,
+		Protocol: model.ChannelInterfaceOpenAIVideo, Enabled: true,
 		CapabilityConfigJSON: string(capabilityJSON),
 	}
 	variant := model.ChannelModelVariant{
@@ -455,8 +455,8 @@ func TestResolveSystemChannelModelSelectionRejectsUnsupportedRequest(t *testing.
 		})
 	}
 
-	videoProfile := DefaultModelCapabilityConfigForModel(string(model.ChannelInterfaceNewAPIVideo), "video-model")
-	videoSvc, _, videoChannel, videoModel := createSystemChannelSelectionFixture(t, "video", model.ChannelInterfaceNewAPIVideo, videoProfile, []model.ChannelModelVariant{
+	videoProfile := DefaultModelCapabilityConfigForModel(string(model.ChannelInterfaceOpenAIVideo), "video-model")
+	videoSvc, _, videoChannel, videoModel := createSystemChannelSelectionFixture(t, "video", model.ChannelInterfaceOpenAIVideo, videoProfile, []model.ChannelModelVariant{
 		newSelectionVariant("video-tier", `{}`, "provider-video", "per_second"),
 	})
 	if _, err := videoSvc.resolveSystemChannelModelSelection(map[string]any{

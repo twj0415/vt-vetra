@@ -18,7 +18,7 @@ func TestIsVolcengineArkProtocols(t *testing.T) {
 	if !IsVolcengineArkVideoProtocol(ChannelInterfaceVolcengineArkAgentPlanVideo) {
 		t.Fatal("agent plan video should match")
 	}
-	if IsVolcengineArkVideoProtocol(ChannelInterfaceNewAPIVideo) {
-		t.Fatal("newapi video should not match ark video")
+	if IsVolcengineArkVideoProtocol(ChannelInterfaceOpenAIVideo) {
+		t.Fatal("OpenAI Videos should not match ark video")
 	}
 }

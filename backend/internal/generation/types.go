@@ -74,6 +74,8 @@ type TextMessage struct {
 }
 
 type Config struct {
+	LocalChannelID           string                    `json:"localChannelId,omitempty"`
+	ChannelRoute             outbound.ChannelRoute     `json:"-"`
 	ChannelID                string                    `json:"channelId"`
 	ChannelModelKey          string                    `json:"channelModelKey,omitempty"`
 	VariantID                string                    `json:"variantId,omitempty"`

@@ -8,7 +8,7 @@
 
 | 服务或协议样本 | 创建与请求体 | 素材与关键字段 | 查询及结果 | vetra 对应项 |
 | --- | --- | --- | --- | --- |
-| [New API 的 Sora 格式](https://docs.newapi.pro/zh/docs/api/ai-model/videos/sora/createvideo) | `/v1/videos`，multipart | Sora 文件上传 profile；不同 New API 部署可扩展字段，须逐字段核对 | `/v1/videos/{id}`；状态对象 | `newapi` / OpenAI Videos；最多一张输入图，不作为所有视频模型的默认值 |
+| [New API 的 Sora 格式](https://docs.newapi.pro/zh/docs/api/ai-model/videos/sora/createvideo) | `/v1/videos`，multipart | Sora 文件上传 profile；不同 New API 部署可扩展字段，须逐字段核对 | `/v1/videos/{id}`；状态对象 | `openai-video` / OpenAI Videos，最多一张输入图，不作为所有视频模型的默认值 |
 | [WhatsToken 兼容视频](https://www.whatstoken.ai/docs/openai/doc0007)、[Seedance 示例](https://www.whatstoken.ai/docs/examples/doc0047) | `/v1/video/generations`，JSON | `images` 对象数组含 `url/role`；`videos/audios`；整数 `duration`、`ratio` | `/v1/video/generations/{id}`；`data[].url` | `video-generations-json`，明确选择 |
 | [火山方舟原生视频](https://docs.volcengine.com/docs/ark/create-video-generation-task-api?lang=zh) | `/api/v3/contents/generations/tasks`，JSON | `content[]` 含素材类型与 role；`duration/ratio` | 同路径加任务 ID；`content.video_url` | 已有 `volcengine-ark-video`；兼容服务必须明确支持该原生路径 |
 | [fal queue](https://fal.ai/docs/documentation/model-apis/inference/queue) | `queue.fal.run/{model}`，JSON；Key 鉴权 | 素材字段由模型 schema 决定 | `status_url`、`response_url` 分开；`COMPLETED` 后取结果，仍检查 error | 已有 `fal-queue-video` 等模型插件，不能套 OpenAI Videos |

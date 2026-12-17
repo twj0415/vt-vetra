@@ -18,7 +18,6 @@ $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $tauri = Join-Path $repo 'desktop/src-tauri'
 $target = Join-Path $tauri 'target'
 $pluginRoot = Join-Path $repo 'plugin-packages'
-$plugins = & (Join-Path $PSScriptRoot 'resolve-official-plugin-archives.ps1') -PluginRoot $pluginRoot
 $NodeRuntime = (Resolve-Path -LiteralPath $NodeRuntime).Path
 if ($MediaArchive) { $MediaArchive = (Resolve-Path -LiteralPath $MediaArchive).Path }
 if ($MediaRuntimeDirectory) {
@@ -110,7 +109,7 @@ try {
     }
 
     $pluginOutput = (New-Item -ItemType Directory -Path (Join-Path $payload 'plugin-packages')).FullName
-    foreach ($plugin in $plugins) { Copy-Item -LiteralPath $plugin -Destination $pluginOutput }
+    & (Join-Path $PSScriptRoot 'package-official-plugins-windows.ps1') -PluginRoot $pluginRoot -Destination $pluginOutput | Out-Null
     Copy-Item -LiteralPath (Join-Path $repo 'LICENSE'), (Join-Path $repo 'NOTICE'), (Join-Path $repo 'THIRD_PARTY_NOTICES.md') -Destination $payload
     & (Join-Path $PSScriptRoot 'write-vetra-tauri-release-inventory.ps1') -Payload $payload -NodeRuntime $NodeRuntime
     Copy-Item -LiteralPath (Join-Path $target 'release-ui/BUNDLED-JS-LICENSES.md') -Destination (Join-Path $payload 'third-party-licenses')

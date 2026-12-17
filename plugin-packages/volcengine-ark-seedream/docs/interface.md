@@ -1,4 +1,4 @@
-# Volcengine Ark Seedream Images 接口字段
+# 火山方舟 · Seedream 接口字段
 
 ## 协议身份
 
@@ -85,10 +85,10 @@
 {
   "apiVersion": "vetra.plugin/v2",
   "id": "volcengine-ark-seedream",
-  "name": "Volcengine Ark Seedream Images",
+  "name": "火山方舟 · Seedream",
   "version": "2.0.0",
   "author": "vetra Contributors",
-  "description": "Volcengine Ark Seedream Images 独立请求协议插件。",
+  "description": "火山方舟 · Seedream 独立请求协议插件。",
   "documentation": "<当前插件的完整 documentation，由 README.md 与 docs/interface.md 拼接而成；为避免 JSON 递归，此处不重复展开正文。>",
   "permissions": [
     "generation.run",
@@ -108,7 +108,7 @@
     "providers": [
       {
         "id": "volcengine-ark-image",
-        "label": "Volcengine Ark Seedream Images",
+        "label": "火山方舟 · Seedream",
         "capabilities": [
           "image"
         ],

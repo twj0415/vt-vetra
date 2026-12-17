@@ -2,7 +2,7 @@ import { createClientId } from "@/lib/client-id";
 import { creativeCopy } from "@/constants/creative-copy";
 import { Button, Input, Popover, Tooltip } from "antd";
 import { ChevronDown, MessageSquarePlus, Search, X, ArrowUpRight } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useNavigate } from "react-router";
 
 import { CanvasAssistantMark } from "./canvas-assistant-launcher";
@@ -21,6 +21,7 @@ import { usePersonalAssetLibraryQuery } from "@/hooks/use-personal-asset-library
 import { CanvasAssistantInputAttachments, type CanvasAssistantInputAttachment } from "./canvas-assistant-attachments";
 import { assistantContinuation } from "./canvas-assistant-copy";
 import { CanvasAssistantComposer } from "./canvas-assistant-composer";
+import { AssistantTranscript, type AssistantTranscriptHandle } from "@/components/assistant/assistant-transcript";
 import { hostStatusBanner, type AssistantNotice } from "@/components/assistant/assistant-status-banner";
 import { ASSISTANT_ATTACHMENT_FILE_TYPES, ASSISTANT_ATTACHMENT_LIMIT, ASSISTANT_ATTACHMENT_LIMIT_TEXT, assistantAttachmentFileAccept, assistantAttachmentFileKind } from "@/lib/assistant-attachment-files";
 import { CanvasAssistantTurnView, CanvasAssistantUserMessage } from "./canvas-assistant-turn";
@@ -105,8 +106,7 @@ export function CanvasAssistantSidebar(props: Props) {
     const accountEpoch = useSyncExternalStore(subscribeUserScope, () => `${getActiveUserScope()}:${getActiveUserScopeEpoch()}`, () => "");
     const draftIdentity = JSON.stringify([assistant.canvasId, accountEpoch]);
     const { data: personalAssets, isPending: assetsPending, isError: assetsFailed } = usePersonalAssetLibraryQuery();
-    const logRef = useRef<HTMLDivElement | null>(null);
-    const followLatestRef = useRef(true);
+    const transcript = useRef<AssistantTranscriptHandle>(null);
     const mediaReferences = useMemo(() => references.filter(item => ["image", "video", "audio"].includes(item.kind)), [references]);
     const libraryReferences = useMemo(() => buildAssetMentionReferences(personalAssets || []), [personalAssets]);
     const assetMediaReferences = useMemo(() => libraryReferences.filter(item => ["image", "video", "audio"].includes(item.kind)), [libraryReferences]);
@@ -276,10 +276,6 @@ export function CanvasAssistantSidebar(props: Props) {
     // 流式内容按帧单独订阅：只重渲染面板，画布页保持不动。
     const live = useCanvasAssistantStream(assistant);
     const turnCount = assistant.turns.length;
-    useLayoutEffect(() => {
-        const node = logRef.current;
-        if (node && followLatestRef.current) node.scrollTop = node.scrollHeight;
-    }, [turnCount, live.version, live.streamed, assistant.pendingUserText, live.lifecycleNotice, props.proposalFeedback]);
 
     const inputReady = draftLoaded && loadedDraftIdentity === draftIdentity;
     // 进行中的补充请求沿用本轮上下文，只有新消息随当前画布选区发送。
@@ -336,7 +332,7 @@ export function CanvasAssistantSidebar(props: Props) {
             notify(`每条消息最多引用 ${ASSISTANT_ATTACHMENT_LIMIT} 份资产库素材`);
             return;
         }
-        followLatestRef.current = true;
+        transcript.current?.jumpToLatest();
         clearFeedback();
         setDraft("");
         setInputAttachments([]); setSelectedSkills([]);
@@ -387,71 +383,71 @@ export function CanvasAssistantSidebar(props: Props) {
                 </Tooltip>
             </header>
 
-            <div ref={logRef} className="canvas-assistant-log" data-canvas-wheel-scroll onScroll={() => { const node = logRef.current; if (node) followLatestRef.current = node.scrollHeight - node.scrollTop - node.clientHeight < 48; }}>
-                {!assistant.historyLoaded && !assistant.historyError && !assistant.notice ? <p className="canvas-assistant-meta" role="status">正在读取对话…</p> : null}
-                {assistant.historyLoaded && turnCount === 0 && !assistant.pendingUserText && !assistant.pendingAttachments.length ? (
-                    <div className="canvas-assistant-empty">
-                        <CanvasAssistantMark />
-                        <h3>{creativeCopy.canvasEmptyTitle}</h3>
-                        {creativeCopy.canvasStarters.map(starter => (
-                            <button key={starter.prompt} type="button" className="canvas-assistant-starter" onClick={() => changeDraft(starter.prompt)}>
-                                <span>{starter.label}</span><ArrowUpRight size={14} aria-hidden="true" />
-                            </button>
-                        ))}
-                    </div>
-                ) : null}
+            <AssistantTranscript ref={transcript} conversationKey={JSON.stringify([draftIdentity, assistant.sessionId])}
+                agentRunning={assistant.streaming} viewportClassName="canvas-assistant-log" contentClassName="canvas-assistant-log-content">
+                        {!assistant.historyLoaded && !assistant.historyError && !assistant.notice ? <p className="canvas-assistant-meta" role="status">正在读取对话…</p> : null}
+                        {assistant.historyLoaded && turnCount === 0 && !assistant.pendingUserText && !assistant.pendingAttachments.length ? (
+                            <div className="canvas-assistant-empty">
+                                <CanvasAssistantMark />
+                                <h3>{creativeCopy.canvasEmptyTitle}</h3>
+                                {creativeCopy.canvasStarters.map(starter => (
+                                    <button key={starter.prompt} type="button" className="canvas-assistant-starter" onClick={() => changeDraft(starter.prompt)}>
+                                        <span>{starter.label}</span><ArrowUpRight size={14} aria-hidden="true" />
+                                    </button>
+                                ))}
+                            </div>
+                        ) : null}
 
-                {/* 进行中这一轮和历史轮次放在同一个列表里：结束时最终轮次沿用它的 key，界面只更新内容。 */}
-                {[
-                    ...assistant.turns.map((turn) => (
-                        <CanvasAssistantTurnView
-                            key={assistant.renderKeys[turn.turnId] ?? turn.turnId}
-                            turn={turn}
-                            references={messageReferences}
-                            turns={assistant.turns}
-                            status={assistant.turnStatus[turn.turnId]}
-                            handledProposals={assistant.handledProposals}
-                            proposalFeedback={props.proposalFeedback}
-                            runningProposalIds={props.runningProposalIds}
-                            sessionId={assistant.sessionId}
-                            canvasId={assistant.canvasId}
-                            onLocate={onLocateNodes}
-                            onLocateRow={props.onLocateRow}
-                            onUndo={handleUndo}
-                            onRunProposal={onRunProposal}
-                            onDismissProposal={assistant.markProposalDismissed}
-                            onContinue={!readOnly && !assistant.streaming && !assistant.sessionBusy && turn.turnId === assistant.turns.at(-1)?.turnId ? continueDraft : undefined}
-                            answerDisabled={readOnly || assistant.streaming || assistant.sessionBusy || assistant.modelBlocked}
-                            onAnswer={handleAnswer}
-                            onAnswerGroup={handleAnswerGroup}
-                            onCancelQuestions={assistant.cancelQuestions}
-                        />
-                    )),
-                    liveTurn ? (
-                        <CanvasAssistantTurnView
-                            key={liveTurn.turnId}
-                            turn={liveTurn}
-                            references={messageReferences}
-                            turns={assistant.turns}
-                            handledProposals={assistant.handledProposals}
-                            sessionId={assistant.sessionId}
-                            canvasId={assistant.canvasId}
-                            onLocate={onLocateNodes}
-                            onLocateRow={props.onLocateRow}
-                            onUndo={handleUndo}
-                            onRunProposal={onRunProposal}
-                            onDismissProposal={assistant.markProposalDismissed}
-                            live={{ running: assistant.streaming, startedAt: assistant.pendingStartedAt, notice: live.lifecycleNotice, summary: live.progress.summary, awaitingReceipt: assistant.awaitingReceipt, supplements: assistant.supplements }}
-                        />
-                    ) : null,
-                ]}
+                        {/* 进行中这一轮和历史轮次放在同一个列表里：结束时最终轮次沿用它的 key，界面只更新内容。 */}
+                        {[
+                            ...assistant.turns.map((turn) => (
+                                <CanvasAssistantTurnView
+                                    key={assistant.renderKeys[turn.turnId] ?? turn.turnId}
+                                    turn={turn}
+                                    references={messageReferences}
+                                    turns={assistant.turns}
+                                    status={assistant.turnStatus[turn.turnId]}
+                                    handledProposals={assistant.handledProposals}
+                                    proposalFeedback={props.proposalFeedback}
+                                    runningProposalIds={props.runningProposalIds}
+                                    sessionId={assistant.sessionId}
+                                    canvasId={assistant.canvasId}
+                                    onLocate={onLocateNodes}
+                                    onLocateRow={props.onLocateRow}
+                                    onUndo={handleUndo}
+                                    onRunProposal={onRunProposal}
+                                    onDismissProposal={assistant.markProposalDismissed}
+                                    onContinue={!readOnly && !assistant.streaming && !assistant.sessionBusy && turn.turnId === assistant.turns.at(-1)?.turnId ? continueDraft : undefined}
+                                    answerDisabled={readOnly || assistant.streaming || assistant.sessionBusy || assistant.modelBlocked}
+                                    onAnswer={handleAnswer}
+                                    onAnswerGroup={handleAnswerGroup}
+                                    onCancelQuestions={assistant.cancelQuestions}
+                                />
+                            )),
+                            liveTurn ? (
+                                <CanvasAssistantTurnView
+                                    key={liveTurn.turnId}
+                                    turn={liveTurn}
+                                    references={messageReferences}
+                                    turns={assistant.turns}
+                                    handledProposals={assistant.handledProposals}
+                                    sessionId={assistant.sessionId}
+                                    canvasId={assistant.canvasId}
+                                    onLocate={onLocateNodes}
+                                    onLocateRow={props.onLocateRow}
+                                    onUndo={handleUndo}
+                                    onRunProposal={onRunProposal}
+                                    onDismissProposal={assistant.markProposalDismissed}
+                                    live={{ running: assistant.streaming, startedAt: assistant.pendingStartedAt, notice: live.lifecycleNotice, summary: live.progress.summary, awaitingReceipt: assistant.awaitingReceipt, supplements: assistant.supplements }}
+                                />
+                            ) : null,
+                        ]}
 
-                {!assistant.pendingUserText && !assistant.pendingAttachments.length ? assistant.supplements.filter(item => item.status !== "accepted").map((item, index) => <div key={`unconfirmed:${index}`}>
-                    <CanvasAssistantUserMessage text={item.text} skills={item.skills} references={messageReferences} labels={item.referenceLabels} onLocate={onLocateNodes} attachments={item.attachments} />
-                    <p className="canvas-assistant-meta" role="status">{item.status === "sending" ? "正在确认补充要求是否收到…" : "未能确认收到补充要求。请查看最新回复后再决定是否发送。"}</p>
-                </div>) : null}
-
-            </div>
+                        {!assistant.pendingUserText && !assistant.pendingAttachments.length ? assistant.supplements.filter(item => item.status !== "accepted").map((item, index) => <div key={`unconfirmed:${index}`}>
+                            <CanvasAssistantUserMessage text={item.text} skills={item.skills} references={messageReferences} labels={item.referenceLabels} onLocate={onLocateNodes} attachments={item.attachments} />
+                            <p className="canvas-assistant-meta" role="status">{item.status === "sending" ? "正在确认补充要求是否收到…" : "未能确认收到补充要求。请查看最新回复后再决定是否发送。"}</p>
+                        </div>) : null}
+            </AssistantTranscript>
 
             <CanvasAssistantComposer
                 contextUsage={live.contextUsage}

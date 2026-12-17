@@ -539,6 +539,7 @@ export function backendProviderConfig(config: AiConfig, mode: BackendGenerationM
     if (logicalModelIDForConfig(config)) return generationOptions;
     return {
         channelId: requestConfig.channelId,
+        localChannelId: requestConfig.localChannelId,
         apiFormat: requestConfig.apiFormat,
         interfaceType: requestConfig.interfaceType,
         baseUrl: requestConfig.baseUrl,

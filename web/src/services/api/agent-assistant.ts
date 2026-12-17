@@ -261,7 +261,7 @@ export function agentAssistantFailureText(reason: string | undefined, fallback =
             return "这次要处理的内容太多，已停下。请减少素材，或把任务拆小后再发。";
         // 本轮内容不多，是之前的对话太长：减少本轮素材没有用。
         case "context_history_exceeded":
-            return "之前的对话太长，整理后仍放不下，这一轮已停下。请新建对话继续，原对话记录都还在。";
+            return "历史对话超出当前模型的上下文上限，这一轮已停下。请核对已完成的操作，再切换到上下文更长的模型或新建对话继续。";
         case "context_compaction_failed":
             return "整理较早的对话时出错，这一轮没有完成。再发一次会换一种方式整理，已有内容都会保留。";
         case "revision_conflict":

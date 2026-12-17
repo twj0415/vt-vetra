@@ -18,8 +18,14 @@ package_plugin() {
   mv "$temporary_file" "$output_file"
 }
 
-for manifest in "$root_dir"/*/manifest.json; do
-  package_dir=${manifest%/manifest.json}
-  package_id=${package_dir##*/}
+package_ids=$(node -p 'Object.keys(require(process.argv[1])).join("\n")' "$root_dir/desktop-protocols.json")
+for package_id in $package_ids; do
   package_plugin "$package_id"
+done
+
+for archive in "$root_dir"/*.vetra-plugin; do
+  name=${archive##*/}
+  if ! printf '%s\n' "$package_ids" | grep -Fxq -- "${name%.vetra-plugin}"; then
+    rm -f "$archive"
+  fi
 done

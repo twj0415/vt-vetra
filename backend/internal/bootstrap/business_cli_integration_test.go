@@ -18,11 +18,13 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"infinite-canvas/backend/internal/agentops"
 	"infinite-canvas/backend/internal/editing"
+	"infinite-canvas/backend/internal/model"
+	"infinite-canvas/backend/internal/task"
 )
 
 func TestExternalCLIAndMCPRealBusinessUpload(t *testing.T) {
 	h := newDesktopHarness(t)
-	_, canvas, rev := seedOpsAcceptanceCanvas(t, h)
+	owner, canvas, rev := seedOpsAcceptanceCanvas(t, h)
 	reg, token, err := agentops.NewClientRegistry(h.dataDir).Register("external-fixture", "")
 	if err != nil {
 		t.Fatal(err)
@@ -100,26 +102,117 @@ func TestExternalCLIAndMCPRealBusinessUpload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(tools.Tools) < 100 {
-		t.Fatal("MCP only exposed fixed ops", len(tools.Tools))
-	}
-	found := false
+	t.Logf("默认目录：%d 个工具", len(tools.Tools))
+	found := map[string]bool{}
 	for _, tool := range tools.Tools {
-		if tool.Name == "business_post_resources" {
-			found = true
+		if strings.HasPrefix(tool.Name, "business_") || found[tool.Name] {
+			t.Fatal("duplicate or raw business tool in default catalog", tool.Name)
 		}
+		found[tool.Name] = true
 		if strings.Contains(tool.Name, "agent_clients") || strings.Contains(tool.Name, "assistant_host") {
 			t.Fatal("sensitive MCP tool exposed")
 		}
 	}
-	if !found {
-		t.Fatal("MCP missing resource upload")
+	for _, name := range []string{"canvas.get", "canvas.create", "project.create", "project.list", "project.get", "resource.upload", "generation.submit", "task.find_by_operation", "task.list", "task.cancel"} {
+		if !found[name] {
+			t.Fatal("missing MCP tool", name)
+		}
 	}
-	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "business_post_resources", Arguments: map[string]any{"filePath": pngPath, "body": map[string]any{"kind": "image"}}})
+	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "resource.upload", Arguments: map[string]any{"filePath": pngPath, "kind": "image", "operationId": "test-mcp-upload"}})
 	if err != nil || result.IsError {
 		t.Fatalf("official MCP real upload err=%v result=%+v", err, result)
 	}
-	if len(result.Content) == 0 {
-		t.Fatal("missing resource response")
+	var upload struct{ Resource model.Resource }
+	if len(result.Content) == 0 || json.Unmarshal([]byte(result.Content[0].(*mcp.TextContent).Text), &upload) != nil || upload.Resource.ID == "" {
+		t.Fatal("missing uploaded resource")
+	}
+	call := func(name string, fields map[string]any) *mcp.CallToolResult {
+		t.Helper()
+		reply, err := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: fields})
+		if err != nil || len(reply.Content) == 0 {
+			t.Fatalf("%s: missing response, err=%v", name, err)
+		}
+		if reply.IsError {
+			t.Fatalf("%s: %s", name, reply.Content[0].(*mcp.TextContent).Text)
+		}
+		return reply
+	}
+	call("canvas.create", map[string]any{"canvasId": "mcp-blank", "title": "New canvas"})
+	call("asset.save", map[string]any{"assetId": "pic", "resourceId": upload.Resource.ID, "title": "Picture", "kind": "image"})
+	call("canvas.assets.import", map[string]any{"canvasId": "mcp-blank", "expectedRevision": 1, "operationId": "test-mcp-import",
+		"items": []any{map[string]any{"assetId": "pic", "resourceId": upload.Resource.ID}}})
+	doc := call("canvas.get", map[string]any{"canvasId": "mcp-blank"})
+	var snapshot struct {
+		Result struct {
+			Canvas struct{ Nodes []struct{ ID string } }
+		}
+	}
+	if json.Unmarshal([]byte(doc.Content[0].(*mcp.TextContent).Text), &snapshot) != nil || len(snapshot.Result.Canvas.Nodes) != 1 {
+		t.Fatal("expected one imported node")
+	}
+	preview := call("media.overview", map[string]any{"canvasId": "mcp-blank", "nodeId": snapshot.Result.Canvas.Nodes[0].ID})
+	if len(preview.Content) != 2 {
+		t.Fatalf("expected metadata and image, got %d blocks", len(preview.Content))
+	}
+	metadata := preview.Content[0].(*mcp.TextContent).Text
+	imageBlock, ok := preview.Content[1].(*mcp.ImageContent)
+	if !ok || imageBlock.MIMEType != "image/png" || !bytes.Equal(imageBlock.Data, imageBytes.Bytes()) || strings.Contains(metadata, `"data":`) || !strings.Contains(metadata, `"version":`) {
+		t.Fatal("image bytes, version or metadata mismatch")
+	}
+
+	// Seed the original submission so replay exercises real admission without a provider.
+	key := "mcp-submit-replay"
+	request := task.CreateRequest{ProjectID: canvas, Type: "canvas_image", Prompt: "a cat", Input: map[string]any{"metadata": map[string]any{"clientOperationId": key}}}
+	hash, err := task.ClientOperationHash(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := model.Task{ID: "test-mcp-original", UserID: owner, ProjectID: canvas, Type: request.Type, Prompt: request.Prompt,
+		Status: model.TaskStatusQueued, ClientOperationID: &key, ClientOperationHash: hash}
+	if err := h.rt.db.Create(&original).Error; err != nil {
+		t.Fatal(err)
+	}
+	fields := map[string]any{"type": request.Type, "prompt": request.Prompt, "operationId": key, "projectId": canvas}
+	for _, reply := range []*mcp.CallToolResult{
+		call("generation.submit", fields),
+		call("task.find_by_operation", map[string]any{"operationId": key, "projectId": canvas}),
+	} {
+		var got model.Task
+		if json.Unmarshal([]byte(reply.Content[0].(*mcp.TextContent).Text), &got) != nil || got.ID != original.ID {
+			t.Fatal("task identity lost on replay or lookup")
+		}
+	}
+	fields["input"] = map[string]any{"metadata": map[string]any{"clientOperationId": "another-key"}}
+	conflict, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "generation.submit", Arguments: fields})
+	if err != nil || !conflict.IsError || !strings.Contains(conflict.Content[0].(*mcp.TextContent).Text, "operation_id_conflict") {
+		t.Fatal("conflicting operation IDs accepted", err)
+	}
+	reader, readToken, err := agentops.NewClientRegistry(h.dataDir).Register("reader", agentops.ClientReadOnly)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"default", "all-tools"} {
+		t.Run("readonly-"+mode, func(t *testing.T) {
+			args := []string{"mcp", "serve"}
+			if mode == "all-tools" {
+				args = append(args, "--all-tools")
+			}
+			cmd := exec.CommandContext(ctx, bin, args...)
+			cmd.Env = append(env, "VETRA_CLIENT_ID="+reader.ID, "VETRA_CLIENT_TOKEN="+readToken)
+			readSession, err := client.Connect(ctx, &mcp.CommandTransport{Command: cmd}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer readSession.Close()
+			listed, err := readSession.ListTools(ctx, nil)
+			if err != nil || len(listed.Tools) == 0 {
+				t.Fatal("missing read-only catalog", err)
+			}
+			for _, tool := range listed.Tools {
+				if tool.Annotations == nil || !tool.Annotations.ReadOnlyHint {
+					t.Fatal("write tool in read-only catalog", tool.Name)
+				}
+			}
+		})
 	}
 }

@@ -267,7 +267,7 @@ func TaskInputUsesCustomChannel(input map[string]any) bool {
 	if strings.TrimSpace(channelID) != "" || SystemChannelIDFromBaseURL(baseURL) != "" {
 		return false
 	}
-	return strings.TrimSpace(baseURL) != "" && strings.TrimSpace(apiKey) != ""
+	return strings.TrimSpace(baseURL) != "" && (strings.TrimSpace(apiKey) != "" || admissionString(config["localChannelId"]) != "")
 }
 
 func TaskInputUsesSystemChannel(input map[string]any) bool {
@@ -316,7 +316,7 @@ func HasExecutableVideoConfig(input map[string]any) bool {
 	if admissionString(config["model"]) == "" {
 		return false
 	}
-	return admissionString(config["channelId"]) != "" || (admissionString(config["baseUrl"]) != "" && admissionString(config["apiKey"]) != "")
+	return admissionString(config["channelId"]) != "" || TaskInputUsesCustomChannel(input)
 }
 
 // ChannelAPIFormatForProtocol chooses auth/envelope format from the model

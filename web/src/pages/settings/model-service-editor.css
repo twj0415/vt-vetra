@@ -26,7 +26,9 @@
 .model-service-footer > span { color:var(--muted-foreground); font-size:12px; }
 .model-service-footer > div { display:flex; gap:10px; flex-shrink:0; margin-left:auto; }
 .model-service-feedback { padding:0 var(--space-5) var(--space-5); display:grid; gap:8px; }
+.model-service-protocol-warning { margin-bottom:var(--space-3); }
 .model-service-models { padding:var(--space-5); }
+.model-service-capability-settings { scroll-margin-block:var(--space-4); }
 .model-service-catalog-header { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:20px; }
 .model-service-filter { display:flex; flex-wrap:wrap; gap:10px; justify-content:space-between; align-items:center; margin:14px 0; }
 .model-service-filter > span { font-size:12px; color:var(--muted-foreground); }

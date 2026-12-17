@@ -184,6 +184,7 @@ func supportsProviderCancellation(interfaceType string) bool {
 }
 
 func cancelProviderTask(ctx context.Context, config providerConfig, providerRequestID string) error {
+	ctx = config.ChannelRoute.Bind(ctx)
 	switch {
 	case metasoVideoTask(config.InterfaceType):
 		// The same DELETE removes finished tasks. Only cancel a verified live task.

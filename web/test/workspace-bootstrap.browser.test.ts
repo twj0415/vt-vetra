@@ -7,7 +7,17 @@ let server: ReturnType<typeof Bun.serve>;
 beforeAll(async () => {
     const stubs: Record<string, string> = {
         "@/stores/use-user-store": 'import { create } from "zustand"; export const useUserStore = create(set => ({ hydrated: false, setHydrated: hydrated => set({ hydrated }) }));',
-        "@/stores/use-config-store": 'import { create } from "zustand"; export const useConfigStore = create(set => ({ config: { channels: [] }, replaceConfig: config => set({config}) })); export const normalizeConfigSnapshot = value => value;',
+        "@/stores/use-config-store": `
+            import { create } from "zustand";
+            const makeStore = () => create(set => ({ config: { channels: [{id: "fixture", apiKey: ""}] }, replaceConfig: config => set({config}) }));
+            export let useConfigStore = makeStore();
+            export const normalizeConfigSnapshot = value => value;
+            window.replaceStore = () => { useConfigStore = makeStore(); window.render(); };
+            window.editChannel = () => {
+                const {config, replaceConfig} = useConfigStore.getState();
+                replaceConfig({channels: [{...config.channels[0], name: "edited"}]});
+            };
+        `,
         "@/lib/user-session": 'import { useUserStore } from "@/stores/use-user-store"; import { useConfigStore } from "@/stores/use-config-store"; export const localWorkspaceConfig = value => value; export async function applyUserSession() { const call = window.sessionCalls = (window.sessionCalls || 0) + 1; if (location.search.includes("replay") && call === 1) await new Promise(resolve => setTimeout(resolve, 100)); useConfigStore.getState().replaceConfig({channels:[{id:"fixture",apiKey:""}]}); useUserStore.getState().setHydrated(true); window.sessionReady = true; window.completedSessions = (window.completedSessions || 0) + 1; }',
         "@/services/api/workspace": 'export async function getWorkspaceBootstrap() { return {}; }',
         "@/services/model-config-repository": 'export const commitModelConfig = async config => { window.writes = (window.writes || 0) + 1; (window.savedKeys ||= []).push(Boolean(config.channels[0]?.apiKey)); }; export const flushModelConfig = async () => {}; export const refreshModelConfig = async () => {}; export const subscribeModelConfig = () => () => {}; export const subscribeModelConfigPersistence = () => () => {}; export const hydrateModelConfig = () => { window.restoreCalls = (window.restoreCalls || 0) + 1; if (location.search.includes("replay")) return Promise.resolve({config:{channels:[{id:"fixture",apiKey:"restored"}]},health:"ready"}); return new Promise((resolve, reject) => { window.finishRestore = () => resolve({config:{channels:[{id:"fixture",apiKey:"restored"}]},health:"ready"}); window.failRestore = () => reject(new Error("read failed")); }); };',
@@ -45,6 +55,26 @@ test("session-ready cannot expose generation until canonical credentials are res
     await page.getByRole("button", { name: "开始创作" }).waitFor();
     expect(await page.getByRole("status").count()).toBe(0);
     await page.close();
+});
+
+test("replacing the store restores credentials before editing and reconnects autosave", async () => {
+    const page = await browser.newPage();
+    try {
+        await page.goto(server.url.toString());
+        await page.waitForFunction(() => (window as any).restoreCalls === 1);
+        await page.evaluate(() => (window as any).finishRestore());
+        const start = page.getByRole("button", { name: "开始创作" });
+        await start.waitFor();
+        await page.evaluate(() => (window as any).replaceStore());
+        await page.getByRole("status").waitFor();
+        expect(await start.count()).toBe(0);
+        expect(await page.evaluate(() => (window as any).restoreCalls)).toBe(2);
+        await page.evaluate(() => (window as any).finishRestore());
+        await start.waitFor();
+        await page.evaluate(() => (window as any).editChannel());
+        expect(await page.evaluate(() => (window as any).savedKeys)).toEqual([true]);
+        expect(await page.evaluate(() => (window as any).sessionCalls)).toBe(1);
+    } finally { await page.close(); }
 });
 
 test("failed canonical restore shows retry without exposing blank-credential generation or autosaving", async () => {

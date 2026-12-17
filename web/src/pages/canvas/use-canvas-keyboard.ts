@@ -13,6 +13,13 @@ function targetsCanvasPopup(target: Element | null) {
         !element.hasAttribute("data-canvas-minimap") && element.getClientRects().length > 0 && getComputedStyle(element).visibility === "visible");
 }
 
+function isSelectedVideoSurface(target: Element, selectedNodeIds: Set<string>) {
+    // 点击播放中的画面会聚焦播放器根元素。控制栏、进度条等子元素保留自己的按键。
+    if (!target.matches('.canvas-video-player[data-player-variant="compact"]:not([data-fullscreen], :fullscreen)')) return false;
+    const nodeId = target.closest<HTMLElement>("[data-node-id]")?.dataset.nodeId;
+    return Boolean(nodeId && selectedNodeIds.has(nodeId));
+}
+
 type UseCanvasKeyboardOptions = {
     enabled?: boolean;
     exitNodeInteraction?: () => boolean;
@@ -110,7 +117,8 @@ export function useCanvasKeyboard({
             // leaves the canvas route. Consume the default before any early
             // return below (node toolbar, canvas controls) but keep
             // propagation so their own handlers still receive the key.
-            if ((event.key === "Delete" || event.key === "Backspace") && !isTextEditableTarget(event.target)) event.preventDefault();
+            const isDeleteKey = event.key === "Delete" || event.key === "Backspace";
+            if (isDeleteKey && !isTextEditableTarget(event.target)) event.preventDefault();
             const target = event.target instanceof Element ? event.target : null;
             if (target?.closest(".canvas-node-toolbar, .canvas-node-toolbar-menu") || targetsCanvasPopup(target)) return;
             const key = event.key.toLowerCase();
@@ -156,9 +164,12 @@ export function useCanvasKeyboard({
                 return;
             }
             if (isTextEditingTarget) return;
-            const isCanvasControlTarget = Boolean(target?.closest("[data-canvas-no-zoom]"));
-            const selectionHistoryShortcut = target?.closest(".canvas-selection-commands") && (key === "z" || key === "y");
-            if (isCanvasControlTarget && !(isModifierShortcut && !event.altKey && (key === "c" || key === "v" || selectionHistoryShortcut))) return;
+            if (target?.closest("[data-canvas-no-zoom]")) {
+                const selectionHistoryShortcut = target.closest(".canvas-selection-commands") && (key === "z" || key === "y");
+                const controlShortcut = isModifierShortcut && !event.altKey && (key === "c" || key === "v" || selectionHistoryShortcut);
+                const deleteVideo = isDeleteKey && !selectedConnectionId && isSelectedVideoSurface(target, selectedNodeIdsRef.current);
+                if (!controlShortcut && !deleteVideo) return;
+            }
             if (event.altKey && event.shiftKey && !isModifierShortcut && key === "f") {
                 event.preventDefault();
                 if (!event.repeat) autoArrangeCanvasNodes();
@@ -217,7 +228,7 @@ export function useCanvasKeyboard({
                 }
                 return;
             }
-            if (event.key === "Delete" || event.key === "Backspace") {
+            if (isDeleteKey) {
                 // Backspace has a browser-level history action when it is not
                 // consumed. Once the canvas handles deletion, do not let the
                 // same key continue to other listeners or navigate away from

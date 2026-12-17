@@ -344,7 +344,7 @@ describe("public channel model catalog", () => {
         expect(next.modelProfiles).toEqual([expect.objectContaining({ model: "chat-new", capability: "text" })]);
     });
 
-    test("maps Omni metadata to friendly video/NewAPI configuration with 8/10 seconds and both ratios", () => {
+    test("maps Omni metadata to OpenAI Videos with 8/10 seconds and both ratios", () => {
         const config = configForCatalog([omniCatalog]);
         const model = "flow::omni";
         const profile = config.channels[0]!.modelProfiles![0]!;
@@ -352,7 +352,7 @@ describe("public channel model catalog", () => {
         expect(modelDisplayName(config, model)).toBe("Omni Flash");
         expect(selectableModelsByCapability(config, "video")).toEqual([model]);
         expect(selectableModelsByCapability(config, "text")).toEqual([]);
-        expect(resolveModelRequestConfig(config, model).interfaceType).toBe("newapi");
+        expect(resolveModelRequestConfig(config, model).interfaceType).toBe("openai-video");
         expect(profile.capabilityConfig?.video).toMatchObject({
             duration: { selection: "enum", values: [8, 10], default: 10 },
             ratios: ["16:9", "9:16"],

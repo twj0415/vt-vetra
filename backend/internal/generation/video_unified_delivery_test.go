@@ -51,7 +51,7 @@ func unifiedVideoResult(t *testing.T, result map[string]interface{}, payload []b
 	}
 }
 
-// This roster verifies download consumption for every shipped video provider.
+// Verify download consumption for every video provider in the source catalog.
 // Provider-specific polling parsers are tested separately with real wire shapes.
 func TestEveryInstalledVideoProviderUsesUnifiedPublicURLDownload(t *testing.T) {
 	t.Setenv("CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS", "127.0.0.1")
@@ -125,16 +125,16 @@ func TestEveryInstalledVideoProviderUsesUnifiedPublicURLDownload(t *testing.T) {
 			})
 		}
 	}
-	if len(roster) != 32 {
-		t.Fatalf("shipped video roster changed: %d %v", len(roster), roster)
+	if len(roster) != 4 {
+		t.Fatalf("video source catalog changed: %d %v", len(roster), roster)
 	}
-	t.Logf("downloadRoster=%v; renewalParserRoster=openai-videos,google-gemini-veo,vertex-veo,volcengine-ark-seedance", roster)
+	t.Logf("downloadRoster=%v", roster)
 }
 
 func TestAllOfficialVideoURLsRenewOriginalThirdPartyTask(t *testing.T) {
 	t.Setenv("CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS", "127.0.0.1")
 	payload := unifiedVideoPayload(t)
-	for _, name := range []string{"openai-videos", "google-gemini-veo", "vertex-veo", "volcengine-ark-seedance"} {
+	for _, name := range []string{"openai-videos", "google-gemini-veo", "metaso", "volcengine-ark-seedance"} {
 		t.Run(name, func(t *testing.T) {
 			polls, mediaReads, creates := 0, 0, 0
 			media := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -179,6 +179,8 @@ func TestAllOfficialVideoURLsRenewOriginalThirdPartyTask(t *testing.T) {
 				state := map[string]interface{}{"id": "original", "status": status, "video_url": url}
 				if name == "google-gemini-veo" {
 					state = map[string]interface{}{"name": "original", "done": polls != 2, "response": map[string]interface{}{"generateVideoResponse": map[string]interface{}{"generatedSamples": []interface{}{map[string]interface{}{"video": map[string]interface{}{"uri": url}}}}}}
+				} else if name == "metaso" {
+					state = map[string]any{"task": map[string]any{"id": "original", "status": status, "content": map[string]any{"url": url}}}
 				} else if name == "volcengine-ark-seedance" {
 					state["status"] = "succeeded"
 					if polls == 2 {

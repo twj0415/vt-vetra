@@ -46,6 +46,7 @@ import { CanvasSidePanels } from "@/components/canvas/panels/canvas-side-panels"
 import type { CanvasSidePanelActions } from "@/components/canvas/panels/canvas-side-panel-types";
 import { assertCanvasGenerationHistoryTaskForInsert } from "@/lib/canvas/canvas-generation-history";
 import { compileCharacterReferencePrompt } from "@/lib/canvas/canvas-character-reference";
+import { refreshCanvasAudioDurations } from "@/lib/canvas/canvas-node-asset";
 import { CanvasNodeToolbar } from "@/components/canvas/canvas-node-toolbar";
 import { CanvasVideoInlineTrimOverlay } from "@/components/canvas/canvas-video-inline-trim";
 import { syncNodeSubtitlesToTimeline } from "@/lib/timeline/timeline-build";
@@ -530,6 +531,11 @@ function InfiniteCanvasPage() {
 
     const versions = useCanvasVersionHistory(projectId, restoreCanvasProjectVersion, currentProject);
     liveEditor.current = { projectId, readOnly: readOnly || Boolean(versions.preview), preview: Boolean(versions.preview) };
+    useEffect(() => {
+        if (!projectLoaded || readOnly || versions.preview || !assets.length) return;
+        setNodes((current) => refreshCanvasAudioDurations(current, assets));
+    }, [assets, projectLoaded, projectId, readOnly, versions.preview, setNodes]);
+
     const {
         captureView, fitArrangement, fitCanvasContent, fitCanvasSelection, focusCanvasImageNode, focusCanvasNode, focusNodeContent, restoreNodeFocus,
         getCanvasCenter, getCanvasView, revealNewNodes, handleCanvasDoubleClick, handleViewportChange,

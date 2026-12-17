@@ -32,13 +32,19 @@ function validatePart(part) {
   return bytes.length;
 }
 
+export function supportsNativeMedia({ api, modelId }) {
+  return api === 'openai-completions' && /^gemini-/i.test(modelId);
+}
+
+export function unsupportedMediaInput() {
+  return Object.assign(new Error('media_input_unsupported: 当前模型连接不支持原生音视频。可用 frames 查看截图，或用 media.check 测量音量和静音。'), { reason: 'media_input_unsupported' });
+}
+
 export function mediaToolResult(data, operation, { api, modelId, nativePartStore, originTurnId }) {
   if (!operation.startsWith('media.')) return { content: [{ type: 'text', text: JSON.stringify(data) }] };
   const parts = data?.result?.content || [];
   const native = parts.some((p) => p.type === 'media');
-  if (native && (api !== 'openai-completions' || !/^gemini-/i.test(modelId))) {
-    throw new Error('media_input_unsupported: 当前模型连接不能读取原生音视频，请使用画面检查或多模态 Gemini 连接');
-  }
+  if (native && !supportsNativeMedia({ api, modelId })) throw unsupportedMediaInput();
   const { content: ignored, ...result } = data.result;
   const content = [{ type: 'text', text: JSON.stringify({ ...data, result }) }];
   let size = 0;

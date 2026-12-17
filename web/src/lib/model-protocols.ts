@@ -9,12 +9,16 @@ export type ModelProtocolDefinition = {
     create: string; contentType: string; poll?: string; media: string; enabled?: boolean;
     baseUrl?: string; authType?: string; workflows?: ModelProtocolWorkflow[];
     modelCapabilities?: Record<string, import("./model-capabilities").ModelCapabilityConfig>;
+    sourceLabel?: "内置" | "导入";
 };
 
 export function protocolGroups(protocols: ModelProtocolDefinition[]) {
     return (["text", "image", "video", "audio"] as ProtocolCapability[]).map((capability) => ({ label: MEDIA_KIND_LABELS[capability], options: protocols.filter((item) => item.capability === capability && item.enabled !== false).map((item) => ({ label: `${item.label} · ${item.create.replace(/^POST /, "")}`, value: item.value })) }));
 }
-export function modelProtocolDefinition(value: string | undefined, definitions: ModelProtocolDefinition[] = []) { return definitions.find((item) => item.value === value); }
+export function modelProtocolDefinition(value: string | undefined, definitions: ModelProtocolDefinition[] = []) {
+    const protocol = normalizeModelProtocol(value);
+    return definitions.find((item) => item.value === protocol);
+}
 export function modelProtocolLabel(value: string | undefined, definitions: ModelProtocolDefinition[] = []) { return modelProtocolDefinition(value, definitions)?.label || (value ? value : "未安装协议"); }
 // Protocol → capability for the protocols the host ships without a plugin
 // catalog. Runtime definitions win; unknown/custom ids stay unresolved so a
@@ -26,13 +30,12 @@ const BUILTIN_PROTOCOL_CAPABILITIES: Record<ModelProtocol, ProtocolCapability> =
     "claude-api": "text",
     "gemini-generate-content": "text",
     "openai-image": "image",
-    "openai-videos": "video",
+    "openai-video": "video",
     "gemini-image": "image",
     "grok-image": "image",
     "volcengine-ark-image": "image",
     "volcengine-ark-agent-plan-image": "image",
     "volcengine-jimeng-image": "image",
-    newapi: "video",
     "newapi-channel-1": "video",
     "newapi-channel-2": "video",
     "video-generations-json": "video",
@@ -54,7 +57,8 @@ const BUILTIN_PROTOCOL_CAPABILITIES: Record<ModelProtocol, ProtocolCapability> =
 export function modelProtocolCapability(value: string | undefined, definitions: ModelProtocolDefinition[] = []) {
     const definition = modelProtocolDefinition(value, definitions);
     if (definition) return definition.capability;
-    return value ? BUILTIN_PROTOCOL_CAPABILITIES[value] : undefined;
+    const protocol = normalizeModelProtocol(value);
+    return protocol ? BUILTIN_PROTOCOL_CAPABILITIES[protocol] : undefined;
 }
 export function isVolcengineArkImageProtocol(protocol?: string) {
     return protocol === "volcengine-ark-image" || protocol === "volcengine-ark-agent-plan-image";
@@ -71,20 +75,21 @@ export function protocolForModelCatalog(_endpointTypes: string[] = []): ModelPro
 export function modelProtocolSummary(value: string | undefined, definitions: ModelProtocolDefinition[] = []) { const protocol = modelProtocolDefinition(value, definitions); return protocol ? [protocol.create, protocol.contentType, protocol.poll, protocol.media].filter(Boolean).join(" · ") : "当前协议未安装或尚未选择。"; }
 export function normalizeModelProtocol(value: unknown): ModelProtocol | undefined {
     const protocol = typeof value === "string" && value.trim() ? value.trim() : undefined;
+    if (protocol === "newapi" || protocol === "openai-videos") return "openai-video";
     return protocol === "google-gemini-generate-content" ? "gemini-generate-content" : protocol;
 }
 
 const STANDARD_PROTOCOLS: Record<ProtocolCapability, ModelProtocol[]> = {
     text: ["chat-completion", "openai-response"],
     image: ["openai-image"],
-    video: ["newapi-channel-2", "newapi"],
+    video: ["openai-video"],
     audio: ["openai-audio"],
 };
 
 const FALLBACK_PROTOCOLS: Record<ProtocolCapability, ModelProtocol> = {
     text: "chat-completion",
     image: "openai-image",
-    video: "newapi-channel-2",
+    video: "openai-video",
     audio: "openai-audio",
 };
 

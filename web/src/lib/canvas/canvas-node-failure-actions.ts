@@ -4,6 +4,19 @@ import type { GenerationTask } from "@/services/api/task-center";
 import type { CanvasNodeData } from "@/types/canvas";
 import { generationTaskCancellationPending } from "@/lib/generation-task-error";
 
+export function canvasNodeDetailsSource(node: CanvasNodeData) {
+    const metadata = node.metadata;
+    if (metadata?.taskId) return { kind: "task", taskId: metadata.taskId } as const;
+    // 提交前就会分配操作 ID。已明确拒绝的提交没有原任务可查。
+    if (metadata?.taskClientOperationId && metadata.generationSubmissionState !== "rejected") {
+        return { kind: "operation", operationId: metadata.taskClientOperationId } as const;
+    }
+    if (metadata?.status === "error" && (metadata.generationFailure || metadata.errorDetails || metadata.generationErrorCode || metadata.taskFailure || metadata.taskErrorCode)) {
+        return { kind: "failure" } as const;
+    }
+    return null;
+}
+
 /**
  * 失败节点可以做什么：节点上的失败卡片和任务面板「需处理」共用这一份判断，
  * 两处给出的重试、继续取回和查看详情入口必须一致。
@@ -29,6 +42,6 @@ export function canvasNodeFailureActions(node: CanvasNodeData) {
         canRetry,
         retryLabel,
         canReloadResource: Boolean(node.metadata?.resourceReloadAvailable),
-        canOpenDetails: Boolean(node.metadata?.taskId || node.metadata?.taskClientOperationId),
+        canOpenDetails: Boolean(canvasNodeDetailsSource(node)),
     };
 }

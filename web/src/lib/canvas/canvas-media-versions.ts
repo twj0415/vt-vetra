@@ -1,8 +1,11 @@
 import { nanoid } from "nanoid";
 
 import { fitNodeSize } from "@/lib/canvas/canvas-node-size";
+import { currentMediaVersion, mediaResultMetadata, mediaVersionOrigin } from "@/lib/canvas/canvas-node-semantics";
 import { resetGenerationTaskMetadata } from "@/lib/canvas/canvas-project-generation";
 import { CanvasNodeType, type CanvasMediaVersion, type CanvasMediaVersionGeneration, type CanvasMediaVersionMedia, type CanvasNodeData, type CanvasNodeMetadata } from "@/types/canvas";
+
+export { currentMediaVersion };
 
 /** 每个节点最多保留的版本数；超出时丢弃最早的非当前版本，资源是否回收仍由引用检查决定。 */
 export const MEDIA_VERSION_LIMIT = 30;
@@ -25,10 +28,6 @@ export function isMediaVersionNode(node: CanvasNodeData | null | undefined): nod
 
 function hasMedia(media: Pick<CanvasNodeMetadata, "content" | "storageKey"> | undefined) {
     return Boolean(media?.storageKey || media?.content);
-}
-
-function mediaIdentity(media: Pick<CanvasNodeMetadata, "content" | "storageKey"> | undefined) {
-    return media?.storageKey || media?.content || "";
 }
 
 /** blob: 只在本次页面会话有效；超长 data URL 会让画布快照膨胀。 */
@@ -61,21 +60,13 @@ function snapshotGeneration(metadata: CanvasNodeMetadata | undefined): CanvasMed
 }
 
 function inferSource(metadata: CanvasNodeMetadata | undefined): MediaVersionSource {
+    if (metadata?.resultOrigin === "generated") return "generate";
+    if (metadata?.resultOrigin === "upload") return "upload";
     return metadata?.taskId || metadata?.generationType || metadata?.taskDurationMs ? "generate" : "upload";
 }
 
 export function listMediaVersions(node: CanvasNodeData | null | undefined): CanvasMediaVersion[] {
     return [...(node?.metadata?.mediaVersions || [])].sort((left, right) => left.number - right.number);
-}
-
-/** 当前显示的媒体对应的版本；节点媒体被其他路径改写后不再认旧指针。 */
-export function currentMediaVersion(node: CanvasNodeData | null | undefined): CanvasMediaVersion | undefined {
-    const identity = mediaIdentity(node?.metadata);
-    if (!identity) return undefined;
-    const versions = node?.metadata?.mediaVersions || [];
-    const pointed = versions.find((version) => version.id === node?.metadata?.currentMediaVersionId);
-    if (pointed && mediaIdentity(pointed.media) === identity) return pointed;
-    return versions.find((version) => mediaIdentity(version.media) === identity);
 }
 
 /** 有可回看的版本（不只是当前显示的那一个）时才提供版本入口。 */
@@ -173,14 +164,19 @@ function adoptedGeometry(node: CanvasNodeData, media: CanvasMediaVersionMedia) {
     return { ...next, position: { x: node.position.x + (node.width - next.width) / 2, y: node.position.y + (node.height - next.height) / 2 } };
 }
 
-/** 切换到指定版本：只换媒体，提示词和下一次生成参数保持不变。 */
+function versionMetadata(previous: CanvasNodeMetadata | undefined, version: CanvasMediaVersion, media: CanvasMediaVersionMedia) {
+    // 旧任务绑定会让任务同步把节点重新标成失败或生成中，切换后解除绑定。
+    const metadata = mediaResultMetadata(mediaVersionOrigin(version), resetGenerationTaskMetadata(previous, "success"));
+    for (const key of MEDIA_KEYS) Object.assign(metadata, { [key]: media[key] });
+    return metadata;
+}
+
+/** 切换到指定版本：换媒体和来源，保留提示词和下一次生成参数。 */
 export function adoptMediaVersion(node: CanvasNodeData, versionId: string, resolved: Partial<CanvasMediaVersionMedia> = {}): CanvasNodeData | null {
     const version = node.metadata?.mediaVersions?.find((item) => item.id === versionId);
     if (!version || !hasMedia(version.media)) return null;
     const media = { ...version.media, ...resolved };
-    // 旧任务绑定会让任务同步把节点重新标成失败或生成中，切换后解除绑定。
-    const metadata: CanvasNodeMetadata = resetGenerationTaskMetadata(ensureCurrentMediaVersion(node).metadata, "success");
-    for (const key of MEDIA_KEYS) Object.assign(metadata, { [key]: media[key] });
+    const metadata = versionMetadata(ensureCurrentMediaVersion(node).metadata, version, media);
     metadata.currentMediaVersionId = version.id;
     return { ...node, ...adoptedGeometry(node, media), metadata };
 }
@@ -197,8 +193,7 @@ export function createNodeFromMediaVersion(node: CanvasNodeData, versionId: stri
     const version = node.metadata?.mediaVersions?.find((item) => item.id === versionId);
     if (!version || !hasMedia(version.media)) return null;
     const media = { ...version.media, ...resolved };
-    const metadata: CanvasNodeMetadata = resetGenerationTaskMetadata(node.metadata, "success");
-    for (const key of MEDIA_KEYS) Object.assign(metadata, { [key]: media[key] });
+    const metadata = versionMetadata(node.metadata, version, media);
     delete metadata.mediaVersions;
     delete metadata.currentMediaVersionId;
     delete metadata.generationEffectKeys;

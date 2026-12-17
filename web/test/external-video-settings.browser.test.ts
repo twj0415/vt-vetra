@@ -4,6 +4,7 @@ import { chromium, type Browser, type Locator } from "playwright";
 import postcss from "postcss";
 import tailwind from "@tailwindcss/postcss";
 import manifest from "../../plugin-packages/metaso/manifest.json";
+import agnesManifest from "../../plugin-packages/agnes-image/manifest.json";
 
 let browser: Browser;
 let server: ReturnType<typeof Bun.serve>;
@@ -24,7 +25,7 @@ beforeAll(async () => {
         + readFileSync(import.meta.dir + "/../src/styles/workspace-product.css", "utf8")
         + await build.outputs.find((output) => output.path.endsWith(".css"))!.text();
     const providers = [
-        { id: "newapi", name: "OpenAI Videos / Sora", create: "POST /v1/videos", poll: "GET /v1/videos/{task_id}", contentType: "multipart/form-data" },
+        { id: "openai-video", name: "OpenAI Videos", create: "POST /v1/videos", poll: "GET /v1/videos/{task_id}", contentType: "multipart/form-data" },
         { id: "video-generations-json", name: "视频生成 JSON · ratio / duration", create: "POST /v1/video/generations", poll: "GET /v1/video/generations/{task_id}", contentType: "application/json" },
     ].map((provider) => ({ ...provider, version: "1.0.0", vendor: "vetra", categories: ["video"], scopes: ["user.custom-channel"], enabled: true }));
     server = Bun.serve({ port: 0, fetch(request) {
@@ -53,56 +54,29 @@ async function expectStackedSections(dialog: Locator) {
     }
 }
 
-test("Metaso image defaults keep both pixel sizes under the same 16:9 ratio", async () => {
-    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
-    const provider = manifest.contributes.providers.find(item => item.id === "metaso-h3-image")!;
+test("preinstalled Agnes Image shows the import label on a narrow screen", async () => {
+    const page = await browser.newPage({ viewport: { width: 390, height: 900 } });
+    const provider = agnesManifest.contributes.providers[0];
     try {
         await page.route("**/api/plugins/catalog**", route => route.fulfill({ json: { code: 0, data: { providers: [{
-            id: provider.id, name: provider.label, modelCapabilities: provider.modelCapabilities, categories: ["image"], enabled: true,
-            create: "POST /v2/image_generation", version: manifest.version, vendor: "vetra",
+            id: provider.id, name: provider.label, categories: ["image"], enabled: true,
+            create: "POST /v1/images/generations", version: agnesManifest.version, vendor: agnesManifest.author, origin: "official",
         }] } } }));
         await page.goto(`${server.url}?theme=dark`);
         await page.getByText("模型管理", { exact: true }).click();
-        await page.getByRole("textbox", { name: "模型 ID" }).fill("MiniMax-H3-Image");
+        await page.getByRole("textbox", { name: "模型 ID" }).fill("agnes-image");
         await page.getByRole("combobox", { name: "模型类型" }).click();
         await page.locator('.ant-select-item-option[title="图片"]').click();
         await page.getByRole("button", { name: /^添\s*加$/ }).click();
-        const toggle = page.getByRole("button", { name: "高级模型设置与测试" });
+        const toggle = page.getByRole("button", { name: "模型协议、能力与参数" });
         if (await toggle.getAttribute("aria-expanded") === "false") await toggle.click();
         await page.locator(".channel-model-row").click();
-        await page.locator('input[type="radio"][value="metaso-h3-image"]').check();
-        await page.getByRole("tab", { name: "能力与参数" }).click();
-        const defaults = page.getByRole("region", { name: "图片默认参数" });
-        await defaults.waitFor();
-        const dialog = page.locator(".model-editor-modal");
-        await expectStackedSections(dialog);
-        await dialog.getByText("高级参数", { exact: true }).click();
-        expect(await dialog.getByText("输出格式", { exact: true }).isVisible()).toBe(true);
-        expect(await dialog.getByText(/提示词增强|秘塔图片 ID|输出质量/).count()).toBe(0);
-        await dialog.getByText("高级参数", { exact: true }).click();
-        expect(await defaults.getByRole("button", { name: "16:9", exact: true }).count()).toBe(1);
-        expect(await defaults.getByRole("button", { name: "2560 × 1440" }).getAttribute("aria-pressed")).toBe("true");
-        await defaults.getByRole("button", { name: "2720 × 1536" }).click();
-        const output = process.env.VETRA_TEST_SCREENSHOT_DIR;
-        if (output) {
-            mkdirSync(output, { recursive: true });
-            await dialog.locator(".ant-tabs-body-holder").evaluate(element => element.scrollTop = 0);
-            await dialog.screenshot({ path: `${output}/model-image-parameters.png`, animations: "disabled" });
-        }
-        await page.getByText("生成方式与规格", { exact: true }).click();
-        await page.getByRole("button", { name: "2K 1:1", exact: true }).click();
-        if (output) {
-            await dialog.locator(".admin-capability-group[open]").evaluate(element => element.scrollIntoView({ block: "start" }));
-            await dialog.screenshot({ path: `${output}/model-image-specs.png`, animations: "disabled" });
-        }
-        expect(await defaults.getByRole("button", { name: "2720 × 1536" }).getAttribute("aria-pressed")).toBe("true");
+        const choice = page.getByRole("radiogroup", { name: "调用协议" }).locator("label").filter({ hasText: "Agnes Image" });
+        await choice.getByText("导入", { exact: true }).waitFor({ state: "visible" });
+        await choice.getByRole("radio").check();
         await page.getByRole("button", { name: /^完\s*成$/ }).click();
         await page.getByRole("button", { name: "保存修改" }).click();
-        await page.waitForFunction(() => document.querySelector('[data-testid="saved-config"]')?.textContent !== "unsaved");
-        const saved = JSON.parse((await page.getByTestId("saved-config").textContent())!);
-        expect(saved.modelProfiles[0].capabilityConfig.image.size.default).toBe("2720x1536");
-        expect(saved.modelProfiles[0].capabilityConfig.image.size.values).toContain("2560x1440");
-        expect(saved.modelProfiles[0].capabilityConfig.image.size.values).not.toContain("2048x2048");
+        await page.waitForFunction(() => document.querySelector('[data-testid="saved-profile"]')?.textContent === "agnes-image");
     } finally { await page.close(); }
 }, 60000);
 
@@ -119,9 +93,10 @@ test("a new video ID accepts a selected plugin and retains the site's limits on 
         }] } } }));
         await page.goto(server.url.toString());
         await page.getByText("模型管理", { exact: true }).click();
-        await page.getByRole("button", { name: "获取模型列表" }).click();
+        await page.getByRole("button", { name: "获取可用模型" }).click();
         await page.locator(".model-service-model").filter({ hasText: "future-model" }).click();
         await page.locator(".channel-model-row").click();
+        await page.getByRole("radiogroup", { name: "调用协议" }).getByText("导入", { exact: true }).waitFor({ state: "visible" });
         await page.locator('input[type="radio"][value="metaso-video"]').check();
         await page.getByRole("tab", { name: "能力与参数" }).click();
         const dialog = page.locator(".model-editor-modal");
@@ -147,7 +122,7 @@ test("video defaults are editable before opening channel limits on desktop and n
         try {
             await page.goto(`${server.url}?inherited=1&theme=${width === 390 ? "light" : "dark"}`);
             await page.getByText("模型管理", { exact: true }).click();
-            await page.getByRole("button", { name: "高级模型设置与测试" }).click();
+            await page.getByRole("button", { name: "模型协议、能力与参数" }).click();
             await page.locator(".channel-model-row").click();
             await page.getByRole("tab", { name: "能力与参数" }).click();
             const dialog = page.locator(".model-editor-modal");
@@ -185,7 +160,7 @@ test("an unconfigured model displays, tests and saves its explicitly selected ch
     try {
         await page.goto(server.url.toString() + "?inherited=1");
         await page.getByText("模型管理", { exact: true }).click();
-        await page.getByRole("button", { name: "高级模型设置与测试", exact: true }).click();
+        await page.getByRole("button", { name: "模型协议、能力与参数", exact: true }).click();
         await page.locator(".channel-model-row").click();
         await page.getByText("POST /v1/video/generations", { exact: true }).first().waitFor();
         expect(await page.locator('input[type="radio"][value="video-generations-json"]').isChecked()).toBe(true);
@@ -210,12 +185,20 @@ for (const [width, dark] of [[1280, false], [390, true]] as const) {
             await page.getByRole("combobox", { name: "模型类型", exact: true }).click();
             await page.locator('.ant-select-item-option[title="视频"]').click();
             await page.getByRole("button", { name: /^添\s*加$/ }).click();
+            await page.getByText("1 个已选模型需要配置请求协议后才能保存", { exact: true }).waitFor();
+            await page.getByRole("button", { name: "展开协议设置", exact: true }).click();
+            expect(await page.getByRole("button", { name: "模型协议、能力与参数" }).getAttribute("aria-expanded")).toBe("true");
             await page.getByRole("button", { name: "保存修改", exact: true }).click();
-            await page.getByText("seedance-2.5 还需要选择请求协议，请打开高级模型设置", { exact: true }).waitFor();
+            await page.getByText("seedance-2.5 还需要选择请求协议，请打开模型协议、能力与参数", { exact: true }).waitFor();
             expect(await page.getByTestId("saved-profile").textContent()).toBe("unsaved");
             await page.locator(".channel-model-row").click();
             expect(await page.getByRole("button", { name: "生成测试", exact: true }).isDisabled()).toBe(true);
             expect(await page.locator('.choice-browser input[type="radio"]:checked').count()).toBe(0);
+            const openAIChoice = page.getByRole("radiogroup", { name: "调用协议" }).locator("label").filter({ hasText: "OpenAI Videos" });
+            await openAIChoice.getByText("内置", { exact: true }).waitFor({ state: "visible" });
+            await openAIChoice.getByText("OpenAI Videos", { exact: true }).click();
+            expect(await page.locator('input[type="radio"][value="openai-video"]').isChecked()).toBe(true);
+            await page.getByText("multipart/form-data", { exact: true }).waitFor();
             await page.locator('input[type="radio"][value="video-generations-json"]').check();
             await page.getByText("application/json", { exact: true }).waitFor();
             await page.getByText("异步轮询", { exact: true }).waitFor();
@@ -263,7 +246,7 @@ test("catalog failure and a failed save keep the draft available for retry", asy
         await page.goto(server.url.toString() + "?configured=1&failSave=1");
         await page.getByRole("textbox", { name: "渠道名称", exact: true }).fill("保留草稿");
         await page.getByText("模型管理", { exact: true }).click();
-        await page.getByRole("button", { name: "获取模型列表", exact: true }).click();
+        await page.getByRole("button", { name: "获取可用模型", exact: true }).click();
         await page.getByText("获取失败不影响保存现有配置；也可以手动添加模型 ID。", { exact: true }).waitFor();
         await page.getByText("连接配置", { exact: true }).click();
         expect(await page.getByRole("textbox", { name: "渠道名称", exact: true }).inputValue()).toBe("保留草稿");

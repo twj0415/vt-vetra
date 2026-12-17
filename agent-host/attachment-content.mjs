@@ -64,7 +64,7 @@ export async function attachmentContent(body, turnId, opsRequest, actions = [], 
     if (attachment.kind !== 'image') {
       // Video and audio are handed to the model by reference; it inspects them on demand.
       if (attachment.kind === 'video' || attachment.kind === 'audio') actions.push(hostAction(attachment.kind, attachment.name));
-      content.push({type:'text',text:`用户提供素材：${JSON.stringify(attachment)}。使用 media.inspect 读取实际画面或音频后再判断；expectedVersion 必须使用同一素材的 source.version，没有版本时先调用 media.overview；片段秒数转换为 startMs/endMs。`});
+      content.push({type:'text',text:`用户提供素材：${JSON.stringify(attachment)}。使用 media.inspect 时只选当前工具列出的模式；expectedVersion 必须使用同一素材的 source.version，没有版本时先调用 media.overview；片段秒数转换为 startMs/endMs。`});
       continue;
     }
     onReading(hostAction('image', attachment.name, 'running'));

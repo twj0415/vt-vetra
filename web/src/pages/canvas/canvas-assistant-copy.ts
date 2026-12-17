@@ -211,9 +211,14 @@ export function assistantUnresolvedFailures(calls: AgentToolCall[] | undefined):
         if (target && seen.has(target)) return;
         if (target) seen.add(target);
         const mode = call.args?.mode;
-        const label = operation === "mediainspect" && (mode === "audio" || mode === "video" || !mode || mode === "frames")
-            ? mode === "audio" ? "有音频片段听取未完成" : mode === "video" ? "有视频片段查看未完成" : "有素材的画面查看未完成"
-            : assistantActivityLabel(call.tool, "failed");
+        let label = assistantActivityLabel(call.tool, "failed");
+        if (operation === "mediainspect") {
+            if (call.errorReason === "media_input_unsupported" || call.error?.startsWith("media_input_unsupported:")) {
+                label = mode === "audio" ? "当前模型连接无法听取音频，请切换到支持音频输入的连接" : "当前模型连接无法读取连续视频，请切换到支持视频输入的连接";
+            } else if (mode === "audio") label = "有音频片段听取未完成";
+            else if (mode === "video") label = "有视频片段查看未完成";
+            else if (!mode || mode === "frames") label = "有素材的画面查看未完成";
+        }
         counts.set(label, (counts.get(label) ?? 0) + 1);
     });
     return [...counts.entries()].map(([label, count]) => (count > 1 ? `${label}（${count} 处）` : label));

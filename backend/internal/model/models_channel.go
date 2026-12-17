@@ -7,6 +7,17 @@ import (
 	"gorm.io/gorm"
 )
 
+// CanonicalChannelInterface 让不经过插件注册表的能力和请求策略也能识别旧渠道、任务中的协议 ID。
+func CanonicalChannelInterface(id string) ChannelInterfaceType {
+	protocol := ChannelInterfaceType(strings.TrimSpace(id))
+	switch protocol {
+	case "newapi", "openai-videos":
+		return ChannelInterfaceOpenAIVideo
+	default:
+		return protocol
+	}
+}
+
 type ModelChannel struct {
 	ID               string       `json:"id" gorm:"primaryKey;size:36"`
 	UserID           string       `json:"userId" gorm:"index;size:36"`

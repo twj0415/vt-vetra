@@ -2,6 +2,7 @@ import {
     CanvasNodeType,
     type CanvasMediaNodeRole,
     type CanvasMediaResultOrigin,
+    type CanvasMediaVersion,
     type CanvasNodeData,
     type CanvasNodeMetadata,
 } from "@/types/canvas";
@@ -67,10 +68,34 @@ function isDerivedMediaResult(node: CanvasNodeData): boolean {
     );
 }
 
-/** Reads explicit provenance first and conservatively recovers legacy results. */
+function mediaIdentity(media: Pick<CanvasNodeMetadata, "content" | "storageKey"> | undefined) {
+    return media?.storageKey || media?.content || "";
+}
+
+/** 当前显示的媒体对应的版本；节点媒体被其他路径改写后不再认旧指针。 */
+export function currentMediaVersion(node: CanvasNodeData | null | undefined): CanvasMediaVersion | undefined {
+    const versions = node?.metadata?.mediaVersions;
+    if (!versions?.length) return undefined;
+    const identity = mediaIdentity(node?.metadata);
+    if (!identity) return undefined;
+    const pointed = versions.find((version) => version.id === node?.metadata?.currentMediaVersionId);
+    if (pointed && mediaIdentity(pointed.media) === identity) return pointed;
+    return versions.find((version) => mediaIdentity(version.media) === identity);
+}
+
+export function mediaVersionOrigin(version: CanvasMediaVersion): CanvasMediaResultOrigin {
+    return version.source === "generate" ? "generated" : "upload";
+}
+
 export function canvasMediaNodeOrigin(node: CanvasNodeData | null | undefined): CanvasMediaResultOrigin | null {
     if (!node || (canvasMediaNodeRole(node) !== "result" && !hasMediaResource(node))) return null;
-    if (node.metadata?.resultOrigin) return node.metadata.resultOrigin;
+    const origin = node.metadata?.resultOrigin;
+    // 旧画布切换版本后可能仍带着上一个版本的来源。任务和上传期间显示的可能还是旧媒体。
+    if ((origin === "upload" || origin === "generated") && !node.metadata?.taskId && !node.metadata?.fileUpload && node.metadata?.status !== "loading") {
+        const version = currentMediaVersion(node);
+        if (version) return mediaVersionOrigin(version);
+    }
+    if (origin) return origin;
     if (isDerivedMediaResult(node)) return "derived";
     if (node.metadata?.importSource) return "imported";
     if (node.metadata?.taskId) return "generated";

@@ -176,7 +176,7 @@ func (s *Service) queryFailedProviderTask(ctx context.Context, task *model.Task,
 	// failed/refunded。保留请求值用于审计，但把执行生命周期交给恢复租约控制。
 	recoveryCtx, cancelRecovery := providerTaskRecoveryContext(ctx)
 	defer cancelRecovery()
-	queryCtx := withProviderAnalytics(recoveryCtx, s, *task)
+	queryCtx := withProviderAnalytics(config.ChannelRoute.Bind(recoveryCtx), s, *task)
 	var result map[string]interface{}
 	var providerStatus string
 	if !imageTask && workflowVideo {

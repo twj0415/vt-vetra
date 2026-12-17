@@ -2,6 +2,11 @@ import { useCallback, useRef, useState, type Dispatch, type SetStateAction } fro
 import { createRoot } from "react-dom/client";
 import { App } from "antd";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { CanvasNodeStateCard } from "../../src/components/canvas/canvas-node-state-card";
+import { canvasNodeStateView } from "../../src/lib/canvas/canvas-node-state-view";
+import { canvasThemes } from "../../src/lib/canvas-theme";
+import type { ModelCapabilityConfig } from "../../src/lib/model-capabilities";
+import metaso from "../../../plugin-packages/metaso/manifest.json";
 import { useCanvasGeneration } from "../../src/pages/canvas/use-canvas-generation";
 import { useCanvasGenerationExecutor } from "../../src/pages/canvas/use-canvas-generation-executor";
 import { setActiveUserScope } from "../../src/lib/user-scope";
@@ -20,10 +25,16 @@ const noop = () => {};
 setActiveUserScope("synthetic-customer");
 useUserStore.getState().setHydrated(true);
 useUserStore.getState().setStorageMode("local");
-const selectedModel = params.has("incompatible-model") ? "kling-v2.6" : "seedance-2.5";
-const protocol = params.has("incompatible-model") ? "novita-video" : "newapi-channel-2";
-const channel = createModelChannel({ id: "synthetic", name: "Synthetic", baseUrl: location.origin + "/upstream", apiKey: "synthetic-not-a-secret", interfaceType: protocol, models: [selectedModel], modelProfiles: [{ model: selectedModel, protocol }] });
-const model = encodeChannelModel(channel.id, selectedModel);
+const profile = scenario === "audio-over-limit" ? {
+    model: "MiniMax-H3",
+    protocol: "metaso-video",
+    capabilityConfig: metaso.contributes.providers.find(provider => provider.id === "metaso-video")!.modelCapabilities["MiniMax-H3"] as ModelCapabilityConfig,
+} : params.has("incompatible-model") ? { model: "kling-v2.6", protocol: "novita-video" } : { model: "seedance-2.5", protocol: "newapi-channel-2" };
+const channel = createModelChannel({
+    id: "synthetic", name: "Synthetic", baseUrl: location.origin + "/upstream", apiKey: "synthetic-not-a-secret",
+    interfaceType: profile.protocol, models: [profile.model], modelProfiles: [{ ...profile, capability: "video" }],
+});
+const model = encodeChannelModel(channel.id, profile.model);
 useConfigStore.getState().replaceConfig({ ...defaultConfig, channels: [channel], model, videoModel: model, videoModels: [model], models: [model], videoSeconds: "5", size: "16:9" });
 await recordConfirmedCanvasCommit(project);
 useCanvasStore.setState({ projects: [project], hydrated: true });
@@ -59,11 +70,14 @@ function Harness() {
     };
     harness.edit = () => setNodes(current => current.map(node => node.id === "target" ? { ...node, title: "准备期间改过的标题", metadata: { ...node.metadata, composerContent: "准备期间修改的新提示词" } } : node));
     harness.cancel = () => harness.controller?.abort();
+    const target = nodes.find(node => node.id === "target")!;
+    const view = canvasNodeStateView(target);
     return <>
         <button onClick={() => void harness.generate()}>生成视频</button>
         <button onClick={() => harness.edit()}>准备期间修改画布</button>
         <button onClick={() => harness.cancel()}>取消准备</button>
-        <output data-testid="stage">{nodes.find(node => node.id === "target")?.metadata?.taskStage || "尚未提交"}</output>
+        <output data-testid="stage">{target.metadata?.taskStage || "尚未提交"}</output>
+        {view && <CanvasNodeStateCard node={target} theme={canvasThemes.light} view={view} handlers={{ onOpenTaskDetails: generation.openNodeTaskDetails }} />}
         <pre data-testid="snapshot">{JSON.stringify(nodes)}</pre>
     </>;
 }

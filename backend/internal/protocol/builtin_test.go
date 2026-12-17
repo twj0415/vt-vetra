@@ -12,7 +12,7 @@ func TestBuiltinCatalogContainsRequestedProtocols(t *testing.T) {
 	registry := Builtins()
 	expected := []string{
 		"chat-completion", "openai-response", "claude-api",
-		"newapi", "newapi-channel-2", "xai-video", "volcengine-ark-video", "volcengine-jimeng-video", "gemini-veo", "novita-video", "minimax-video", "agnes-video",
+		"openai-video", "newapi-channel-2", "xai-video", "volcengine-ark-video", "volcengine-jimeng-video", "gemini-veo", "novita-video", "minimax-video", "agnes-video",
 	}
 	for _, id := range expected {
 		if _, ok := registry.Get(id); !ok {
@@ -24,8 +24,10 @@ func TestBuiltinCatalogContainsRequestedProtocols(t *testing.T) {
 			t.Fatalf("host builtin must not keep migrated protocol %q", id)
 		}
 	}
-	if _, ok := registry.Resolve("openai-video"); !ok {
-		t.Fatal("legacy OpenAI video alias was not registered")
+	for _, alias := range []string{"newapi", "openai-videos"} {
+		if adapter, ok := registry.Resolve(alias); !ok || adapter.Metadata().ID != "openai-video" {
+			t.Fatalf("%s did not resolve to OpenAI Videos", alias)
+		}
 	}
 	available := registry.List(SurfaceUserCustomChannel, CapabilityVideo, false)
 	var agnesAvailable bool
@@ -124,7 +126,7 @@ func TestImageAndVideoAdaptersMapProviderShapes(t *testing.T) {
 		id, path, poll string
 		request        GenerationRequest
 	}{
-		{"newapi", "/v1/videos", "/v1/videos/video-1", GenerationRequest{Model: "video-model", Prompt: "a clip", Duration: 6}},
+		{"openai-video", "/v1/videos", "/v1/videos/video-1", GenerationRequest{Model: "video-model", Prompt: "a clip", Duration: 6}},
 		{"newapi-channel-2", "/v1/video/generations", "/v1/video/generations/video-1", GenerationRequest{Model: "video-model", Prompt: "a clip", Duration: 6, AspectRatio: "16:9"}},
 		{"xai-video", "/v1/videos/generations", "/v1/videos/video-1", GenerationRequest{Model: "grok-video", Prompt: "a clip"}},
 		{"volcengine-ark-video", "/api/v3/contents/generations/tasks", "/api/v3/contents/generations/tasks/video-1", GenerationRequest{Model: "seedance", Prompt: "a clip"}},
@@ -560,45 +562,17 @@ func TestOpenAIImagesEditUsesMultipartInlineImageReferences(t *testing.T) {
 }
 
 func TestAsyncMediaPollKeepsResultKind(t *testing.T) {
-	cases := []struct {
-		packageName, id, payload, want string
-	}{
-		{"volcengine-jimeng-image.vetra-plugin", "volcengine-jimeng-image", `{"data":{"status":"completed","image_urls":["https://cdn.example/image.png"]}}`, "image"},
-		{"async-audio.vetra-plugin", "async-audio", `{"id":"audio-1","status":"completed","audio_url":"https://cdn.example/audio.mp3"}`, "audio"},
-		{"", "minimax-video", `{"task":{"id":"video-1","status":"succeeded","content":{"url":"https://cdn.example/video.mp4"}}}`, "video"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.id, func(t *testing.T) {
-			var adapter Adapter
-			var ok bool
-			if tc.packageName != "" {
-				adapter = officialPackageAdapter(t, tc.packageName, tc.id)
-			} else {
-				adapter, ok = Builtins().Get(tc.id)
-				if !ok {
-					t.Fatal("adapter missing")
-				}
+	for _, kind := range []Capability{CapabilityImage, CapabilityAudio, CapabilityVideo} {
+		t.Run(string(kind), func(t *testing.T) {
+			payload := map[string]any{"status": "completed", string(kind) + "_url": "https://cdn.example/media"}
+			poll, err := parseAsyncMediaPoll(PollContext{TaskID: "fallback"}, payload, kind)
+			if err != nil || poll.Status != StatusSucceeded || poll.Result == nil {
+				t.Fatalf("result = %#v, err = %v", poll, err)
 			}
-			result, err := adapter.ParsePoll(context.Background(), PollContext{TaskID: "fallback"}, []byte(tc.payload))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if result.Status != StatusSucceeded || result.Result == nil {
-				t.Fatalf("result = %#v", result)
-			}
-			switch tc.want {
-			case "image":
-				if len(result.Result.Images) != 1 || len(result.Result.Videos) != 0 || len(result.Result.Audios) != 0 {
-					t.Fatalf("media = %#v", result.Result)
-				}
-			case "audio":
-				if len(result.Result.Audios) != 1 || len(result.Result.Images) != 0 || len(result.Result.Videos) != 0 {
-					t.Fatalf("media = %#v", result.Result)
-				}
-			case "video":
-				if len(result.Result.Videos) != 1 || len(result.Result.Images) != 0 || len(result.Result.Audios) != 0 {
-					t.Fatalf("media = %#v", result.Result)
-				}
+			media := poll.Result
+			byKind := map[Capability][]MediaReference{CapabilityImage: media.Images, CapabilityAudio: media.Audios, CapabilityVideo: media.Videos}
+			if len(byKind[kind]) != 1 || len(media.Images)+len(media.Audios)+len(media.Videos) != 1 {
+				t.Fatalf("media = %#v", media)
 			}
 		})
 	}

@@ -8,6 +8,7 @@ export type BrowserChoice = {
     label: string;
     subtitle?: string;
     vendor?: string;
+    sourceLabel?: string;
     searchText?: string;
     disabled?: boolean;
     details: Array<{ label: string; value: ReactNode }>;
@@ -42,7 +43,7 @@ export function ChoiceBrowser({
     const [query, setQuery] = useState("");
     const selected = options.find((option) => option.value === value);
     const normalizedQuery = query.trim().toLowerCase();
-    const visible = options.filter((option) => [option.label, option.subtitle, option.vendor, option.searchText].join(" ").toLowerCase().includes(normalizedQuery));
+    const visible = options.filter((option) => [option.label, option.subtitle, option.vendor, option.sourceLabel, option.searchText].join(" ").toLowerCase().includes(normalizedQuery));
     const unavailable = disabled || loading || Boolean(error);
 
     return (
@@ -58,7 +59,7 @@ export function ChoiceBrowser({
                         {visible.map((option) => (
                             <label key={option.value} className="choice-browser-option" data-selected={option.value === value}>
                                 <span className="choice-browser-main">
-                                    <strong>{option.label}</strong>
+                                    <strong><span>{option.label}</span>{option.sourceLabel && <small className="choice-browser-source">{option.sourceLabel}</small>}</strong>
                                     <span title={option.subtitle}>{option.subtitle}</span>
                                 </span>
                                 <span className="choice-browser-vendor" title={option.vendor}>

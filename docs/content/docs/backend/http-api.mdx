@@ -54,7 +54,7 @@ Windows 桌面实验壳内部参考素材设置使用 `GET/PUT /api/desktop/refe
 
 生成任务的 `input.metadata.providerOptions` 按协议 ID 存放本次生效的参数。创作偏好用 `config.generationParameters` 保存经过渠道、模型、协议和参数启用条件筛选的 JSON 字符串，供准备、重试和准入核对。对声明了能力模板的协议，后端按匹配的模板校验素材、生成规格和扩展参数。兼容的新图像或视频型号缺少模板时，后端校验该型号的基础媒体能力，拒绝未声明的扩展参数。插件如需限定模型 ID，可在请求的 `validations` 中单独声明。
 
-秘塔视频、图片、独立提示词增强分别使用 `metaso-video`、`metaso-h3-image` 和 `metaso-h3-ir`。画布和创作页的 H3 普通生成关闭提示词增强，按模型提供尾帧、2K 升级或图片输出格式。协议层的可选回调地址须为公网 HTTPS，且无凭据、查询串和片段。官方渠道可通过 `/api/ai/custom` 查询余额、流水、价格、积分估算、任务与用量。任务结果可附带 `providerRequestId`、`resultPrompt`、`usage` 和 `tailFrame`。
+秘塔视频使用 `metaso-video`。画布和创作页的 H3 普通生成关闭提示词增强，按模型提供尾帧和 2K 升级。协议层的可选回调地址须为无凭据、查询串和片段的公网 HTTPS 地址。任务结果可附带 `providerRequestId`、`resultPrompt`、`usage` 和 `tailFrame`。
 
 ## 模型请求日志
 
@@ -83,6 +83,10 @@ Windows 桌面实验壳内部参考素材设置使用 `GET/PUT /api/desktop/refe
 自定义模型服务的配置仍由受保护的工作区配置接口提供给当前界面；运行时内存和生成请求可能包含凭据。浏览器持久配置缓存不保存 API Key、Secret Key 或自定义 Header，启动后从后端加载。配置导出会遮盖密钥和 Header 值；回填脱敏标记时必须匹配原渠道与 Header 名称，不能借用其他渠道的密钥。
 
 模型目录通过本地后端读取。模型测试使用正常任务入口，等待最终文本或媒体结果才显示通过；测试会产生供应商费用，须先确认。测试结果不证明画布回填、媒体解码或最终账务结算。
+
+在桌面界面填写 `localhost`、回环地址、私网或 CGNAT IP、`.local`、`.lan`、`.home.arpa` 模型服务地址后，可直接获取模型目录。OpenAI 兼容的本地服务允许留空 API Key。本地服务地址由桌面界面配置，连接时校验解析结果并直连。
+
+生成任务通过 `config.localChannelId`、中转通过 `X-Canvas-Channel-ID` 和 `X-Canvas-Upstream-Base-URL` 核对已保存且启用的渠道。公网 HTTPS 域名匹配代理规则时由代理解析，排除项沿用直连校验。通过代理连接失败返回 `catalog_proxy_failed`。
 
 `POST /ai/models` 支持 OpenAI 的 `data` 数组和 Gemini 的 `models` 数组；空数组表示有效的空目录，缺少数组或结构不匹配会返回 `catalog_response_invalid`。目录出站请求最长 25 秒，前端请求最长 30 秒，可主动取消。失败响应的 `reason` 区分 `catalog_address_invalid`、`catalog_auth_failed`、`catalog_unsupported`、`catalog_timeout`、`catalog_network_failed`、`catalog_rate_limited`、`catalog_upstream_rejected` 和 `catalog_upstream_failed`。目录不支持不代表生成接口不可用，用户仍可手动添加模型 ID。
 
@@ -318,6 +322,16 @@ Windows 桌面实验壳内部参考素材设置使用 `GET/PUT /api/desktop/refe
 配置固定使用随包 CLI 的绝对路径和 `VETRA_DATA_DIR`，避免客户端继承的环境选错工作区。Windows CLI 为主程序旁的 `cli/vetra.exe`，不要把桌面主程序 `Vetra.exe` 用作 MCP 命令。安装文件不完整时，`POST /agent-clients` 返回 412 / `cli_unavailable`，不签发凭据；重新下载并完整解压后重试。
 
 MCP 使用官方 Go SDK 的 stdio transport；stdout 只写协议消息，启动诊断写 stderr。未发现运行实例时返回 `runtime_not_found`，不猜测默认端口；读取操作清单的启动等待上限为 5 秒。
+
+`vetra mcp serve` 默认加载共享操作和常用创作工具。需要调用 `business_*` 的客户端，在启动参数中加入 `--all-tools`，重连后即可使用共享操作和完整业务目录。两种模式都支持 `--read-only`。目录切换只改变可发现的工具，实际权限取决于工作区授权。
+
+- 作品使用 `project.list`、`project.get`、`project.create`。用 `canvas.create` 和新的 `canvasId` 创建空画布，再用 `canvas.get` 读取版本。
+- `resource.upload` 从 `filePath` 或 `file` 读取文件，二选一。把返回的 `resource.id` 作为 `resourceId` 传给 `asset.save`，同时指定 `assetId`、`title`、`kind`。已有素材 ID 会覆盖原记录。用 `canvas.assets.import` 把素材导入画布。
+- `media.overview` 和 `media.inspect` 的首个文本块保留来源、版本和时间信息。后续内容块按顺序提供图片、音频或内嵌视频资源。检查细节时把 `source.version` 传给 `expectedVersion`。
+- `generation.submit` 由外部客户端审批，按渠道计费。必填 `type`、`prompt`、`operationId`，画布任务的 `projectId` 填画布 ID。可先用 `model.catalog` 查询模型。提交成功后用 `task.get` 查询，也可以用 `task.list` 或 `task.cancel` 管理任务。
+- 提交结果未知时，先用 `task.find_by_operation` 和原来的 `operationId`、`projectId` 查回任务。独立任务省略 `projectId`。重试同一次提交要复用相同编号与参数。编号为 8 到 128 个英文字母、数字、冒号、连字符或下划线。
+
+完整目录和 `vetra business call` 使用 `path`、`query`、`body` 分组参数。创建生成、渲染和转写任务时，在 `body` 外提供 `operationId`。CLI 将它写入生成请求的 `input.metadata.clientOperationId` 或本地任务的 `clientOperationId`。编号冲突返回 `operation_id_conflict`。资源上传可选传 `operationId` 去重。其他操作按工具声明传参。
 
 使用运行时发现地址的 CLI/MCP 会在每次调用前重新读取当前实例，桌面重启换端口后，下一次调用连接新实例。显式设置 `VETRA_BASE_URL` 时保持固定地址。连接失败不会自动重发写操作，以免重复执行已送达的请求。
 

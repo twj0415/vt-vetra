@@ -3,6 +3,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { App } from "antd";
 
 import { generationTaskCanReloadResource, generationTaskNodeId } from "@/lib/canvas/canvas-generation-task-sync";
+import { canvasNodeFailureExplanation } from "@/lib/canvas/canvas-node-failure";
+import { canvasNodeDetailsSource } from "@/lib/canvas/canvas-node-failure-actions";
 import { canvasNodeResourceId } from "@/lib/canvas/canvas-resource-id";
 import { bindBackendCanvasGenerationResult, CanvasGenerationDurableAckError, CanvasGenerationMaterializationError, CanvasGenerationOutputMissingError } from "@/services/canvas-generation-consumer";
 import { captureUserScope, isUserScopeAbandonedError, userScopeMatches } from "@/lib/user-scope-guard";
@@ -172,7 +174,7 @@ export async function recoverCanvasGenerationTaskNode(input: {
 }
 
 export function useCanvasGeneration({ projectId, domainProjectId, projectLoaded, nodes, nodesRef, setNodes }: UseCanvasGenerationOptions) {
-    const { message } = App.useApp();
+    const { message, modal } = App.useApp();
     const queryClient = useQueryClient();
     const generationRequestsRef = useRef(new Map<string, CanvasGenerationRequest>());
     const recoveringTaskIdsRef = useRef(new Set<string>());
@@ -309,13 +311,17 @@ export function useCanvasGeneration({ projectId, domainProjectId, projectLoaded,
     }, [applyGenerationTaskResult, bindGenerationTask, message, nodesRef, projectId, queryClient, setNodes]);
 
     const openNodeTaskDetails = useCallback(async (node: CanvasNodeData) => {
-        const signal = consumerControllerRef.current.signal;
-        const expectedScope = captureUserScope();
-        const isCurrent = () => !signal.aborted && projectIdRef.current === projectId && userScopeMatches(expectedScope);
-        const taskId = node.metadata?.taskId;
-        if (taskId) {
+        const source = canvasNodeDetailsSource(node);
+        if (!source) return;
+        if (source.kind === "failure") {
+            const explanation = canvasNodeFailureExplanation(node);
+            const title = node.metadata?.generationSubmissionState === "rejected" ? `上次提交失败 · ${explanation.short}` : explanation.short;
+            modal.error({ title, content: explanation.message, centered: true, okText: "知道了" });
+            return;
+        }
+        if (source.kind === "task") {
             setTaskDetail({
-                id: taskId,
+                id: source.taskId,
                 type: node.metadata?.taskType || "",
                 status: (node.metadata?.taskStatus as GenerationTask["status"]) || "running",
                 stage: node.metadata?.taskStage,
@@ -327,13 +333,15 @@ export function useCanvasGeneration({ projectId, domainProjectId, projectLoaded,
             });
             return;
         }
-        const operationId = node.metadata?.taskClientOperationId;
-        if (!operationId) return;
+        const { operationId } = source;
+        const signal = consumerControllerRef.current.signal;
+        const expectedScope = captureUserScope();
+        const isCurrent = () => !signal.aborted && projectIdRef.current === projectId && userScopeMatches(expectedScope);
         try {
             const task = await findGenerationTaskByOperation(operationId, projectId, signal);
             if (!isCurrent()) return;
             const current = nodesRef.current.find(item => item.id === node.id);
-            if (current?.metadata?.taskClientOperationId !== operationId || current.metadata.taskId) return;
+            if (current?.metadata?.taskClientOperationId !== operationId || current.metadata.taskId || current.metadata.generationSubmissionState === "rejected") return;
             if (!task || generationTaskNodeId(task) !== node.id) {
                 message.info("尚未查到原任务，请稍后查询。");
                 return;
@@ -344,7 +352,7 @@ export function useCanvasGeneration({ projectId, domainProjectId, projectLoaded,
         } catch (error) {
             if (isCurrent()) message.error(getErrorMessage(error, "暂时无法查询原任务"));
         }
-    }, [applyGenerationTaskResult, bindGenerationTask, message, nodesRef, projectId]);
+    }, [applyGenerationTaskResult, bindGenerationTask, message, modal, nodesRef, projectId]);
 
     const retrieveNodeProviderResult = useCallback(async (node: CanvasNodeData) => {
         const taskId = node.metadata?.taskId;

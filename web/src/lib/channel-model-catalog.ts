@@ -100,7 +100,7 @@ export function catalogModelMapping(
 
 export function catalogEndpointCapability(item: ChannelModelCatalogItem): ChannelModelProfile["capability"] | undefined {
     const endpoints = (item.supportedEndpointTypes || []).map(value => value.trim().toLowerCase());
-    if (endpoints.includes("openai-video") || endpoints.includes("video")) return "video";
+    if (endpoints.includes("openai-video") || endpoints.includes("openai-videos") || endpoints.includes("video")) return "video";
     if (endpoints.includes("image-generation") || endpoints.includes("images.generations")) return "image";
     return catalogModelMapping(item).capability;
 }
@@ -194,7 +194,7 @@ export function mergeFetchedChannelModelProfiles(channel: ModelChannel, catalog:
 function protocolTemplateForNewCatalogModel(capability: ChannelModelProfile["capability"] | undefined, channelProtocol: ModelProtocol | undefined): ModelProtocol | undefined {
     if (!capability) return channelProtocol;
     if (modelProtocolCapability(channelProtocol) === capability) return channelProtocol;
-    const templates: Record<ChannelModelProfile["capability"], ModelProtocol> = { text: "chat-completion", image: "openai-image", video: "newapi", audio: "openai-audio" };
+    const templates: Record<ChannelModelProfile["capability"], ModelProtocol> = { text: "chat-completion", image: "openai-image", video: "openai-video", audio: "openai-audio" };
     return templates[capability];
 }
 

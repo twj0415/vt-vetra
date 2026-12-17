@@ -20,7 +20,7 @@ API 凭据和渠道自定义请求头只用于对应的 API 源站，不发送�
 
 第三方服务的新视频模型可沿用渠道已选的同类协议，或采用模型目录明确标注且已启用的协议。其他情况下需要根据服务商的接口文档选择请求协议。
 
-- OpenAI Videos / Sora 使用 `POST /v1/videos` 和 multipart，最多一张参考图。不支持的多图、参考视频、参考音频、尾帧及蒙版会在提交前报错。
+- OpenAI Videos（`openai-video`）使用 `POST /v1/videos` 和 multipart，最多一张参考图。多图、参考视频、参考音频、尾帧及蒙版会在提交前报错。旧渠道和历史任务中的 `newapi`、`openai-videos` 会解析到同一协议，插件包 ID 为 `openai-videos`。
 - 「视频生成 JSON · ratio / duration」使用 `POST /v1/video/generations` 和 JSON，发送 `images` 对象数组及图片角色、整数 `duration`、`ratio`，并从查询结果 `data[].url` 取回视频。只有服务商文档符合该格式时才选择。
 - 既有 NewAPI Video Generations 使用 `seconds/aspect_ratio/image_urls`，与上一项的字段不同；方舟原生、fal 和其他专用协议也须按各自文档选择。
 

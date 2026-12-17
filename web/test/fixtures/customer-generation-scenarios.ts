@@ -3,7 +3,7 @@ import { CanvasNodeType, type CanvasConnection, type CanvasNodeData } from "../.
 
 // Synthetic reconstructions of the two reported input shapes. The exported
 // diagnostics did not include the click or graph, so these are separate cases.
-export type CustomerGenerationScenario = "five-images" | "video-image" | "missing-audio-duration" | "character";
+export type CustomerGenerationScenario = "five-images" | "video-image" | "missing-audio-duration" | "audio-over-limit" | "character";
 
 export function customerGenerationProject(scenario: CustomerGenerationScenario) {
     const refs: CanvasNodeData[] = [];
@@ -23,12 +23,18 @@ export function customerGenerationProject(scenario: CustomerGenerationScenario) 
         add("image-1", CanvasNodeType.Image);
         add("audio-1", CanvasNodeType.Audio, { durationMs: 0, mimeType: "audio/wav" });
         prompt = "参考 @图片1，以 @音频1 配音";
+    } else if (scenario === "audio-over-limit") {
+        add("image-1", CanvasNodeType.Image);
+        add("audio-1", CanvasNodeType.Audio, { durationMs: 9130, mimeType: "audio/wav" });
+        add("audio-2", CanvasNodeType.Audio, { durationMs: 8560, mimeType: "audio/wav" });
+        prompt = "参考 @图片1，使用 @音频1 和 @音频2 配音";
     } else {
         refs.push({ id: "character-1", type: CanvasNodeType.Config, title: "测试角色", position: { x: 0, y: 0 }, width: 320, height: 180, metadata: { workflowKind: "character", characterAssetId: "character-asset", characterVersionId: "character-v1" } });
         prompt = "让 @角色1 在画面中缓慢移动";
     }
     const target: CanvasNodeData = { id: "target", type: CanvasNodeType.Video, title: "客户生成场景", position: { x: 0, y: 300 }, width: 320, height: 180,
         metadata: { content: "/api/resources/previous-result/file", storageKey: "resource:previous-result", status: "success", nodeRole: "generator", generationResultPlacement: "replace-node", composerContent: prompt, prompt } };
+    if (scenario === "audio-over-limit") target.metadata = { ...target.metadata, seconds: "17", vquality: "768P", videoEditOperation: "reference_to_video" };
     const connections: CanvasConnection[] = refs.map(node => ({ id: `edge-${node.id}`, fromNodeId: node.id, toNodeId: target.id }));
     return { id: "customer-scenario", revision: 1, title: "Synthetic customer generation", createdAt: "2026-10-17T00:00:00Z", updatedAt: "2026-10-17T00:00:00Z", nodes: [...refs, target], connections,
         chatSessions: [], activeChatId: null, appearance: canvasAppearanceForTheme("light"), backgroundMode: "grid" as const, showImageInfo: false, viewport: { x: 0, y: 0, k: 1 } };

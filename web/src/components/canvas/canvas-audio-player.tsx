@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import { AlertCircle, LoaderCircle, Pause, Play } from "lucide-react";
 
 import type { CanvasTheme } from "@/lib/canvas-theme";
@@ -12,10 +12,7 @@ type CanvasAudioPlayerProps = {
 };
 
 export function CanvasAudioPlayer({ node, theme }: CanvasAudioPlayerProps) {
-    const { updateMetadata } = useCanvasNodeActions();
-    const subscribe = useCallback((listener: () => void) => subscribeCanvasAudioNode(node.id, listener), [node.id]);
-    const getSnapshot = useCallback(() => getCanvasAudioPlaybackSnapshot(node.id), [node.id]);
-    const snapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+    const { updateNode } = useCanvasNodeActions();
     const source = useMemo(
         () => ({
             nodeId: node.id,
@@ -26,18 +23,23 @@ export function CanvasAudioPlayer({ node, theme }: CanvasAudioPlayerProps) {
         }),
         [node.id, node.metadata?.content, node.metadata?.durationMs, node.metadata?.mimeType, node.metadata?.storageKey],
     );
+    const subscribe = useCallback((listener: () => void) => subscribeCanvasAudioNode(node.id, listener), [node.id]);
+    const getSnapshot = useCallback(() => getCanvasAudioPlaybackSnapshot(node.id, source), [node.id, source]);
+    const snapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
     const waveform = useMemo(() => createStableWaveform(node.id), [node.id]);
-    const syncedDurationRef = useRef(0);
     const durationMs = snapshot.durationMs || node.metadata?.durationMs || 0;
     const progress = durationMs > 0 ? Math.min(1, Math.max(0, snapshot.currentTimeMs / durationMs)) : 0;
 
     useEffect(() => {
-        if (!snapshot.durationMs || snapshot.durationMs === node.metadata?.durationMs || syncedDurationRef.current === snapshot.durationMs) return;
-        syncedDurationRef.current = snapshot.durationMs;
-        updateMetadata?.(node.id, { durationMs: snapshot.durationMs });
-    }, [node.id, node.metadata?.durationMs, snapshot.durationMs, updateMetadata]);
+        if (!snapshot.durationMs || snapshot.durationMs === source.durationMs) return;
+        updateNode?.(source.nodeId, (current) => {
+            const metadata = current.metadata;
+            if (metadata?.storageKey !== source.storageKey || (metadata?.content || "") !== source.content || metadata?.durationMs === snapshot.durationMs) return current;
+            return { ...current, metadata: { ...metadata, durationMs: snapshot.durationMs } };
+        });
+    }, [source, snapshot.durationMs, updateNode]);
 
-    useEffect(() => () => stopCanvasAudio(node.id), [node.id]);
+    useEffect(() => () => stopCanvasAudio(node.id), [node.id, source.storageKey, source.content, source.mimeType]);
 
     const stopCanvasEvent = (event: React.SyntheticEvent) => event.stopPropagation();
     const togglePlayback = () => {

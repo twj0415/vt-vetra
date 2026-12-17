@@ -11,6 +11,7 @@ import (
 	"infinite-canvas/backend/internal/kernel"
 	"infinite-canvas/backend/internal/model"
 	"infinite-canvas/backend/internal/modelcatalog"
+	"infinite-canvas/backend/internal/outbound"
 )
 
 type ChannelModelsRequest struct {
@@ -18,7 +19,7 @@ type ChannelModelsRequest struct {
 	APIKey    string           `json:"apiKey"`
 	APIFormat string           `json:"apiFormat"`
 	Headers   []OutboundHeader `json:"headers"`
-	ChannelID string           `json:"channelId"`
+	Desktop   bool             `json:"-"`
 }
 
 func (s *Service) FetchChannelModels(ctx context.Context, actor *model.User, input ChannelModelsRequest) ([]string, error) {
@@ -37,6 +38,13 @@ func (s *Service) FetchChannelModelCatalog(ctx context.Context, actor *model.Use
 	if err != nil {
 		return nil, err
 	}
+	if input.Desktop && s.IsLocalMode() {
+		route, err := outbound.DesktopChannelRoute(input.BaseURL)
+		if err != nil {
+			return nil, catalogError(http.StatusBadRequest, "catalog_address_invalid", err.Error(), err)
+		}
+		ctx = route.Bind(ctx)
+	}
 	catalog, err := modelcatalog.LoadChannelModelCatalog(ctx, s.fetchChannelModelCatalogBytes, input.BaseURL, input.APIFormat, input.APIKey, headers, s.catalogExtraSource())
 	if err != nil {
 		return nil, mapChannelModelCatalogError(err)
@@ -54,16 +62,19 @@ func (s *Service) fetchChannelModelCatalogBytes(ctx context.Context, baseURL, ap
 		}
 		target = baseURL + "/models"
 	}
-	if _, err := ValidateOutboundURL(target); err != nil {
-		return nil, catalogError(http.StatusBadRequest, "catalog_address_invalid", err.Error(), err)
-	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
 		return nil, BadAuthRequest("模型服务地址无效")
 	}
+	route := outbound.ChannelRouteFor(ctx, request.URL)
+	if !route.Active() {
+		if _, err := ValidateOutboundURL(target); err != nil {
+			return nil, catalogError(http.StatusBadRequest, "catalog_address_invalid", "请检查模型地址和 DNS 解析。"+err.Error(), err)
+		}
+	}
 	if apiFormat == "gemini" {
 		request.Header.Set("x-goog-api-key", apiKey)
-	} else {
+	} else if apiKey != "" {
 		request.Header.Set("Authorization", "Bearer "+apiKey)
 	}
 	ApplyOutboundHeaders(request, headers)
@@ -72,6 +83,9 @@ func (s *Service) fetchChannelModelCatalogBytes(ctx context.Context, baseURL, ap
 		var httpErr providerHTTPError
 		if errors.As(err, &httpErr) {
 			return nil, modelcatalog.CatalogFetchError{StatusCode: httpErr.StatusCode, Cause: err}
+		}
+		if route.Active() && !route.Local() && ctx.Err() == nil {
+			return nil, catalogError(http.StatusBadGateway, "catalog_proxy_failed", "通过代理连接模型服务失败，请检查代理状态和服务地址", err)
 		}
 		return nil, modelcatalog.CatalogFetchError{Cause: err}
 	}

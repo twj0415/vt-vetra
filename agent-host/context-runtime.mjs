@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { CompactionTask, LiveDoc, defineExtension, hook, section } from '@earendil-works/pi-durable';
-import { estimateMessageTokens, estimateTextTokens } from '@earendil-works/pi-ai/utils/estimate';
+import { estimateContextTokens, estimateMessageTokens } from '@earendil-works/pi-ai/utils/estimate';
 import { CONTINUITY, CONTEXT_UPDATE_PARAMETERS, GENERATION_ADOPTION, adoptGenerationConstraints, applyContextMutation, assertContinuity, compileProtectedContext,
   compactionReceipt, contextCompaction, canonicalContext, contextDigest, contextFailure, contextWork, fileTurnSources, historyAnchors, registerContextSource, sourceText, startContextWork, assertDerivedText } from './context-continuity.mjs';
 // Without registered constraints, generation may still inherit the latest
@@ -17,10 +17,7 @@ export function fallbackSources(items) {
   return [...items.slice(0, FALLBACK_EARLIEST), ...items.slice(-(FALLBACK_SOURCES - FALLBACK_EARLIEST))];
 }
 const CTX = BACKGROUND_CONTEXT;
-// The request gate below reserves the model's whole output and also counts the
-// protected projection (≤ 20 KB) and the context tool schemas, which the
-// official compaction threshold does not see. Official compaction must start
-// with that much room left, or requests fail before compaction ever runs.
+// Leave headroom for new tool results and supplements while Durable compacts.
 export const CONTEXT_OVERHEAD_TOKENS = 8192;
 export function compactionSettings(settings = {}, maxTokens = 0, contextWindow = 0) {
   if (settings.compaction?.reserveTokens !== undefined) return settings;
@@ -139,20 +136,18 @@ export function createContextRuntime(entry, readHost, updateHost, report = () =>
   }
   async function beforeRequest(messages, runtime) {
     try {
-      const { projection, text, hash, degraded } = await validate({ strict: Boolean(entry.input?.generationPreparation) });
+      const { projection, hash, degraded } = await validate({ strict: Boolean(entry.input?.generationPreparation) });
       if (entry.turn.waitingForAnswer) throw contextFailure('creation_waiting_user');
       if ((entry.input.projectRules?.hash || '') !== (entry.generation.projectRules?.hash || '')) throw contextFailure('context_project_rules_changed');
       const model = runtime.models.getModel(entry.input.modelRef.provider, entry.input.modelRef.modelId);
       const reserve = model.maxTokens || runtime.settings.compaction.reserveTokens;
-      // The projection already reaches the model once through the vetra_continuity
-      // system section; do not repeat it as a fake user message.
-      const overhead = estimateTextTokens(text) + estimateTextTokens(JSON.stringify(entry.contextToolSchemas || []));
-      const tokens = messages.reduce((sum, message) => sum + estimateMessageTokens(message), 0) + overhead;
+      // 与用量面板一样，用最近一次有效 usage 校准历史。Durable 的系统消息已含工具和工作投影。
+      const tokens = estimateContextTokens(messages).tokens;
       if (!model.contextWindow || tokens + reserve >= model.contextWindow) {
         // 只算系统资料和本轮输入（最后一条用户消息及之后的工具往返）就放不下，是本轮内容太多；
         // 否则是更早的对话太长、自动整理后仍放不下，这时减少本轮素材也没有用。
         const latest = messages.findLastIndex(message => message.role === 'user');
-        const current = messages.reduce((sum, message, index) => sum + (message.role === 'system' || index >= latest ? estimateMessageTokens(message) : 0), overhead);
+        const current = messages.reduce((sum, message, index) => sum + (message.role === 'system' || index >= latest ? estimateMessageTokens(message) : 0), 0);
         throw contextFailure(!model.contextWindow || latest < 0 || current + reserve >= model.contextWindow ? 'context_window_exceeded' : 'context_history_exceeded');
       }
       await updateHost(host => { if (host.active && degraded) host.active.contextReport = { ...(host.active.contextReport || {}), degraded }; if (host.active) host.active.contextSnapshot = { schemaVersion: 1, contextEpoch: projection.contextEpoch, revision: projection.revision, hash, workItemId: projection.focusId, estimatedTokens: tokens, reserveTokens: reserve, canonicalJSON: canonicalContext(projection) }; });

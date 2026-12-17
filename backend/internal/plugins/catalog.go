@@ -18,6 +18,7 @@ type ProviderCatalogItem struct {
 	Version           string                      `json:"version"`
 	Name              string                      `json:"name"`
 	Vendor            string                      `json:"vendor"`
+	Origin            string                      `json:"origin"`
 	Categories        []protocol.Capability       `json:"categories"`
 	Scopes            []protocol.Surface          `json:"scopes"`
 	Create            string                      `json:"create,omitempty"`
@@ -52,6 +53,7 @@ func (s *Service) ProviderCatalog(scope, capability string, includeUnavailable b
 			item := ProviderCatalogItem{
 				ModelCapabilities: provider.ModelCapabilities,
 				ID:                provider.ID, Version: plugin.Manifest.Version, Name: provider.Label, Vendor: plugin.Manifest.Author,
+				Origin:     ManagementFromView(plugin).Origin,
 				Categories: provider.Capabilities, Scopes: provider.Scopes, BaseURL: provider.BaseURL,
 				AuthType: provider.Auth.Type,
 				Enabled:  plugin.Status == StatusEnabled, UnavailableReason: plugin.Error,

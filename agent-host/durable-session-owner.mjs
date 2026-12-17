@@ -659,7 +659,6 @@ export function createDurableSessionStore({ sessionRoot, workspaceRoot, getModel
           constrainedSampling:{type:'json_schema',strict:'prefer'}}))
         : tools.filter(t=>byName.has(t.name)).map(t=>({...t,parameters:byName.get(t.name).parameters}));
     entry.toolNames = selected.map((tool) => tool.name);
-    entry.contextToolSchemas = selected.map(tool => ({name: tool.name, description: tool.description, parameters: tool.parameters}));
     const context = assembleContext({ profile: entry.profile, permissionMode: mode, generationPreparation: Boolean(entry.input?.generationPreparation), intentEpoch: entry.generation.intentEpoch, plugins: entry.generation.plugins });
     entry.contextSources = context.sources;
     entry.contextManifest = context.manifest;

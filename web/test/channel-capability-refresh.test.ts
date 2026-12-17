@@ -136,8 +136,8 @@ test("unlisted models inherit compatible media protocols without another model's
     const other = { ...site, baseUrl: "https://third.example", interfaceType: provider.value };
     expect(serviceModelProfile(other, { id: "opaque" }, providers)).toMatchObject({ protocol: provider.value, capability: "video" });
     expect(serviceModelProfile({ ...other, interfaceType: undefined }, { id }, providers).protocol).toBeUndefined();
-    expect(serviceModelProfile(site, { id: "future-image" }, providers).capabilityConfig?.image?.quality.supported).toBe(false);
-    expect(serviceModelProfile({ ...site, interfaceType: provider.value }, { id: "opaque" }, providers, "image")).toMatchObject({ protocol: "metaso-h3-image", capability: "image" });
+    expect(serviceModelProfile(site, { id: "future-image" }, providers).protocol).toBeUndefined();
+    expect(serviceModelProfile({ ...site, interfaceType: provider.value }, { id: "opaque" }, providers, "image")).toMatchObject({ protocol: undefined, capability: "image" });
     const stale = JSON.stringify({ scope: generationParameters(config).scope, values: { mode: "regeneration", source_task_id: "123" } });
     await expect(prepareBackendGenerationTask({ config: { ...config, generationParameters: stale }, mode: "video", prompt: "升级" })).rejects.toThrow("升级方式已停用");
 });
@@ -186,21 +186,9 @@ test("a newly advertised 18 second cap wins over older edits and is scoped to th
     await expect(prepareBackendGenerationTask({ mode: "video", prompt: "静止", config: { ...config, model: to, videoSeconds: "19" } })).rejects.toThrow("时长");
 });
 
-test("legacy image controls cannot re-enable enhancement or attach hidden inputs", async () => {
-    const id = "MiniMax-H3-Image";
-    const image = serviceModelProfile(site, { id }, providers);
-    image.capabilityConfig = structuredClone(providers.find(item => item.value === image.protocol)!.modelCapabilities![id]);
-    const config = { ...defaultConfig, channels: [{ ...site, models: [id], modelProfiles: [image] }], model: `site::${id}` };
-    const { fields, scope } = generationParameters(config);
-    expect(Object.keys(fields)).toEqual(["output_format"]);
-    const generationParametersValue = JSON.stringify({ scope, values: { file_ids: "123", output_format: "png", enhance_prompt: true } });
-    const request = await prepareBackendGenerationTask({ config: { ...config, generationParameters: generationParametersValue }, mode: "image", prompt: "夕阳" });
-    expect(request.input?.metadata?.providerOptions).toEqual({ "metaso-h3-image": { output_format: "png", enhance_prompt: false } });
-});
-
 test("Metaso templates apply only to listed models and selected protocol", () => {
     expect(profile.protocol).toBe("metaso-video");
-    expect(serviceModelProfile(site, { id: "MiniMax-H3-Image" }, providers).protocol).toBe("metaso-h3-image");
+    expect(serviceModelProfile(site, { id: "MiniMax-H3-Image" }, providers).protocol).toBeUndefined();
     expect(serviceModelProfile({ ...site, baseUrl: "https://another.example" }, { id: model }, providers).protocol).toBeUndefined();
     const video = profile.capabilityConfig!.video!;
     expect(videoDurationOptions(video, "1440").at(-1)).toBe(15);

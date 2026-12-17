@@ -55,30 +55,32 @@ func EnsureOfficialProtocolAdapter(ctx context.Context, interfaceType string) co
 }
 
 func OfficialDeclarativeVideoInterface(interfaceType string) (string, bool) {
-	switch strings.TrimSpace(interfaceType) {
+	switch model.CanonicalChannelInterface(interfaceType) {
 	case "metaso-video":
 		return "秘塔视频", true
-	case string(model.ChannelInterfaceAgnesVideo):
+	case model.ChannelInterfaceAgnesVideo:
 		return "Agnes", true
-	case string(model.ChannelInterfaceMiniMaxVideo):
+	case model.ChannelInterfaceMiniMaxVideo:
 		return "MiniMax", true
-	case string(model.ChannelInterfaceGeminiVeo):
+	case model.ChannelInterfaceGeminiVeo:
 		return "Gemini Veo", true
-	case string(model.ChannelInterfaceNovitaVideo):
+	case model.ChannelInterfaceNovitaVideo:
 		return "Novita", true
-	case string(model.ChannelInterfaceNewAPIChannel2):
+	case model.ChannelInterfaceNewAPIChannel2:
 		return "NewAPI Video Generations", true
 	case "video-generations-json":
 		return "视频生成 JSON", true
-	case string(model.ChannelInterfaceNewAPIChannel1):
+	case model.ChannelInterfaceNewAPIChannel1:
 		return "NewAPI 媒体任务", true
-	case string(model.ChannelInterfaceXAIVideo):
+	case model.ChannelInterfaceXAIVideo:
 		return "xAI", true
-	case string(model.ChannelInterfaceVolcengineArkVideo), string(model.ChannelInterfaceVolcengineArkAgentPlanVideo):
+	case model.ChannelInterfaceVolcengineArkVideo:
+		return "火山方舟 · Seedance", true
+	case model.ChannelInterfaceVolcengineArkAgentPlanVideo:
 		return "火山方舟", true
-	case string(model.ChannelInterfaceVolcengineJiMengVideo):
+	case model.ChannelInterfaceVolcengineJiMengVideo:
 		return "即梦", true
-	case string(model.ChannelInterfaceNewAPIVideo):
+	case model.ChannelInterfaceOpenAIVideo:
 		return "OpenAI Videos", true
 	default:
 		return "", false
@@ -96,7 +98,7 @@ func OfficialDeclarativeImageInterface(interfaceType string) (string, bool) {
 	case string(model.ChannelInterfaceGrokImage):
 		return "Grok Images", true
 	case string(model.ChannelInterfaceVolcengineArkImage):
-		return "火山方舟图片", true
+		return "火山方舟 · Seedream", true
 	case string(model.ChannelInterfaceVolcengineArkAgentPlanImage):
 		return "火山方舟 Agent Plan 图片", true
 	case string(model.ChannelInterfaceVolcengineJiMengImage):

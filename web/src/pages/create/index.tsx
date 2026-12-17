@@ -1,9 +1,10 @@
 import { App, Button, Input, Spin, Tooltip } from "antd";
 import { useQueryClient } from "@tanstack/react-query";
-import { Archive, ArchiveRestore, ArrowDown, Check, LoaderCircle, Pencil, RefreshCw, Sparkles, Trash2, Undo2, X } from "lucide-react";
+import { Archive, ArchiveRestore, Check, LoaderCircle, Pencil, RefreshCw, Sparkles, Trash2, Undo2, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { AssistantComposer } from "@/components/assistant/assistant-composer";
+import { AssistantTranscript, type AssistantTranscriptHandle } from "@/components/assistant/assistant-transcript";
 import { CreationChatHeader } from "@/components/creation/creation-chat-header";
 import { hostStatusBanner, type AssistantNotice } from "@/components/assistant/assistant-status-banner";
 import { ASSISTANT_ATTACHMENT_LIMIT, ASSISTANT_ATTACHMENT_LIMIT_TEXT, assistantAttachmentFileAccept } from "@/lib/assistant-attachment-files";
@@ -11,6 +12,7 @@ import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
 import { CreationFileDropZone } from "./creation-file-drop-zone";
 import { creationAttachmentLimit, creationUploadTypes } from "./creation-upload";
 import { AIMessageMarkdown } from "@/components/ai/ai-message-markdown";
+import { CollectionSearch } from "@/components/layout/collection-page";
 import { AppDrawer } from "@/components/ui/product/app-drawer";
 import { AppDialog } from "@/components/ui/product/app-modal";
 import { useAssistantSession } from "./use-assistant-session";
@@ -95,6 +97,8 @@ const submissionRejected = (cause: unknown) => cause instanceof CreationSubmissi
 const pendingGenerationMatchesTurn = (pending: PendingCreationGeneration, turn: AssistantTurn) => turn.clientRequestId === `context:${pending.requestId}`;
 // 状态点的可读名称：圆点本身只有颜色，读屏和悬停都要靠这段文案。
 const historyStatusLabel: Record<string, string> = { running: "正在执行", completed: "已完成", uncertain: "结果待核对", failed: "生成失败" };
+const historyRecordTitle = (record: CreationConversationRecord) => record.document?.title || "未命名对话";
+const localHistoryTitle = (record: StoredCreationConversation) => String(record.title || "本地创作草稿");
 
 export default function CreatePage() {
     const composerAnchor = useRef<HTMLDivElement>(null);
@@ -133,6 +137,7 @@ export default function CreatePage() {
     const deleteInFlight = useRef(false);
     const [archiveBusy, setArchiveBusy] = useState(""), [archiveError, setArchiveError] = useState("");
     const [historyTab, setHistoryTab] = useState<"active" | "archived">("active");
+    const [historyQuery, setHistoryQuery] = useState("");
     const viewedKey = useRef("");
     useEffect(() => { setEdit(null); setDeleting(null); setDeleteError(""); setDeleteBusy(false); setArchiveBusy(""); setArchiveError(""); viewedKey.current = ""; }, [accountId]);
     const { status: host, busy: hostBusy, refresh: checkHost, notice: hostNotice, selectedModel, modelBlocked } = useAssistantHostStatus();
@@ -149,7 +154,9 @@ export default function CreatePage() {
     const [hasMoreDrafts, setHasMoreDrafts] = useState(false), [loadingDrafts, setLoadingDrafts] = useState(false);
     const draftBefore = useRef<string | undefined>(undefined);
     const [libraryOpen, setLibraryOpen] = useState(false);
-    const [awayFromBottom, setAwayFromBottom] = useState(false);
+    const transcript = useRef<AssistantTranscriptHandle>(null);
+    const jumpToLatest = () => transcript.current?.jumpToLatest();
+    const historyAnchor = useRef<{ turn: HTMLElement; top: number; conversationId: string; scope: ReturnType<typeof captureUserScope> } | null>(null);
     // 新建对话后先在本地记下 id，与 setRecords 同一批提交：react-router 把 setSearch 放进 startTransition，
     // 比普通状态晚一次提交；只靠 URL 时中间会画出一帧“首页布局 + 消息消失 + 输入框复原”，这就是进入对话前的闪烁。
     // URL 跟上（或改选其他对话）后清掉，之后仍以 URL 为准。
@@ -175,6 +182,21 @@ export default function CreatePage() {
         return () => window.clearTimeout(timer);
     }, [introConversation]);
     const chat = useAssistantSession(scope);
+    useLayoutEffect(() => {
+        const anchor = historyAnchor.current;
+        if (!anchor) return;
+        if (anchor.conversationId !== selectedId || !userScopeMatches(anchor.scope)) {
+            historyAnchor.current = null;
+            return;
+        }
+        if (chat.loadingMore) return;
+        historyAnchor.current = null;
+        const viewport = transcript.current?.getViewport();
+        if (viewport?.contains(anchor.turn)) {
+            // 用提交后的消息位置校正滚动，避免把浏览器已经做过的补偿再加一次。
+            viewport.scrollTop += anchor.turn.getBoundingClientRect().top - anchor.top;
+        }
+    }, [chat.loadingMore, selectedId]);
     const [retryingTurn, setRetryingTurn] = useState("");
     const textRetryPending = useRef(false);
     const input = useCreationInput(selectedId || "new", accountId);
@@ -275,8 +297,6 @@ export default function CreatePage() {
         setSearch({ conversation: record.id });
         setHistoryOpen(false);
         setEdit(null);
-        follow.current = true;
-        setAwayFromBottom(false);
         await new Promise<void>(resolve => requestAnimationFrame(() => {
             composerAnchor.current?.scrollIntoView({ block: "center", behavior: "instant" });
             references.referenceInputRef.current?.focus();
@@ -292,22 +312,6 @@ export default function CreatePage() {
         });
         return () => cancelAnimationFrame(frame);
     }, [uploadDisabled, selectedId, scope, references.referenceInputRef]);
-    const bottom = useRef<HTMLDivElement>(null), scroll = useRef<HTMLDivElement>(null), follow = useRef(true);
-    // 用户展开 / 收起处理过程时钉住被点的标题，折叠动画期间的高度变化不触发跟随到底部。
-    const pinned = useRef<{ element: HTMLElement; top: number; until: number } | null>(null);
-    const pinDisclosure = (event: { target: EventTarget }) => {
-        const head = event.target instanceof Element ? event.target.closest<HTMLElement>(".assistant-process-head") : null;
-        if (head) pinned.current = { element: head, top: head.getBoundingClientRect().top, until: performance.now() + 500 };
-    };
-    const syncFollow = (element: HTMLElement) => {
-        follow.current = element.scrollHeight - element.scrollTop - element.clientHeight < 100;
-        setAwayFromBottom(!follow.current);
-    };
-    const jumpToLatest = () => {
-        follow.current = true; setAwayFromBottom(false);
-        if (scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight;
-    };
-    useLayoutEffect(() => { if (follow.current && scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight; }, [chat.turns.at(-1)?.turnId, input.text, input.attachments, selectedId, input.submission?.requestId, chat.pendingTurn?.clientRequestId]);
     const report = (cause: unknown) => {
         if (cause instanceof CreationDraftSaveError) return;
         const text = getErrorMessage(cause, "操作未完成，请重试");
@@ -371,8 +375,6 @@ export default function CreatePage() {
         acceptDrafts([result], submitting);
         await input.clearSubmitted(pending);
         await input.markPendingGeneration(undefined);
-        // 生成可能在几十秒后才提交完成：用户这时在上翻阅读就不抢滚动。
-        if (follow.current) jumpToLatest();
     };
     const preparePendingGeneration = async (pending: NonNullable<typeof input.pendingGeneration>, onDispatched?: () => void) => {
         const expected = captureUserScope();
@@ -490,7 +492,7 @@ export default function CreatePage() {
             setListLoaded(true);
         } catch { /* 轮询失败保留上一次结果，交互式刷新仍会报错。 */ }
     };
-    useEffect(() => { pendingFirstSend.current = null; setRecords([]); setListLoaded(false); setLocalHistory([]); setEdit(null); setLibraryOpen(false); setHistoryTab("active"); void load(); }, [accountId]);
+    useEffect(() => { pendingFirstSend.current = null; setRecords([]); setListLoaded(false); setLocalHistory([]); setEdit(null); setLibraryOpen(false); setHistoryTab("active"); setHistoryQuery(""); void load(); }, [accountId]);
     // 模型配置和本机连接都会阻止读取历史，助手恢复可用时再读一次。
     const wasUnavailable = useRef(false);
     useEffect(() => {
@@ -535,29 +537,10 @@ export default function CreatePage() {
             void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.creationConversationSummary(accountId) });
         }).catch(() => { if (userScopeMatches(expected)) viewedKey.current = ""; });
     }, [selectedId, records]);
-    useEffect(() => {
-        const thread = bottom.current?.parentElement;
-        if (!thread) return;
-        const observer = new ResizeObserver(() => {
-            const element = scroll.current, pin = pinned.current;
-            if (!element) return;
-            if (pin && pin.element.isConnected && performance.now() < pin.until) {
-                element.scrollTop += pin.element.getBoundingClientRect().top - pin.top;
-                // 展开不产生 scroll 事件：按新高度重算是否仍在底部，避免下一段输出又把页面拉走。
-                syncFollow(element);
-                return;
-            }
-            pinned.current = null;
-            if (follow.current) element.scrollTop = element.scrollHeight;
-        });
-        observer.observe(thread);
-        if (scroll.current) observer.observe(scroll.current);
-        return () => observer.disconnect();
-    }, []);
-    const select = async (id: string) => { if (starting.current) return; await input.flush(); pendingFirstSend.current = null; setEnteringId(""); setSearch({ conversation: id }); setHistoryOpen(false); setEdit(null); follow.current = true; };
+    const select = async (id: string) => { if (starting.current) return; await input.flush(); pendingFirstSend.current = null; setEnteringId(""); setSearch({ conversation: id }); setHistoryOpen(false); setEdit(null); };
     const create = async () => {
         if (starting.current) return;
-        try { await input.flush(); pendingFirstSend.current = null; setEnteringId(""); setSearch({}); setHistoryOpen(false); setEdit(null); follow.current = true; setAwayFromBottom(false); }
+        try { await input.flush(); pendingFirstSend.current = null; setEnteringId(""); setSearch({}); setHistoryOpen(false); setEdit(null); }
         catch (cause) { report(cause); }
     };
     // One media send path: a fresh request and an answered clarification both
@@ -617,7 +600,7 @@ export default function CreatePage() {
                 pendingFirstSend.current = { id: record.id, model: selectedModel };
                 // 记录、进入中的 id、解锁在同一批提交，布局和首条消息一起切到对话页；URL 随后跟上。
                 setRecords(value => [record, ...value]); setEnteringId(record.id); starting.current = false; setCreating(false);
-                setSearch({ conversation: record.id }); follow.current = true;
+                setSearch({ conversation: record.id });
             } catch (cause) {
                 if (!userScopeMatches(expected)) return;
                 if (firstSubmission) await input.restoreSubmission(firstSubmission.requestId).catch(() => undefined);
@@ -844,6 +827,12 @@ export default function CreatePage() {
     // 只存在于浏览器缓存、尚未同步到服务端的旧草稿；它们属于“对话”页签，计数和空状态都要算上。
     const localOnly = localHistory.filter(local => !records.some(record => record.id === local.id));
     const historyTabs = [{ key: "active", label: "对话", count: activeRecords.length + localOnly.length }, { key: "archived", label: "已归档", count: archivedRecords.length }] as const;
+    const historyKeyword = historyQuery.trim().toLowerCase();
+    const matchesHistoryTitle = (title: string) => title.toLowerCase().includes(historyKeyword);
+    const currentHistoryRecords = historyTab === "active" ? activeRecords : archivedRecords;
+    const visibleHistoryRecords = historyKeyword ? currentHistoryRecords.filter(record => matchesHistoryTitle(historyRecordTitle(record))) : currentHistoryRecords;
+    const visibleLocalHistory = historyTab === "active" ? localOnly.filter(record => !historyKeyword || matchesHistoryTitle(localHistoryTitle(record))) : [];
+    const showHistoryEmpty = listLoaded && !listError && !visibleHistoryRecords.length && !visibleLocalHistory.length;
     // 后端在查看后把状态清成 idle，所以这里只需照 status 显示，不再单独判断 unread。
     const historyStatus = (record: CreationConversationRecord) => {
         if (record.archivedAt) return "";
@@ -853,7 +842,7 @@ export default function CreatePage() {
     const historyRow = (record: CreationConversationRecord) => {
         const editing = edit?.location === "history" && edit.record.id === record.id;
         const mark = historyStatus(record);
-        const title = record.document?.title || "未命名对话";
+        const title = historyRecordTitle(record);
         return <div key={record.id} className={`creation-chat-history-row${record.id === selectedId ? " is-selected" : ""}`}>
             {editing ? titleEditor() : <>
                 <span className="creation-chat-history-status" data-status={mark || undefined} role={mark ? "img" : undefined} aria-label={mark ? historyStatusLabel[mark] : undefined} title={mark ? historyStatusLabel[mark] : undefined} aria-hidden={mark ? undefined : true}>
@@ -1003,7 +992,6 @@ export default function CreatePage() {
                     await input.markPendingGeneration(undefined);
                 }
             }
-            if (userScopeMatches(expected) && selectedRef.current === conversationId && follow.current) jumpToLatest();
         } catch (cause) { if (userScopeMatches(expected) && selectedRef.current === conversationId) report(cause); }
         finally {
             textRetryPending.current = false;
@@ -1037,17 +1025,18 @@ export default function CreatePage() {
         })().catch(report); }} />;
     };
     const loadEarlierMessages = () => {
-        follow.current = false;
-        const element = scroll.current;
+        transcript.current?.pauseFollowing();
+        const element = transcript.current?.getViewport();
         const anchor = element && Array.from(element.querySelectorAll<HTMLElement>(".creation-chat-turn")).find(turn => turn.getBoundingClientRect().bottom >= element.getBoundingClientRect().top);
-        const previousTop = anchor?.getBoundingClientRect().top;
         const conversationId = selectedId, expected = captureUserScope();
+        const saved = anchor ? { turn: anchor, top: anchor.getBoundingClientRect().top, conversationId, scope: expected } : null;
+        historyAnchor.current = saved;
         void chat.loadMore().then(loaded => {
-            if (loaded) requestAnimationFrame(() => {
-                // Measure the surviving message so browser scroll anchoring is not applied twice.
-                if (element && anchor?.isConnected && previousTop !== undefined && selectedRef.current === conversationId && userScopeMatches(expected)) element.scrollTop += anchor.getBoundingClientRect().top - previousTop;
-            });
-        }).catch(cause => { if (selectedRef.current === conversationId && userScopeMatches(expected)) report(cause); });
+            if (!loaded && historyAnchor.current === saved) historyAnchor.current = null;
+        }).catch(cause => {
+            if (historyAnchor.current === saved) historyAnchor.current = null;
+            if (selectedRef.current === conversationId && userScopeMatches(expected)) report(cause);
+        });
     };
     const confirmingSend = pendingTurn && chat.connection === "recovering" && !chat.turns.some(turn => turn.clientRequestId === pendingTurn.clientRequestId);
     let notice: AssistantNotice | null = null;
@@ -1079,10 +1068,11 @@ export default function CreatePage() {
         <CreationChatHeader title={selected?.document?.title || "新对话"}
             editor={edit?.location === "header" && edit.record.id === selectedId ? titleEditor() : undefined}
             onRename={selected?.runtimeKind === "durable" ? () => beginRename(selected, "header") : undefined}
-            renameDisabled={renameBusy} onHistory={() => setHistoryOpen(true)} onNew={() => void create()}
+            renameDisabled={renameBusy} onHistory={() => { setHistoryQuery(""); setHistoryOpen(true); }} onNew={() => void create()}
             creating={creating} settings={<CreationQuickSettings />} />
-        <div className="creation-chat-scroll thin-scrollbar" ref={scroll} onClickCapture={pinDisclosure} onKeyDownCapture={event => { if (event.key === "Enter" || event.key === " ") pinDisclosure(event); }} onScroll={() => { if (scroll.current) syncFollow(scroll.current); }}>
-            <div className="creation-chat-thread">
+        <AssistantTranscript ref={transcript} conversationKey={`${accountId}:${selectedId}`} scrollable={Boolean(selectedId)}
+            agentRunning={chat.busy && chat.connection !== "recovering"}
+            viewportClassName="creation-chat-scroll thin-scrollbar" contentClassName="creation-chat-thread">
                 {!selectedId ? <div className="creation-chat-welcome"><CreationWelcome items={creativeCopy.creationWelcomes} paused={Boolean(input.text.trim() || input.attachments.length || input.skills.length)} />{listError && !hostDown ? <p role="alert">{listError}<Button type="link" onClick={() => void load()}>重新读取历史</Button></p> : null}</div> : null}
                 {/* 深链进入时列表还没读回或读取失败，输入区不会出现：这里必须给出状态，不能留白屏。 */}
                 {selectedId && !scope && !selected && !selectedLocal ? listError
@@ -1091,7 +1081,7 @@ export default function CreatePage() {
                     : <div className="creation-chat-notice" role="status">没有找到这个对话，可能已被删除。<Button size="small" onClick={() => void create()}>新建对话</Button></div> : null}
                 {/* 已有内容时重读只在后台进行，不把整段对话换成加载圈。 */}
                 {chat.loading && !timeline.length ? <Spin aria-label="正在读取对话" /> : null}
-                {hasMoreDrafts ? <Button size="small" loading={loadingDrafts} onClick={() => { follow.current = false; void loadMoreDrafts(); }}>加载更早的生成记录</Button> : null}
+                {hasMoreDrafts ? <Button size="small" loading={loadingDrafts} onClick={() => { transcript.current?.pauseFollowing(); void loadMoreDrafts(); }}>加载更早的生成记录</Button> : null}
                 {chat.hasMore ? <Button size="small" loading={chat.loadingMore} onClick={loadEarlierMessages}>加载更早的消息</Button> : null}
                 {selected && scope && !chat.loading && !chat.busy && !optimisticTurn && !chat.turns.length && !drafts.some(item => item.submissions.some(submission => submission.taskId)) ? <div className="creation-chat-empty"><span className="creation-chat-empty-icon"><Sparkles size={24} aria-hidden /></span><h2>{creativeCopy.creationEmptyTitle}</h2><p>{creativeCopy.creationEmptyDescription}</p></div> : null}
                 {timeline.map(item => {
@@ -1201,11 +1191,8 @@ export default function CreatePage() {
                 {selectedLocal ? <div role="status" className="creation-chat-hint">输入草稿仍保留。{selectedLocal.conflictRemote ? <>工作区中另有一个版本，两个版本均保留。<Button size="small" type="text" aria-pressed={legacySource === "local"} onClick={() => setLegacySource("local")}>草稿版本</Button><Button size="small" type="text" aria-pressed={legacySource === "server"} onClick={() => setLegacySource("server")}>工作区版本</Button></> : null}</div> : null}
                 {legacy.map(item => <CreationMessageView key={item.id} item={item as unknown as CreationMessage} shotNumber={0} onEditUserMessage={() => void create()} onRetryFailure={() => void create()} onCreateVariant={() => void create()} onContinueCanvas={ids => { const path = creationCanvasHandoffPath(ids || []); if (path) navigate(path); }} openingCanvas={false} />)}
                 {legacy.length ? <p className="creation-chat-hint">这是原有创作记录。新建对话即可使用{creativeCopy.creationName}。</p> : null}
-                <div ref={bottom} />
-            </div>
-        </div>
+        </AssistantTranscript>
         {!selectedId || scope ? <div ref={composerAnchor} className={`creation-chat-input${modeIntro ? " is-mode-intro" : ""}`}>
-            {awayFromBottom ? <Button className="creation-chat-jump" size="small" icon={<ArrowDown size={13} />} onClick={jumpToLatest}>回到最新</Button> : null}
             <AssistantComposer layout="chat"
                 notice={notice} feedback={chat.feedback}
                 headerContent={<div className="creation-composer-header"><CreationModeTabs value={mode} disabled={inputDisabled} onChange={mode => input.setCreation({ ...modeSettings, mode })} onActivate={() => references.referenceInputRef.current?.focus()} /></div>}
@@ -1234,6 +1221,10 @@ export default function CreatePage() {
         </div> : null}
         {!selectedId && showInspiration ? <CreationInspirationGallery key={accountId} connectionLost={hostDown} creation={modeSettings} disabled={uploadDisabled || inspiration.busy || mediaSending || chat.busy || input.uploads.length > 0 || Boolean(input.pendingGeneration)} hasDraft={Boolean(input.text.trim() || input.attachments.length || input.skills.length)} onUse={inspiration.apply} /> : null}
         <AppDrawer className="creation-chat-history-drawer" classNames={{ body: "creation-chat-history-scroll" }} open={historyOpen} focusable={{ trap: !deleting }} keyboard={!edit && !deleting} onClose={() => { setHistoryOpen(false); setArchiveError(""); if (edit?.location === "history") setEdit(null); }} title="历史对话" size={360}><div className="creation-chat-history">
+            <CollectionSearch placeholder="搜索对话标题" value={historyQuery} readOnly={renameBusy && edit?.location === "history"} onChange={value => {
+                if (edit?.location === "history") setEdit(null);
+                setHistoryQuery(value);
+            }} />
             {/* 页签按 WAI-ARIA tabs 模式：只有当前页签可 Tab 聚焦，方向键与 Home/End 切换并移动焦点。 */}
             <div className="creation-chat-history-tabs" role="tablist" aria-label="历史对话范围" onKeyDown={event => {
                 if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
@@ -1246,16 +1237,18 @@ export default function CreatePage() {
             </div>
             {listError ? <div className="creation-chat-history-alert" role="alert"><span>{listError}</span><Button type="text" size="small" onClick={() => void load()}>重新读取</Button></div> : null}
             {archiveError ? <div className="creation-chat-history-alert" role="alert"><span>{archiveError}</span><Button type="text" size="small" aria-label="关闭归档提示" icon={<X size={13} aria-hidden />} onClick={() => setArchiveError("")} /></div> : null}
-            <div id="creation-history-panel" className="creation-chat-history-panel" role="tabpanel" aria-labelledby={`creation-history-tab-${historyTab}`}>{historyTab === "active" ? <>
-                {localOnly.length ? <div className="creation-chat-history-group">
-                    {localOnly.map(local => <div className={`creation-chat-history-row${local.id === selectedId ? " is-selected" : ""}`} key={local.id}><span className="creation-chat-history-status" aria-hidden /><button type="button" className="creation-chat-history-title" title={String(local.title || "本地创作草稿")} aria-pressed={local.id === selectedId} onClick={() => void select(local.id).catch(report)}>{String(local.title || "本地创作草稿")}</button></div>)}
+            <div id="creation-history-panel" className="creation-chat-history-panel" role="tabpanel" aria-labelledby={`creation-history-tab-${historyTab}`}>
+                {visibleLocalHistory.length ? <div className="creation-chat-history-group">
+                    {visibleLocalHistory.map(local => {
+                        const title = localHistoryTitle(local);
+                        return <div className={`creation-chat-history-row${local.id === selectedId ? " is-selected" : ""}`} key={local.id}><span className="creation-chat-history-status" aria-hidden /><button type="button" className="creation-chat-history-title" title={title} aria-pressed={local.id === selectedId} onClick={() => void select(local.id).catch(report)}>{title}</button></div>;
+                    })}
                 </div> : null}
-                <div className="creation-chat-history-group">{activeRecords.map(historyRow)}</div>
-                {!activeRecords.length && !localOnly.length && !listError ? <p className="creation-chat-history-empty">还没有对话，直接在输入框里开始创作。</p> : null}
-            </> : <div className="creation-chat-history-group">
-                {archivedRecords.map(historyRow)}
-                {!archivedRecords.length ? <p className="creation-chat-history-empty">还没有归档的对话。</p> : null}
-            </div>}</div>
+                <div className="creation-chat-history-group">{visibleHistoryRecords.map(historyRow)}</div>
+                {showHistoryEmpty ? <p className="creation-chat-history-empty" role="status">
+                    {historyKeyword ? "没有匹配的对话" : historyTab === "active" ? "还没有对话，直接在输入框里开始创作。" : "还没有归档的对话。"}
+                </p> : null}
+            </div>
         </div></AppDrawer>
         <AppDialog open={Boolean(deleting)} title="删除对话" size="compact" busy={deleteBusy} onClose={() => { if (!deleteInFlight.current) setDeleting(null); }} footer={<>
             <Button onClick={() => { if (!deleteInFlight.current) setDeleting(null); }} disabled={deleteBusy}>取消</Button>

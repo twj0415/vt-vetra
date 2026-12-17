@@ -23,12 +23,13 @@ export type CanvasAudioPlaybackSnapshot = {
 
 type Listener = () => void;
 
-const EMPTY_SNAPSHOT = (nodeId: string): CanvasAudioPlaybackSnapshot => ({
+const EMPTY_SNAPSHOT = (nodeId: string | null): CanvasAudioPlaybackSnapshot => ({
     nodeId,
     phase: "idle",
     currentTimeMs: 0,
     durationMs: 0,
 });
+const INACTIVE_SNAPSHOT = EMPTY_SNAPSHOT(null);
 
 class CanvasAudioPlaybackController {
     private audio: HTMLAudioElement | null = null;
@@ -45,7 +46,9 @@ class CanvasAudioPlaybackController {
         });
     }
 
-    getSnapshot(nodeId: string) {
+    getSnapshot(nodeId: string, source?: CanvasAudioSource) {
+        // A canvas node can keep its ID across file replacements and remounts.
+        if (source && (this.activeSource?.nodeId !== nodeId || !sameSource(this.activeSource, source))) return INACTIVE_SNAPSHOT;
         const existing = this.snapshots.get(nodeId);
         if (existing) return existing;
         const snapshot = EMPTY_SNAPSHOT(nodeId);
@@ -117,7 +120,7 @@ class CanvasAudioPlaybackController {
     }
 
     async seek(nodeId: string, timeMs: number, source?: CanvasAudioSource) {
-        if (!this.activeSource || this.activeSource.nodeId !== nodeId) {
+        if (!this.activeSource || this.activeSource.nodeId !== nodeId || (source && !sameSource(this.activeSource, source))) {
             if (source) {
                 // A seek on another node changes the single shared audio instance.
                 // Reset the previous node first so its control does not remain in
@@ -290,7 +293,7 @@ function mediaErrorMessage(error: unknown) {
 
 export const canvasAudioPlayback = new CanvasAudioPlaybackController();
 
-export const getCanvasAudioPlaybackSnapshot = (nodeId: string) => canvasAudioPlayback.getSnapshot(nodeId);
+export const getCanvasAudioPlaybackSnapshot = (nodeId: string, source?: CanvasAudioSource) => canvasAudioPlayback.getSnapshot(nodeId, source);
 export const subscribeCanvasAudioNode = (nodeId: string, listener: Listener) => canvasAudioPlayback.subscribeNode(nodeId, listener);
 export const toggleCanvasAudio = (source: CanvasAudioSource) => canvasAudioPlayback.toggle(source);
 export const pauseCanvasAudio = (nodeId?: string) => canvasAudioPlayback.pause(nodeId);

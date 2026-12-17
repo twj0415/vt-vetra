@@ -10,7 +10,7 @@ export function shouldEnableCanvasActiveTaskQuery(enabled: boolean, projectId: s
 }
 
 export function useCanvasActiveTasks(projectId: string, enabled: boolean) {
-    const query = useQuery<GenerationTask[]>({
+    const { data: tasks = [], refetch } = useQuery<GenerationTask[]>({
         queryKey: QUERY_KEYS.canvasActiveTasks(projectId),
         // Agent 的持久化执行仍复用任务队列生命周期，但不应出现在画布的任务面板和面板栏计数里。
         // 保留这页中的全部生成任务，面板支持滚动，数量与实际任务一致。
@@ -23,7 +23,7 @@ export function useCanvasActiveTasks(projectId: string, enabled: boolean) {
     useEffect(() => {
         const handleTaskChanged = (event: Event) => {
             const task = (event as CustomEvent<{ task?: GenerationTask }>).detail?.task;
-            if (task?.projectId === projectId) void query.refetch();
+            if (task?.projectId === projectId) void refetch();
         };
         window.addEventListener(APP_EVENTS.taskCreated, handleTaskChanged);
         window.addEventListener(APP_EVENTS.taskCancelled, handleTaskChanged);
@@ -33,14 +33,10 @@ export function useCanvasActiveTasks(projectId: string, enabled: boolean) {
             window.removeEventListener(APP_EVENTS.taskCancelled, handleTaskChanged);
             window.removeEventListener(APP_EVENTS.taskUpdated, handleTaskChanged);
         };
-    }, [projectId, query.refetch]);
+    }, [projectId, refetch]);
 
-    return {
-        tasks: query.data || [],
-        loading: query.isLoading,
-        refreshing: query.isFetching,
-        refetch: query.refetch,
-    };
+    // React Query 按读取的字段订阅。读取 isFetching 会让整张画布在每次空轮询前后重绘。
+    return { tasks };
 }
 
 // 旧内置 Agent 已退场；历史库里的 Agent 任务不再属于画布活动任务。

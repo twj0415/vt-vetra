@@ -2,6 +2,7 @@ package handler
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -20,6 +21,10 @@ func TestBusinessCatalogProjectsQueriesAndTrustedTaskFields(t *testing.T) {
 	}
 	for _, tool := range catalog.Tools {
 		props := tool.Params["properties"].(map[string]any)
+		required, _ := tool.Params["required"].([]string)
+		if strings.Contains(tool.Path, ":id") && !slices.Contains(required, "path") {
+			t.Fatal("missing required path", tool.Path)
+		}
 		if tool.Path == "/projects" {
 			query := props["query"].(map[string]any)["properties"].(map[string]any)
 			if query["pageSize"].(map[string]any)["default"] != "50" {
@@ -34,6 +39,9 @@ func TestBusinessCatalogProjectsQueriesAndTrustedTaskFields(t *testing.T) {
 			}
 		}
 		if tool.Path == "/tasks" {
+			if !slices.Contains(required, "operationId") || !slices.Contains(required, "body") {
+				t.Fatal("missing task identity or body", required)
+			}
 			raw, _ := json.Marshal(props["body"])
 			if strings.Contains(strings.ToLower(string(raw)), "admission") || !tool.SubmitsGeneration || tool.Cost != "selected-channel" {
 				t.Fatal("trusted admission exposed or cost missing", string(raw), tool)

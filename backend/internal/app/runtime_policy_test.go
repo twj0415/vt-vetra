@@ -56,6 +56,16 @@ func TestOnlyResumableNewAPIChannel2VideoDeadlinesStayRunning(t *testing.T) {
 	if !svc.shouldDeferVideoProviderTask(base, string(input), context.DeadlineExceeded) {
 		t.Fatal("resumable NewAPI Channel 2 deadline should remain running")
 	}
+	downloadErr := videoDownloadError{TaskID: base.ProviderRequestID, Cause: providerHTTPError{StatusCode: 502}}
+	if !svc.shouldDeferVideoProviderTask(base, string(input), downloadErr) {
+		t.Fatal("transient download failure abandoned the original task")
+	}
+	oldStart := startedAt.Add(-25 * time.Hour)
+	oldTask := base
+	oldTask.StartedAt = &oldStart
+	if svc.shouldDeferVideoProviderTask(oldTask, string(input), downloadErr) {
+		t.Fatal("automatic download recovery is unbounded")
+	}
 	pendingErr := providerStatePendingError{TaskID: base.ProviderRequestID, Cause: providerHTTPError{StatusCode: 400, Body: `{"code":"task_not_exist"}`}}
 	if !svc.shouldDeferVideoProviderTask(base, string(input), pendingErr) {
 		t.Fatal("resumable NewAPI Channel 2 provider sync delay should remain running")
@@ -83,7 +93,7 @@ func TestOnlyResumableNewAPIChannel2VideoDeadlinesStayRunning(t *testing.T) {
 	if svc.shouldDeferVideoProviderTask(base, string(input), providerHTTPError{StatusCode: 400, Body: `{"code":"task_not_exist"}`}) {
 		t.Fatal("untyped provider error must not be deferred")
 	}
-	other, err := json.Marshal(canvasGenerationInput{Mode: "video", Config: providerConfig{BaseURL: "https://example.com", InterfaceType: string(model.ChannelInterfaceNewAPIVideo)}})
+	other, err := json.Marshal(canvasGenerationInput{Mode: "video", Config: providerConfig{BaseURL: "https://example.com", InterfaceType: string(model.ChannelInterfaceOpenAIVideo)}})
 	if err != nil {
 		t.Fatal(err)
 	}

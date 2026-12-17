@@ -329,12 +329,20 @@ func doBinaryWithAdmission(req *http.Request, onChunk func(string, []byte), admi
 	if videoIdleTimeout > 0 && !SameProviderOrigin(credentials.Origin, req.URL.String()) {
 		stripVideoCredentialQuery(req.URL, credentials.Values)
 	}
-	if _, err := outbound.ValidateOutboundURL(req.URL.String()); err != nil {
-		return nil, "", err
+	route := outbound.ChannelRouteFor(req.Context(), req.URL)
+	var client *http.Client
+	if route.Active() {
+		client = route.Client(requestTimeout)
+		if route.Local() && strings.TrimSpace(req.Header.Get("Authorization")) == "Bearer" {
+			req.Header.Del("Authorization")
+		}
+	} else {
+		if _, err := outbound.ValidateOutboundURL(req.URL.String()); err != nil {
+			return nil, "", err
+		}
+		client = videoDownloadHTTPClient(req, requestTimeout)
 	}
 	outbound.ApplyDefaultOutboundHeaders(req)
-	client := outbound.OutboundHTTPClient(requestTimeout)
-	client = videoDownloadHTTPClient(req, requestTimeout)
 	if noRedirect, _ := req.Context().Value(binaryNoRedirectContext{}).(bool); noRedirect {
 		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	}

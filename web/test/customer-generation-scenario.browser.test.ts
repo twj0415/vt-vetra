@@ -79,6 +79,54 @@ test("customer generated audio with zero stored duration is probed by the real b
     } finally { await close(); }
 }, 15000);
 
+test("H3 uses the two replacement files' 14 seconds even when the canvas still stores longer durations", async () => {
+    const { page, state, errors, close } = await open("audio-over-limit");
+    try {
+        await page.route("**/api/resources/audio-*?*", route => {
+            const id = new URL(route.request().url()).pathname.split("/").at(-1);
+            return route.fulfill({ json: { code: 0, data: { resource: { id, kind: "audio", mimeType: "audio/wav", durationMs: 7000, status: "ready" } } } });
+        });
+        await start(page);
+        await until(() => state.posts.length === 1);
+        expect(state.posts[0].input.referenceAudios.map((audio: { durationMs: number }) => audio.durationMs)).toEqual([7000, 7000]);
+        expect(state.downloads).toEqual([]);
+        expect(errors).toEqual([]);
+    } finally { await close(); }
+}, 15000);
+
+test("rejected audio references show the measured duration and limit in both the message and node details", async () => {
+    const { page, state, errors, close } = await open("audio-over-limit");
+    try {
+        await start(page);
+        const notice = page.locator(".ant-message-error");
+        await notice.waitFor({ timeout: 5000 });
+        const text = await notice.innerText();
+        expect(text).toContain("参考音频总时长为 17.69 秒");
+        expect(text).toContain("最多支持 15 秒");
+        expect(await page.locator(".canvas-node-state-title").innerText()).toBe("参数不支持");
+        const nodes = await page.evaluate(() => (window as any).__customer.nodes);
+        const metadata = nodes.find((node: any) => node.id === "target").metadata;
+        expect(metadata).toMatchObject({ generationSubmissionState: "rejected", model: "synthetic::MiniMax-H3", seconds: "17" });
+        expect(metadata.taskClientOperationId).toBeTruthy();
+        expect(metadata.taskId).toBeUndefined();
+        state.project.nodes = nodes;
+        await page.goto(page.url() + "&recover");
+        await page.getByRole("button", { name: "查看详情", exact: true }).click();
+        const dialog = page.getByRole("dialog");
+        await dialog.waitFor({ timeout: 3000 });
+        const details = await dialog.innerText();
+        expect(details).toContain("上次提交失败");
+        expect(details).toContain("参考音频总时长为 17.69 秒");
+        expect(details).toContain("最多支持 15 秒");
+        expect(details).toContain("请裁剪或减少参考音频");
+        await dialog.getByRole("button", { name: "知道了" }).click();
+        await dialog.waitFor({ state: "hidden" });
+        expect(state.lookups).toHaveLength(0);
+        expect(state.posts).toHaveLength(0);
+        expect(errors).toEqual([]);
+    } finally { await close(); }
+}, 15000);
+
 test("customer cancellation during held character preparation creates no task and preserves graph edits and prior output", async () => {
     const { page, state, errors, close } = await open("character");
     let release!: () => void;

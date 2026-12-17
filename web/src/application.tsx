@@ -15,8 +15,13 @@ import { DesktopCloseDialog } from "@/components/layout/desktop-close-dialog";
 import { DesktopConnectionNotice } from "@/components/layout/desktop-connection-notice";
 import { installBackspaceNavigationGuard } from "@/lib/backspace-navigation-guard";
 import { router } from "@/router";
+import { installReactTimingCleanup } from "@/services/diagnostics/react-timing";
 
 installBackspaceNavigationGuard();
+if (import.meta.env.DEV) {
+    const stop = installReactTimingCleanup();
+    if (stop) import.meta.hot?.dispose(stop);
+}
 
 document.body.style.fontFamily = '"SF Pro Display","SF Pro Text","PingFang SC","Microsoft YaHei","Helvetica Neue",sans-serif';
 

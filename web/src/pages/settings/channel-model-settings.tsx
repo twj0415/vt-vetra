@@ -191,7 +191,7 @@ export function ChannelModelSettings({ channel, onChange, draft = false, catalog
                 onClose={() => setActiveModel(null)}
                 footer={
                     <div className="model-editor-footer">
-                        <span className="text-xs text-foreground/50">{draft ? "完成后，点击渠道弹窗底部的保存按钮" : "更改将自动保存到本地工作区"}</span>
+                        <span className="text-xs text-foreground/50">{draft ? "协议、能力和参数更改需在渠道弹窗中保存" : "更改将自动保存到本地工作区"}</span>
                         <div className="model-editor-footer-actions">
                             <Popconfirm title="生成一次测试结果？" description="会向当前服务商提交真实生成任务，费用由服务商收取。结果可在任务中心查看。" okText="开始生成" cancelText="取消" onConfirm={() => { if (activeModel && activeProtocol) void testModel(activeModel, activeCapability, activeProtocol); }}>
                             <Button

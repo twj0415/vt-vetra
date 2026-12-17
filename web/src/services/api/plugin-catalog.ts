@@ -7,6 +7,7 @@ type PluginProviderCatalogItem = {
     version: string;
     name: string;
     vendor: string;
+    origin?: string;
     categories: string[];
     scopes: string[];
     create?: string;
@@ -29,14 +30,14 @@ type PluginProviderCatalogItem = {
 export async function fetchPluginProviderCatalog(scope: string, capability?: ProtocolCapability) {
     try {
         const result = await http.get<{ providers: PluginProviderCatalogItem[] }>("/plugins/catalog", { params: { scope, capability } });
-        return result.providers.filter((item) => item.enabled && !item.unavailableReason && (scope !== "user.custom-channel" || item.id !== "metaso-h3-ir")).map(toProviderDefinition);
+        return result.providers.filter((item) => item.enabled && !item.unavailableReason).map(toProviderDefinition);
     } catch (error) {
         // The local desktop profile can run without the optional plugin center.
         // Keep the built-in OpenAI-compatible protocols available so a custom
         // channel remains usable even when protocol metadata is unavailable.
         if (scope === "user.custom-channel") {
             const fallback = BUILTIN_OPENAI_PROTOCOLS.filter((item) => !capability || item.capability === capability);
-            if (fallback.length) return fallback;
+            if (fallback.length) return fallback.map((item) => ({ ...item, sourceLabel: "内置" as const }));
         }
         throw error;
     }
@@ -46,7 +47,7 @@ const BUILTIN_OPENAI_PROTOCOLS: ModelProtocolDefinition[] = [
     { value: "chat-completion", label: "OpenAI Chat Completions", vendor: "OpenAI", capability: "text", create: "POST /v1/chat/completions", contentType: "application/json", media: "内置协议", enabled: true },
     { value: "openai-response", label: "OpenAI Responses", vendor: "OpenAI", capability: "text", create: "POST /v1/responses", contentType: "application/json", media: "内置协议", enabled: true },
     { value: "openai-image", label: "OpenAI Images", vendor: "OpenAI", capability: "image", create: "POST /v1/images/generations", contentType: "application/json", media: "内置协议", enabled: true },
-    { value: "newapi", label: "OpenAI Videos", vendor: "OpenAI compatible", capability: "video", create: "POST /v1/videos", poll: "GET /v1/videos/{task_id}", contentType: "multipart/form-data", media: "内置协议", enabled: true },
+    { value: "openai-video", label: "OpenAI Videos", vendor: "OpenAI compatible", capability: "video", create: "POST /v1/videos", poll: "GET /v1/videos/{task_id}", contentType: "multipart/form-data", media: "内置协议", enabled: true },
 ];
 
 function toProviderDefinition(item: PluginProviderCatalogItem): ModelProtocolDefinition {
@@ -59,6 +60,8 @@ function toProviderDefinition(item: PluginProviderCatalogItem): ModelProtocolDef
         poll: item.poll,
         contentType: item.contentType || "application/json",
         media: `${item.vendor} · ${item.version}`,
+        // The two preinstalled optional protocols currently use the same runtime as built-ins.
+        sourceLabel: item.origin === "uploaded" || item.id === "metaso-video" || item.id === "agnes-image" ? "导入" : "内置",
         enabled: item.enabled && !item.unavailableReason,
         baseUrl: item.baseUrl,
         authType: item.authType,

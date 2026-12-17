@@ -1,11 +1,11 @@
-# OpenAI Videos / Sora 接口字段
+# OpenAI Videos 接口字段
 
 本协议最多发送一张参考图，不发送参考视频、参考音频、尾帧或蒙版。超出协议能力时在提交前报错，不会静默忽略素材。第三方服务的多图视频接口请按其文档选择对应的 JSON 或原生协议。
 
 ## 协议身份
 
 - 插件 ID：`openai-videos`。
-- Provider ID：`newapi`。
+- Provider ID：`openai-video`。已有渠道和任务中的 `newapi`、`openai-videos` 会解析到同一协议。
 - 能力：`video`。
 - 默认 Base URL：`https://api.openai.com`。
 - 鉴权驱动：`bearer`。
@@ -49,7 +49,7 @@
 | `create.body.seconds` | `{"$toString":{"$ref":"request.duration"}}` |
 | `create.body.size` | `{"$omitEmpty":{"$ref":"request.aspectRatio"}}` |
 | `create.body.resolution_name` | `{"$omitEmpty":{"$ref":"request.resolution"}}` |
-| `create.body.variants` | `{"$omitEmpty":{"$ref":"request.providerOptions.newapi.variants"}}` |
+| `create.body.variants` | `{"$omitEmpty":{"$coalesce":[{"$ref":"request.providerOptions.openai-video.variants"},{"$ref":"request.providerOptions.newapi.variants"}]}}` |
 | `create.files[0].name` | `"input_reference"` |
 | `create.files[0].source` | `{"$first":{"$filter":{"from":{"$sortByOrder":{"$ref":"request.images"}},"as":"media","where":{"$ne":[{"$ref":"media.role"},"mask"]}}}}` |
 | `create.files[0].filename` | `"input-reference.png"` |
@@ -66,7 +66,7 @@
 
 ## Provider 扩展键
 
-- `providerOptions.newapi.variants`
+- `providerOptions.openai-video.variants`，旧任务可沿用 `providerOptions.newapi.variants`。
 
 动态模型或工作流允许使用文档声明的完整 `parameters/input/extra_body` 对象；该对象是协议本身的开放 schema，不会被宿主裁剪。
 
@@ -99,10 +99,10 @@
 {
   "apiVersion": "vetra.plugin/v2",
   "id": "openai-videos",
-  "name": "OpenAI Videos / Sora",
+  "name": "OpenAI Videos",
   "version": "2.0.1",
   "author": "vetra Contributors",
-  "description": "OpenAI Videos / Sora 独立请求协议插件。",
+  "description": "OpenAI Videos 独立请求协议插件。",
   "documentation": "<当前插件的完整 documentation，由 README.md 与 docs/interface.md 拼接而成；为避免 JSON 递归，此处不重复展开正文。>",
   "permissions": [
     "generation.run",
@@ -121,8 +121,8 @@
   "contributes": {
     "providers": [
       {
-        "id": "newapi",
-        "label": "OpenAI Videos / Sora",
+        "id": "openai-video",
+        "label": "OpenAI Videos",
         "capabilities": [
           "video"
         ],
@@ -230,7 +230,7 @@
                 1
               ]
             },
-            "message": "当前 OpenAI Videos / Sora 协议最多支持一张参考图。请移除多余图片，或按服务商文档选择支持多图的请求协议。"
+            "message": "当前 OpenAI Videos 协议最多支持一张参考图。请移除多余图片，或按服务商文档选择支持多图的请求协议。"
           },
           {
             "assert": {
@@ -243,7 +243,7 @@
                 0
               ]
             },
-            "message": "当前 OpenAI Videos / Sora 协议不支持参考视频，请选择支持该素材的请求协议。"
+            "message": "当前 OpenAI Videos 协议不支持参考视频，请选择支持该素材的请求协议。"
           },
           {
             "assert": {
@@ -256,7 +256,7 @@
                 0
               ]
             },
-            "message": "当前 OpenAI Videos / Sora 协议不支持参考音频，请选择支持该素材的请求协议。"
+            "message": "当前 OpenAI Videos 协议不支持参考音频，请选择支持该素材的请求协议。"
           },
           {
             "assert": {
@@ -285,7 +285,7 @@
                 0
               ]
             },
-            "message": "当前 OpenAI Videos / Sora 协议不支持尾帧或蒙版，请选择支持该素材的请求协议。"
+            "message": "当前 OpenAI Videos 协议不支持尾帧或蒙版，请选择支持该素材的请求协议。"
           }
         ],
         "create": {
@@ -316,7 +316,14 @@
             },
             "variants": {
               "$omitEmpty": {
-                "$ref": "request.providerOptions.newapi.variants"
+                "$coalesce": [
+                  {
+                    "$ref": "request.providerOptions.openai-video.variants"
+                  },
+                  {
+                    "$ref": "request.providerOptions.newapi.variants"
+                  }
+                ]
               }
             }
           },

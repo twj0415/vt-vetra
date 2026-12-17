@@ -1,16 +1,16 @@
 import type { ModelChannel, ModelCapability } from "@/stores/use-config-store";
-import { buildApiUrl } from "@/stores/use-config-store";
+import { buildApiUrl, channelHasGenerationCredential } from "@/stores/use-config-store";
 import { inferProtocolCapabilityFromModel, modelProtocolCapability, type ModelProtocolDefinition } from "@/lib/model-protocols";
 import { catalogEndpointCapability, changeModelProtocol, refreshModelCapabilities, type ChannelModelCatalogItem } from "@/lib/channel-model-catalog";
 
 export const MODEL_SERVICE_PRESETS = [
     { id: "compatible", name: "第三方模型服务", subtitle: "OpenAI 兼容 API · 中转服务", icon: "OpenAI", baseUrl: "", apiFormat: "openai" },
-    { id: "metaso", name: "秘塔", subtitle: "H3 图片 · 视频 · HappyWan · Seedance", icon: "", baseUrl: "https://metaso.cn/api/minimax", apiFormat: "openai" },
     { id: "openai", name: "OpenAI", subtitle: "文本 · 图片 · 视频", icon: "OpenAI", baseUrl: "https://api.openai.com/v1", apiFormat: "openai" },
     { id: "gemini", name: "Google Gemini", subtitle: "文本 · 图片 · Veo 视频", icon: "Gemini", baseUrl: "https://generativelanguage.googleapis.com", apiFormat: "gemini" },
-    { id: "ark", name: "火山方舟", subtitle: "文本 · 即梦图片 · Seedance 视频", icon: "Volcengine", baseUrl: "https://ark.cn-beijing.volces.com/api/v3", apiFormat: "openai" },
+    { id: "ark", name: "火山方舟", subtitle: "文本 · Seedream 图片 · Seedance 视频", icon: "Volcengine", baseUrl: "https://ark.cn-beijing.volces.com/api/v3", apiFormat: "openai" },
 ] as const;
-export type ModelServicePresetId = typeof MODEL_SERVICE_PRESETS[number]["id"];
+export type ModelServicePresetId = typeof MODEL_SERVICE_PRESETS[number]["id"] | "metaso";
+export type SelectableModelServicePresetId = typeof MODEL_SERVICE_PRESETS[number]["id"];
 
 export function servicePresetFor(channel: ModelChannel): ModelServicePresetId {
     try {
@@ -63,13 +63,13 @@ export function serviceModelProfile(channel: ModelChannel, item: ChannelModelCat
         }
     }
     const candidates: Record<ModelServicePresetId, Partial<Record<ModelCapability, string>>> = {
-        metaso: { video: "metaso-video", image: "metaso-h3-image" },
+        metaso: { video: "metaso-video" },
         compatible: { text: "chat-completion", image: "openai-image", audio: "openai-audio" },
-        openai: { text: "openai-response", image: "openai-image", video: "newapi" },
+        openai: { text: "openai-response", image: "openai-image", video: "openai-video" },
         gemini: { text: "gemini-generate-content", image: "gemini-image", video: "gemini-veo" },
         ark: { text: "chat-completion", image: "volcengine-ark-image", video: "volcengine-ark-video" },
     };
-    const endpoints: Record<string, string> = { "responses": "openai-response", "openai-responses": "openai-response", "chat.completions": "chat-completion", "chat-completions": "chat-completion", "images.generations": "openai-image", "image-generation": "openai-image", "audio.speech": "openai-audio", "openai-video": "newapi", "openai-videos": "newapi", "video-generations-json": "video-generations-json", "volcengine-ark-video": "volcengine-ark-video" };
+    const endpoints: Record<string, string> = { "responses": "openai-response", "openai-responses": "openai-response", "chat.completions": "chat-completion", "chat-completions": "chat-completion", "images.generations": "openai-image", "image-generation": "openai-image", "audio.speech": "openai-audio", "openai-video": "openai-video", "openai-videos": "openai-video", "video-generations-json": "video-generations-json", "volcengine-ark-video": "volcengine-ark-video" };
     const endpoint = item.supportedEndpointTypes?.map((value) => endpoints[value.trim().toLowerCase()]).find((id) => protocols.some((p) => p.value === id && p.capability === capability && p.enabled !== false));
     const inherited = protocols.find((p) => p.value === channel.interfaceType && p.capability === capability && p.enabled !== false)?.value;
     const matchingTemplate = template?.capability === capability ? template.value : undefined;
@@ -111,7 +111,7 @@ export function serviceConnectionError(channel: ModelChannel, options?: { protoc
         if (!["https:", "http:"].includes(url.protocol) || url.username || url.password || url.search || url.hash) return "请填写不含账号、查询参数或片段的 HTTP(S) 服务地址";
         if (/\/(chat\/completions|responses|images\/generations|models)\/?$/i.test(url.pathname)) return "请填写服务的基础地址，不要包含模型或生成接口路径";
     } catch { return "请填写完整的服务地址，例如 https://api.example.com/v1"; }
-    if (options?.requireCredential !== false && !channel.apiKey.trim() && !channel.hasApiKey && !channelAllowsEmptyAPIKey(channel, options?.protocols)) return "请填写 API Key";
+    if (options?.requireCredential !== false && !channelHasGenerationCredential(channel) && !channel.hasApiKey && !channelAllowsEmptyAPIKey(channel, options?.protocols)) return "请填写 API Key";
     return "";
 }
 

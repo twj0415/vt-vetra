@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/url"
 	"sort"
 	"strings"
 
 	"infinite-canvas/backend/internal/kernel"
+	"infinite-canvas/backend/internal/outbound"
 )
 
 type CatalogJSONError struct{ Cause error }
@@ -72,12 +74,16 @@ func NormalizeCatalogAPIFormat(apiFormat string) (string, error) {
 }
 
 func ValidateCatalogRequest(baseURL, apiKey, apiFormat string) (string, string, string, error) {
+	return validateCatalogRequest(baseURL, apiKey, apiFormat, false)
+}
+
+func validateCatalogRequest(baseURL, apiKey, apiFormat string, local bool) (string, string, string, error) {
 	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	apiKey = strings.TrimSpace(apiKey)
 	if baseURL == "" {
 		return "", "", "", kernel.BadAuthRequest("请填写 Base URL")
 	}
-	if apiKey == "" {
+	if apiKey == "" && !(local && strings.EqualFold(strings.TrimSpace(apiFormat), "openai")) {
 		return "", "", "", kernel.BadAuthRequest("请填写 API Key")
 	}
 	normalizedFormat, err := NormalizeCatalogAPIFormat(apiFormat)
@@ -88,7 +94,8 @@ func ValidateCatalogRequest(baseURL, apiKey, apiFormat string) (string, string, 
 }
 
 func LoadChannelModelCatalog(ctx context.Context, fetcher CatalogFetcher, baseURL, apiFormat, apiKey string, headers []ChannelHeader, extras CatalogExtraSource) ([]ChannelModelCatalogItem, error) {
-	baseURL, apiKey, apiFormat, err := ValidateCatalogRequest(baseURL, apiKey, apiFormat)
+	u, _ := url.Parse(strings.TrimSpace(baseURL))
+	baseURL, apiKey, apiFormat, err := validateCatalogRequest(baseURL, apiKey, apiFormat, outbound.ChannelRouteFor(ctx, u).Local())
 	if err != nil {
 		return nil, err
 	}

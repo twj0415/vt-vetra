@@ -17,7 +17,7 @@ import type { ImageSplitParams } from "@/lib/canvas/canvas-image-data";
 import type { ImagePresetToolId } from "@/lib/canvas/image-preset-tools";
 import { formatBytes, getDataUrlByteSize } from "@/lib/image-utils";
 import { GenerationFailureNotice } from "@/components/generation/generation-failure-notice";
-import { explainGenerationError } from "@/lib/generation-error";
+import { canvasNodeFailureExplanation } from "@/lib/canvas/canvas-node-failure";
 import { useCopyText } from "@/hooks/use-copy-text";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 import { CanvasNodeType, type CanvasNodeData, type CanvasNodeMetadata, type CanvasWorkspaceMode, type ViewportTransform } from "@/types/canvas";
@@ -856,13 +856,10 @@ export function CanvasNodeInfoModal({
                             </section>
                         ) : null}
 
-                        {node.metadata?.errorDetails ? (
+                        {node.metadata?.errorDetails || (node.metadata?.status === "error" && node.metadata.generationFailure) ? (
                             <section className="canvas-node-inspector-error">
                                 <GenerationFailureNotice
-                                    explanation={explainGenerationError(
-                                        { code: node.metadata.generationErrorCode || node.metadata.taskErrorCode, message: node.metadata.errorDetails },
-                                        { taskId: node.metadata.taskId, model: node.metadata.model, createdAt: node.metadata.taskCreatedAt, stage: node.metadata.taskStage },
-                                    )}
+                                    explanation={canvasNodeFailureExplanation(node)}
                                     context={{ taskId: node.metadata.taskId, model: node.metadata.model, createdAt: node.metadata.taskCreatedAt, stage: node.metadata.taskStage, providerRequestId: node.metadata.taskProviderRequestId, failureDiagnostics: node.metadata.taskFailureDiagnostics, errorSummary: node.metadata.generationErrorSummary, completedAt: node.metadata.taskCompletedAt, updatedAt: node.metadata.taskUpdatedAt }}
                                 />
                             </section>

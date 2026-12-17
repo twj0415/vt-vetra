@@ -4,6 +4,7 @@ import type { CSSProperties, MouseEvent, PointerEvent } from "react";
 
 import type { CanvasTheme } from "@/lib/canvas-theme";
 import { generationStateActionLabel, generationStateActionName, type GenerationStateAction, type GenerationStateView } from "@/lib/generation-state-view";
+import { canvasNodeDetailsSource } from "@/lib/canvas/canvas-node-failure-actions";
 import { resolveCanvasNodeStateAction } from "@/lib/canvas/canvas-node-state-action";
 import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
 import { navigateToSettings } from "@/lib/settings-navigation";
@@ -28,7 +29,7 @@ export function CanvasNodeStateCard({ node, theme, view, scale = 1, handlers }: 
     const { upload, openPromptPanel, retrieveProviderResult } = useCanvasNodeActions();
     const taskId = node.metadata?.taskId;
     const taskStatus = node.metadata?.taskStatus;
-    const openDetails = (taskId || node.metadata?.taskClientOperationId) && handlers.onOpenTaskDetails ? () => handlers.onOpenTaskDetails?.(node) : undefined;
+    const openDetails = canvasNodeDetailsSource(node) && handlers.onOpenTaskDetails ? () => handlers.onOpenTaskDetails?.(node) : undefined;
     const primary = resolveCanvasNodeStateAction(view.action, {
         retry: handlers.onRetry ? () => handlers.onRetry?.(node) : undefined,
         reload: handlers.onReloadResource ? () => handlers.onReloadResource?.(node) : undefined,

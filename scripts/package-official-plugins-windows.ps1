@@ -6,10 +6,20 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$sources = @(Get-ChildItem -LiteralPath $PluginRoot -Directory | Where-Object {
-    Test-Path -LiteralPath (Join-Path $_.FullName 'manifest.json') -PathType Leaf
-} | Sort-Object Name)
-if ($sources.Count -eq 0) { throw 'No official plugin manifests found.' }
+$roster = Get-Content -LiteralPath (Join-Path $PluginRoot 'desktop-protocols.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+$entries = @($roster.PSObject.Properties | Sort-Object Name)
+if ($entries.Count -ne 12 -or @($entries.Value | Sort-Object -Unique).Count -ne 12) {
+    throw 'The desktop payload requires 12 distinct model protocols.'
+}
+$sources = foreach ($entry in $entries) {
+    $source = Get-Item -LiteralPath (Join-Path $PluginRoot $entry.Name)
+    $manifest = Get-Content -LiteralPath (Join-Path $source.FullName 'manifest.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    $providers = @($manifest.contributes.providers)
+    if ($providers.Count -ne 1 -or $providers[0].id -cne $entry.Value -or $manifest.enabled -eq $false) {
+        throw "Package '$($entry.Name)' must provide only the enabled protocol '$($entry.Value)'."
+    }
+    $source
+}
 
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem

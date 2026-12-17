@@ -48,7 +48,7 @@ func (s *Service) completionInputJSON(task model.Task, resultJSON []byte) (strin
 		return "", err
 	}
 	config := map[string]json.RawMessage{}
-	for _, key := range []string{"channelId", "channelModelKey", "providerModelKey", "variantId", "apiFormat", "interfaceType", "baseUrl", "apiKey", "secretKey", "headers", "credentialRef", "model"} {
+	for _, key := range []string{"channelId", "localChannelId", "channelModelKey", "providerModelKey", "variantId", "apiFormat", "interfaceType", "baseUrl", "apiKey", "secretKey", "headers", "credentialRef", "model"} {
 		if value, ok := original[key]; ok {
 			config[key] = value
 		}

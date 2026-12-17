@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { ChevronRight, Copy, Download, Lock, Pencil, RefreshCw, ScanSearch, Star, Trash2 } from "lucide-react";
 
 import { useCanvasNodeActions } from "./canvas-node-action-context";
-import { canvasNodeFailureActions } from "@/lib/canvas/canvas-node-failure-actions";
+import { canvasNodeDetailsSource, canvasNodeFailureActions } from "@/lib/canvas/canvas-node-failure-actions";
 import type { GenerationStateView } from "@/lib/generation-state-view";
 
 import { canvasThemes } from "@/lib/canvas-theme";
@@ -668,7 +668,7 @@ export const CanvasNode = React.memo(function CanvasNode({
                             ) : null}
                             {data.metadata?.status === "error" && data.metadata.resourceReloadAvailable ? <BatchChildActionButton theme={theme} label="继续取回" icon={<Download className="size-3.5" />} onClick={() => onReloadResource?.(data)} /> : null}
                             {data.metadata?.status === "error" && canvasNodeFailureActions(data).canRetry ? <BatchChildActionButton theme={theme} label="重新生成" icon={<RefreshCw className="size-3.5" />} onClick={() => onRetry?.(data)} /> : null}
-                            {data.metadata?.status === "error" && data.metadata.taskId && onOpenTaskDetails ? <BatchChildActionButton theme={theme} label="详情" icon={<ScanSearch className="size-3.5" />} onClick={() => onOpenTaskDetails(data)} /> : null}
+                            {data.metadata?.status === "error" && canvasNodeDetailsSource(data) && onOpenTaskDetails ? <BatchChildActionButton theme={theme} label="详情" icon={<ScanSearch className="size-3.5" />} onClick={() => onOpenTaskDetails(data)} /> : null}
                             {data.metadata?.status === "error" ? <BatchChildActionButton theme={theme} label="删除" icon={<Trash2 className="size-3.5" />} danger onClick={() => deleteNode?.(data)} /> : null}
                         </div>
                     </div>

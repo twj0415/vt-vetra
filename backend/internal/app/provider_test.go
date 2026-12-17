@@ -24,28 +24,27 @@ import (
 const testReferenceImageDataURL = "data:image/png;base64,aGVsbG8="
 
 func TestNativeArkPluginPreservesInlineAssetsCountsAndAutomaticDuration(t *testing.T) {
-	for _, name := range []string{"volcengine-ark-video", "volcengine-ark-agent-plan-video"} {
-		input := canvasGenerationInput{Config: providerConfig{InterfaceType: name, Model: "doubao-seedance-2-5-260528", VideoSeconds: "-1"}, Prompt: "test"}
-		policy := providerMediaHydrationPolicyFor(context.Background(), input)
-		if policy.RequireURL {
-			t.Fatalf("%s requires public URL", name)
-		}
-		input.ReferenceAudios = []providerMedia{{URL: "data:audio/wav;base64,AAAA", DurationMs: 2000}, {URL: "asset://voice", DurationMs: 2000}}
-		body := officialVideoCreateBody(t, input)
-		if body["duration"] != float64(-1) {
-			t.Fatalf("duration = %#v", body["duration"])
-		}
-		content := body["content"].([]any)
-		if len(content) != 3 || content[1].(map[string]any)["audio_url"].(map[string]any)["url"] != input.ReferenceAudios[0].URL || content[2].(map[string]any)["audio_url"].(map[string]any)["url"] != "asset://voice" {
-			t.Fatalf("audio payload = %#v", content)
-		}
-		for i := 0; i < 10; i++ {
-			input.ReferenceImages = append(input.ReferenceImages, providerMedia{URL: "asset://image"})
-		}
-		body = officialVideoCreateBody(t, input)
-		if len(body["content"].([]any)) != 13 {
-			t.Fatal("plugin truncated references")
-		}
+	const name = "volcengine-ark-video"
+	input := canvasGenerationInput{Config: providerConfig{InterfaceType: name, Model: "doubao-seedance-2-5-260528", VideoSeconds: "-1"}, Prompt: "test"}
+	policy := providerMediaHydrationPolicyFor(context.Background(), input)
+	if policy.RequireURL {
+		t.Fatalf("%s requires public URL", name)
+	}
+	input.ReferenceAudios = []providerMedia{{URL: "data:audio/wav;base64,AAAA", DurationMs: 2000}, {URL: "asset://voice", DurationMs: 2000}}
+	body := officialVideoCreateBody(t, input)
+	if body["duration"] != float64(-1) {
+		t.Fatalf("duration = %#v", body["duration"])
+	}
+	content := body["content"].([]any)
+	if len(content) != 3 || content[1].(map[string]any)["audio_url"].(map[string]any)["url"] != input.ReferenceAudios[0].URL || content[2].(map[string]any)["audio_url"].(map[string]any)["url"] != "asset://voice" {
+		t.Fatalf("audio payload = %#v", content)
+	}
+	for i := 0; i < 10; i++ {
+		input.ReferenceImages = append(input.ReferenceImages, providerMedia{URL: "asset://image"})
+	}
+	body = officialVideoCreateBody(t, input)
+	if len(body["content"].([]any)) != 13 {
+		t.Fatal("plugin truncated references")
 	}
 }
 
@@ -186,83 +185,6 @@ func TestProtocolRequestURLCanResolveSameOriginRootPath(t *testing.T) {
 	}
 	if got != "https://apihub.agnes-ai.com/agnesapi?video_id=video-1&model_name=agnes-video-2.5" {
 		t.Fatalf("root path URL = %q", got)
-	}
-}
-
-func TestRunVideoTaskUsesDeclarativeAgnesJSONProtocol(t *testing.T) {
-	t.Setenv("CANVAS_ALLOW_PRIVATE_UPSTREAMS", "true")
-	center, err := newPluginRuntime(t.TempDir())
-	if err != nil {
-		t.Fatalf("newPluginRuntime() error = %v", err)
-	}
-	adapter, ok := center.registrySnapshot().Resolve("agnes-video")
-	if !ok {
-		t.Fatal("declarative Agnes adapter is missing")
-	}
-	if metadata := adapter.Metadata(); metadata.Version != "2.0.0" || metadata.Execution != "declarative" || !metadata.RequiresPublicMediaURLs {
-		t.Fatalf("Agnes runtime metadata = %#v", metadata)
-	}
-
-	paths := make([]string, 0, 3)
-	var server *httptest.Server
-	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		paths = append(paths, r.Method+" "+r.URL.RequestURI())
-		switch r.Method + " " + r.URL.Path {
-		case "POST /v1/videos":
-			if contentType := r.Header.Get("Content-Type"); !strings.HasPrefix(contentType, "application/json") {
-				t.Errorf("Content-Type = %q, want application/json", contentType)
-			}
-			var body map[string]any
-			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-				t.Errorf("decode create body: %v", err)
-			}
-			want := map[string]any{
-				"model": "agnes-video-2.5", "prompt": "make it move", "mode": "keyframe",
-				"seconds": "5", "size": "720P", "aspect_ratio": "16:9", "n": float64(1),
-				"first_frame": server.URL + "/reference.png",
-			}
-			if !reflect.DeepEqual(body, want) {
-				t.Errorf("create body = %#v, want %#v", body, want)
-			}
-			for _, legacy := range []string{"input_reference", "input_reference[]", "preset", "resolution_name"} {
-				if _, exists := body[legacy]; exists {
-					t.Errorf("create body contains legacy field %q: %#v", legacy, body)
-				}
-			}
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"video_id":"video-1","status":"queued"}`))
-		case "GET /agnesapi":
-			if r.URL.Query().Get("video_id") != "video-1" || r.URL.Query().Get("model_name") != "agnes-video-2.5" {
-				t.Errorf("poll query = %q", r.URL.RawQuery)
-			}
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"video_id":"video-1","status":"completed","metadata":{"url":"` + server.URL + `/video.mp4"}}`))
-		case "GET /video.mp4":
-			w.Header().Set("Content-Type", "video/mp4")
-			_, _ = w.Write([]byte("video"))
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer server.Close()
-
-	ctx := withProtocolRegistry(context.Background(), center.registrySnapshot())
-	result, err := runVideoTaskForTest(ctx, canvasGenerationInput{
-		Mode:            "video",
-		Prompt:          "make it move",
-		Config:          providerConfig{BaseURL: server.URL + "/v1", APIKey: "test-key", InterfaceType: "agnes-video", Model: "agnes-video-2.5", VideoSeconds: "5", Size: "16:9", VQuality: "720P"},
-		ReferenceImages: []providerMedia{{URL: server.URL + "/reference.png"}},
-	})
-	if err != nil {
-		t.Fatalf("runVideoTask() error = %v", err)
-	}
-	video, ok := result["video"].(map[string]interface{})
-	if !ok || video["dataUrl"] != "data:video/mp4;base64,dmlkZW8=" {
-		t.Fatalf("video = %#v", result["video"])
-	}
-	wantPaths := "POST /v1/videos,GET /agnesapi?model_name=agnes-video-2.5&video_id=video-1,GET /video.mp4"
-	if got := strings.Join(paths, ","); got != wantPaths {
-		t.Fatalf("paths = %q, want %q", got, wantPaths)
 	}
 }
 
@@ -2137,167 +2059,6 @@ func TestRunVideoTaskUsesJSONForGrokVideo(t *testing.T) {
 	}
 }
 
-func TestRunVideoTaskUsesXAIVideoGenerationEndpoint(t *testing.T) {
-	t.Setenv("CANVAS_ALLOW_PRIVATE_UPSTREAMS", "true")
-	paths := make([]string, 0, 3)
-	var server *httptest.Server
-	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		paths = append(paths, r.Method+" "+r.URL.Path)
-		switch r.Method + " " + r.URL.Path {
-		case "POST /v1/videos/generations":
-			if contentType := r.Header.Get("Content-Type"); !strings.HasPrefix(contentType, "application/json") {
-				t.Errorf("Content-Type = %q, want application/json", contentType)
-			}
-			var body map[string]interface{}
-			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-				t.Fatalf("decode request: %v", err)
-			}
-			if body["model"] != "grok-imagine-video-1.5" || body["prompt"] != "make it move" {
-				t.Errorf("request body = %#v", body)
-			}
-			if body["duration"] != float64(10) || body["aspect_ratio"] != "1:1" || body["resolution"] != "720p" {
-				t.Errorf("xAI settings = %#v", body)
-			}
-			for _, legacyField := range []string{"seconds", "size", "images"} {
-				if _, exists := body[legacyField]; exists {
-					t.Errorf("request body includes legacy field %q: %#v", legacyField, body)
-				}
-			}
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"request_id":"video-1"}`))
-		case "GET /v1/videos/video-1":
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"status":"done","url":"` + server.URL + `/files/video.mp4"}`))
-		case "GET /files/video.mp4":
-			if authorization := r.Header.Get("Authorization"); authorization != "Bearer test-key" {
-				t.Errorf("file Authorization = %q, want Bearer test-key", authorization)
-			}
-			w.Header().Set("Content-Type", "video/mp4")
-			_, _ = w.Write([]byte("video"))
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer server.Close()
-
-	result, err := runVideoTaskForTest(context.Background(), canvasGenerationInput{
-		Prompt: "make it move",
-		Config: providerConfig{
-			BaseURL:       server.URL + "/v1",
-			APIKey:        "test-key",
-			Model:         "grok-imagine-video-1.5",
-			InterfaceType: "xai-video",
-			VideoSeconds:  "10",
-			Size:          "1:1",
-			VQuality:      "720p",
-		},
-	})
-	if err != nil {
-		t.Fatalf("runVideoTask() error = %v", err)
-	}
-	video, ok := result["video"].(map[string]interface{})
-	if !ok || video["dataUrl"] != "data:video/mp4;base64,dmlkZW8=" {
-		t.Fatalf("video = %#v", result["video"])
-	}
-	want := "POST /v1/videos/generations,GET /v1/videos/video-1,GET /files/video.mp4"
-	if got := strings.Join(paths, ","); got != want {
-		t.Fatalf("paths = %q, want %q", got, want)
-	}
-}
-
-func TestRunVideoTaskXAIVideoRejectsUnreachableResultURL(t *testing.T) {
-	t.Setenv("CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS", "127.0.0.1")
-	var server *httptest.Server
-	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.Method + " " + r.URL.Path {
-		case "POST /v1/videos/generations":
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"request_id":"video-loopback"}`))
-		case "GET /v1/videos/video-loopback":
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"status":"done","url":"http://127.0.0.2:1/unreachable.mp4"}`))
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer server.Close()
-
-	_, err := runVideoTaskForTest(context.Background(), canvasGenerationInput{
-		Prompt: "make it move",
-		Config: providerConfig{
-			BaseURL:       server.URL + "/v1",
-			APIKey:        "test-key",
-			Model:         "grok-imagine-video",
-			InterfaceType: "xai-video",
-		},
-	})
-	if err == nil {
-		t.Fatal("runVideoTask() error = nil, want unreachable result URL to fail")
-	}
-}
-
-func TestXAIVideoPluginMapsUnmarkedImagesToStartFrame(t *testing.T) {
-	body := officialVideoCreateBody(t, canvasGenerationInput{
-		Mode:   "video",
-		Prompt: "make it move",
-		Config: providerConfig{
-			Model:         "grok-imagine-video-1.5",
-			InterfaceType: "xai-video",
-			VideoSeconds:  "20",
-			Size:          "9:16",
-			VQuality:      "1080p",
-		},
-		ReferenceImages: []providerMedia{
-			{ID: "image-1", DataURL: testReferenceImageDataURL},
-			{ID: "image-2", DataURL: testReferenceImageDataURL},
-		},
-		Metadata: map[string]interface{}{"videoEditOperation": "image_to_video"},
-	})
-	if body["duration"] != float64(20) || body["aspect_ratio"] != "9:16" || body["resolution"] != "1080p" {
-		t.Fatalf("xAI settings = %#v", body)
-	}
-	image, _ := body["image"].(map[string]any)
-	if image["url"] != testReferenceImageDataURL {
-		t.Fatalf("image = %#v", body["image"])
-	}
-}
-
-func TestXAIVideoPluginKeepsStartFrameAsImage(t *testing.T) {
-	body := officialVideoCreateBody(t, canvasGenerationInput{
-		Mode:   "video",
-		Config: providerConfig{Model: "grok-imagine-video-1.5", InterfaceType: "xai-video"},
-		ReferenceImages: []providerMedia{
-			{ID: "image-1", DataURL: testReferenceImageDataURL},
-		},
-		Metadata: map[string]interface{}{"videoEditOperation": "image_to_video", "videoStartFrameNodeId": "image-1"},
-	})
-	image, _ := body["image"].(map[string]any)
-	if image["url"] != testReferenceImageDataURL {
-		t.Fatalf("image = %#v", body["image"])
-	}
-	if _, exists := body["reference_images"]; exists {
-		t.Fatalf("reference_images = %#v", body["reference_images"])
-	}
-}
-
-func TestXAIVideoPluginUsesReferenceImagesForReferenceOperation(t *testing.T) {
-	body := officialVideoCreateBody(t, canvasGenerationInput{
-		Mode:   "video",
-		Config: providerConfig{Model: "grok-imagine-video-1.5", InterfaceType: "xai-video"},
-		ReferenceImages: []providerMedia{
-			{ID: "character", DataURL: testReferenceImageDataURL},
-		},
-		Metadata: map[string]interface{}{"videoEditOperation": "reference_to_video", "videoStartFrameNodeId": "character"},
-	})
-	if body["image"] != nil {
-		t.Fatalf("image = %#v", body["image"])
-	}
-	refs, _ := body["reference_images"].([]any)
-	if len(refs) != 1 {
-		t.Fatalf("reference_images = %#v", body["reference_images"])
-	}
-}
-
 func TestNewAPIVideoPromptKeepsTextOnlyPromptUnchanged(t *testing.T) {
 	input := canvasGenerationInput{
 		Prompt: "make it move",
@@ -2488,42 +2249,6 @@ func TestVolcengineArkVideoProtocolUsesContentTaskAndDownloadsResult(t *testing.
 	}
 }
 
-func TestNewAPIChannel1VideoBodyMapsFramesAndReferences(t *testing.T) {
-	t.Setenv("CANVAS_ALLOW_PRIVATE_UPSTREAMS", "true")
-	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
-	defer server.Close()
-
-	body := officialVideoCreateBody(t, canvasGenerationInput{
-		Mode:   "video",
-		Prompt: "make it move",
-		Config: providerConfig{Model: "seedance-2.0", InterfaceType: "newapi-channel-1", Size: "9:16", VQuality: "1080P", VideoSeconds: "15", VideoWatermark: "true"},
-		ReferenceImages: []providerMedia{
-			{ID: "first", URL: server.URL + "/first.png"},
-			{ID: "last", URL: server.URL + "/last.png"},
-			{ID: "character", URL: server.URL + "/character.png"},
-		},
-		ReferenceVideos: []providerMedia{{ID: "video", URL: server.URL + "/reference.mp4"}},
-		ReferenceAudios: []providerMedia{{ID: "voice", URL: server.URL + "/voice.mp3"}},
-		Metadata:        map[string]interface{}{"videoStartFrameNodeId": "first", "videoEndFrameNodeId": "last"},
-	})
-	input := body["input"].(map[string]any)
-	media, _ := input["media"].([]any)
-	wantTypes := []string{"first_frame", "last_frame", "reference_image", "reference_video", "reference_audio"}
-	if len(media) != len(wantTypes) {
-		t.Fatalf("media = %#v", media)
-	}
-	for index, want := range wantTypes {
-		item, _ := media[index].(map[string]any)
-		if item["type"] != want {
-			t.Fatalf("media[%d].type = %q, want %q", index, item["type"], want)
-		}
-	}
-	parameters := body["parameters"].(map[string]any)
-	if parameters["resolution"] != "1080P" || parameters["ratio"] != "9:16" || parameters["duration"] != float64(15) || parameters["watermark"] != true {
-		t.Fatalf("parameters = %#v", parameters)
-	}
-}
-
 func TestProtocolRequestPreservesVideoImageIDsAndRoles(t *testing.T) {
 	request := protocolRequestFromInput(canvasGenerationInput{
 		Mode: "video",
@@ -2661,155 +2386,16 @@ func TestVolcengineArkDeclarativeRequestUsesResolutionSuffix(t *testing.T) {
 	}
 }
 
-func TestNewAPIChannel1VideoPluginKeepsInlineDataURL(t *testing.T) {
-	body := officialVideoCreateBody(t, canvasGenerationInput{
-		Mode:            "video",
-		Prompt:          "make it move",
-		Config:          providerConfig{Model: "seedance-2.0", InterfaceType: "newapi-channel-1"},
-		ReferenceImages: []providerMedia{{ID: "image", DataURL: testReferenceImageDataURL}},
-	})
-	input := body["input"].(map[string]any)
-	media, _ := input["media"].([]any)
-	if len(media) != 1 {
-		t.Fatalf("media = %#v", media)
-	}
-	item, _ := media[0].(map[string]any)
-	if item["url"] != testReferenceImageDataURL {
-		t.Fatalf("media[0] = %#v", item)
-	}
-}
-
-func TestRunNewAPIChannel1VideoTaskDownloadsSucceededObject(t *testing.T) {
-	t.Setenv("CANVAS_ALLOW_PRIVATE_UPSTREAMS", "true")
-	paths := make([]string, 0, 3)
-	var server *httptest.Server
-	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		paths = append(paths, r.Method+" "+r.URL.Path)
-		switch r.Method + " " + r.URL.Path {
-		case "POST /v1/videos":
-			if contentType := r.Header.Get("Content-Type"); !strings.HasPrefix(contentType, "application/json") {
-				t.Errorf("Content-Type = %q", contentType)
-			}
-			var body map[string]interface{}
-			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-				t.Fatalf("decode request: %v", err)
-			}
-			if body["model"] != "seedance-2.0" {
-				t.Errorf("body = %#v", body)
-			}
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"id":"channel-1-task","task_id":"channel-1-task","status":"RUNNING"}`))
-		case "GET /v1/videos/channel-1-task":
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"id":"channel-1-task","status":"SUCCEEDED","url":"` + server.URL + `/video.mp4"}`))
-		case "GET /video.mp4":
-			w.Header().Set("Content-Type", "video/mp4")
-			_, _ = w.Write([]byte("video"))
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer server.Close()
-
-	result, err := runVideoTaskForTest(context.Background(), canvasGenerationInput{
-		Prompt: "make it move",
-		Config: providerConfig{BaseURL: server.URL + "/v1", APIKey: "test-key", Model: "seedance-2.0", InterfaceType: "newapi-channel-1"},
-	})
-	if err != nil {
-		t.Fatalf("runVideoTask() error = %v", err)
-	}
-	video := result["video"].(map[string]interface{})
-	if video["dataUrl"] != "data:video/mp4;base64,dmlkZW8=" {
-		t.Fatalf("video = %#v", video)
-	}
-	want := "POST /v1/videos,GET /v1/videos/channel-1-task,GET /video.mp4"
-	if got := strings.Join(paths, ","); got != want {
-		t.Fatalf("paths = %q, want %q", got, want)
-	}
-}
-
-func TestRunNewAPIChannel2VideoTaskDownloadsTemporaryResult(t *testing.T) {
-	t.Setenv("CANVAS_ALLOW_PRIVATE_UPSTREAMS", "true")
-	paths := make([]string, 0, 3)
-	var server *httptest.Server
-	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		paths = append(paths, r.Method+" "+r.URL.Path)
-		switch r.Method + " " + r.URL.Path {
-		case "POST /v1/video/generations":
-			if auth := r.Header.Get("Authorization"); auth != "Bearer test-key" {
-				t.Errorf("Authorization = %q", auth)
-			}
-			var body map[string]interface{}
-			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-				t.Fatalf("decode request: %v", err)
-			}
-			if body["model"] != "grok-image-video" || body["seconds"] != "15" || body["aspect_ratio"] != "9:16" || body["resolution"] != "720p" {
-				t.Errorf("body = %#v", body)
-			}
-			images, ok := body["image_urls"].([]interface{})
-			if !ok || len(images) != 2 || images[0] != testReferenceImageDataURL {
-				t.Errorf("image_urls = %#v", body["image_urls"])
-			}
-			videos, _ := body["video_urls"].([]interface{})
-			audios, _ := body["audio_urls"].([]interface{})
-			if len(videos) != 1 || len(audios) != 1 || body["generate_audio"] != true {
-				t.Errorf("multi-reference body = %#v", body)
-			}
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"task_id":"grok-task","status":"queued"}`))
-		case "GET /v1/video/generations/grok-task":
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"code":"success","data":{"task_id":"grok-task","status":"SUCCESS","result_url":"` + server.URL + `/video.mp4"}}`))
-		case "GET /video.mp4":
-			if authorization := r.Header.Get("Authorization"); authorization != "Bearer test-key" {
-				t.Errorf("file Authorization = %q, want Bearer test-key", authorization)
-			}
-			w.Header().Set("Content-Type", "video/mp4")
-			_, _ = w.Write([]byte("video"))
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer server.Close()
-
-	profile := DefaultModelCapabilityConfigForModel("newapi-channel-2", "grok-image-video").Video
-	profile.Resolutions = []string{"720p"}
-	profile.DefaultResolution = "720p"
-	result, err := runVideoTaskForTest(context.Background(), canvasGenerationInput{
-		Prompt: "make it move",
-		Config: providerConfig{BaseURL: server.URL, APIKey: "test-key", Model: "grok-image-video", InterfaceType: "newapi-channel-2", VideoSeconds: "15", Size: "9:16", VQuality: "720", VideoGenerateAudio: "true"},
-		ReferenceImages: []providerMedia{
-			{ID: "image-1", DataURL: testReferenceImageDataURL},
-			{ID: "image-2", DataURL: testReferenceImageDataURL},
-		},
-		ReferenceVideos: []providerMedia{{ID: "video-1", URL: server.URL + "/reference.mp4"}},
-		ReferenceAudios: []providerMedia{{ID: "audio-1", URL: server.URL + "/reference.mp3"}},
-		Metadata:        map[string]interface{}{"videoEditOperation": "image_to_video"},
-		VideoCapability: profile,
-	})
-	if err != nil {
-		t.Fatalf("runVideoTask() error = %v", err)
-	}
-	video := result["video"].(map[string]interface{})
-	if video["dataUrl"] != "data:video/mp4;base64,dmlkZW8=" {
-		t.Fatalf("video = %#v", video)
-	}
-	want := "POST /v1/video/generations,GET /v1/video/generations/grok-task,GET /video.mp4"
-	if got := strings.Join(paths, ","); got != want {
-		t.Fatalf("paths = %q, want %q", got, want)
-	}
-}
-
-func TestRunNewAPIChannel2VideoTaskResumesOriginalProviderTaskWithoutAnotherPost(t *testing.T) {
+func TestRunOpenAIVideoTaskResumesOriginalProviderTaskWithoutAnotherPost(t *testing.T) {
 	t.Setenv("CANVAS_ALLOW_PRIVATE_UPSTREAMS", "true")
 	paths := make([]string, 0, 2)
 	var server *httptest.Server
 	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		paths = append(paths, r.Method+" "+r.URL.Path)
 		switch r.Method + " " + r.URL.Path {
-		case "GET /v1/video/generations/existing-provider-task":
+		case "GET /v1/videos/existing-provider-task":
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"code":"success","data":{"task_id":"existing-provider-task","status":"SUCCESS","result_url":"` + server.URL + `/video.mp4"}}`))
+			_, _ = w.Write([]byte(`{"id":"existing-provider-task","status":"completed","video_url":"` + server.URL + `/video.mp4"}`))
 		case "GET /video.mp4":
 			w.Header().Set("Content-Type", "video/mp4")
 			_, _ = w.Write([]byte("video"))
@@ -2821,7 +2407,7 @@ func TestRunNewAPIChannel2VideoTaskResumesOriginalProviderTaskWithoutAnotherPost
 
 	input := canvasGenerationInput{
 		Mode:   "video",
-		Config: providerConfig{BaseURL: server.URL, APIKey: "test-key", Model: "video-model", InterfaceType: string(model.ChannelInterfaceNewAPIChannel2)},
+		Config: providerConfig{BaseURL: server.URL, APIKey: "test-key", Model: "video-model", InterfaceType: string(model.ChannelInterfaceOpenAIVideo)},
 	}
 	inputJSON, err := json.Marshal(input)
 	if err != nil {
@@ -2837,26 +2423,26 @@ func TestRunNewAPIChannel2VideoTaskResumesOriginalProviderTaskWithoutAnotherPost
 	if result["video"] == nil {
 		t.Fatalf("result = %#v", result)
 	}
-	want := "GET /v1/video/generations/existing-provider-task,GET /video.mp4"
+	want := "GET /v1/videos/existing-provider-task,GET /video.mp4"
 	if got := strings.Join(paths, ","); got != want {
 		t.Fatalf("paths = %q, want %q", got, want)
 	}
 }
 
-func TestRunNewAPIChannel2VideoTaskReturnsTypedDeadlineWhenPollingWindowEnds(t *testing.T) {
+func TestRunOpenAIVideoTaskReturnsTypedDeadlineWhenPollingWindowEnds(t *testing.T) {
 	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
 	defer cancel()
 	ctx = withProviderAnalytics(ctx, nil, model.Task{ID: "task-1", Type: "canvas_video", ProviderRequestID: "existing-provider-task"})
 	_, err := runVideoTaskForTest(ctx, canvasGenerationInput{
 		Mode:   "video",
-		Config: providerConfig{InterfaceType: string(model.ChannelInterfaceNewAPIChannel2), Model: "video-model", BaseURL: "https://example.com", APIKey: "key"},
+		Config: providerConfig{InterfaceType: string(model.ChannelInterfaceOpenAIVideo), Model: "video-model", BaseURL: "https://example.com", APIKey: "key"},
 	})
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("runVideoTask() error = %v, want context deadline exceeded", err)
 	}
 }
 
-func TestProcessResumedSeedanceVideoDoesNotRevalidateDeletedReferences(t *testing.T) {
+func TestProcessResumedVideoDoesNotRevalidateDeletedReferences(t *testing.T) {
 	t.Setenv("CANVAS_ALLOW_PRIVATE_UPSTREAMS", "true")
 	var methods []string
 	var server *httptest.Server
@@ -2871,10 +2457,10 @@ func TestProcessResumedSeedanceVideoDoesNotRevalidateDeletedReferences(t *testin
 		if !strings.Contains(r.URL.Path, "existing-provider-task") {
 			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
 		}
-		_, _ = w.Write([]byte(`{"code":"success","data":{"task_id":"existing-provider-task","status":"SUCCESS","result_url":"` + server.URL + `/video.mp4"}}`))
+		_, _ = w.Write([]byte(`{"id":"existing-provider-task","status":"completed","video_url":"` + server.URL + `/video.mp4"}`))
 	}))
 	defer server.Close()
-	input := canvasGenerationInput{Mode: "video", Prompt: "test", Config: providerConfig{BaseURL: server.URL, APIKey: "key", Model: "seedance-2.5", InterfaceType: "newapi-channel-2"}, ReferenceAudios: []providerMedia{{StorageKey: "resource:deleted-voice"}}}
+	input := canvasGenerationInput{Mode: "video", Prompt: "test", Config: providerConfig{BaseURL: server.URL, APIKey: "key", Model: "sora-2", InterfaceType: "openai-video"}, ReferenceAudios: []providerMedia{{StorageKey: "resource:deleted-voice"}}}
 	raw, _ := json.Marshal(input)
 	service, task := workflowPaidTaskFixture(t)
 	task.ProviderRequestID = "existing-provider-task"
@@ -2930,51 +2516,20 @@ func TestRunGeminiVeoVideoTaskUsesLongRunningOperation(t *testing.T) {
 	}
 }
 
-func TestNewAPIChannel2PluginSendsDeclaredResolution(t *testing.T) {
-	profile := DefaultModelCapabilityConfigForModel("newapi-channel-2", "declared-video").Video
-	profile.Resolutions = []string{"1440p"}
-	profile.DefaultResolution = ""
-	body := officialVideoCreateBody(t, canvasGenerationInput{
-		Mode:            "video",
-		Config:          providerConfig{Model: "declared-video", InterfaceType: "newapi-channel-2", VideoSeconds: "6", Size: "16:9", VQuality: "2K"},
-		VideoCapability: profile,
-	})
-	if body["resolution"] != "1440p" {
-		t.Fatalf("resolution = %#v, want 1440p", body["resolution"])
-	}
-}
-
-func TestNewAPIChannel2PluginSendsAllReferenceImages(t *testing.T) {
-	body := officialVideoCreateBody(t, canvasGenerationInput{
-		Mode:   "video",
-		Config: providerConfig{Model: "Seedance 2 Mini", InterfaceType: "newapi-channel-2", VideoSeconds: "10"},
-		ReferenceImages: []providerMedia{
-			{ID: "character", DataURL: "data:image/png;base64,Y2hhcmFjdGVy"},
-			{ID: "last-frame", DataURL: "data:image/png;base64,bGFzdA=="},
-			{ID: "first-frame", DataURL: "data:image/png;base64,Zmlyc3Q="},
-		},
-		Metadata: map[string]interface{}{"videoStartFrameNodeId": "first-frame", "videoEndFrameNodeId": "last-frame", "videoEditOperation": "image_to_video"},
-	})
-	images, _ := body["image_urls"].([]any)
-	if len(images) != 3 {
-		t.Fatalf("image_urls = %#v", images)
-	}
-}
-
 func TestValidateGenerationInterfaceRejectsMismatchedType(t *testing.T) {
 	if err := validateGenerationInterface("video", "chat-completion"); err == nil {
 		t.Fatal("validateGenerationInterface() error = nil")
 	}
-	if err := validateGenerationInterface("video", "newapi-channel-1"); err != nil {
+	if err := validateGenerationInterface("video", "openai-video"); err != nil {
 		t.Fatalf("validateGenerationInterface() error = %v", err)
 	}
-	if err := validateGenerationInterface("video", "newapi-channel-2"); err != nil {
+	if err := validateGenerationInterface("video", "volcengine-ark-video"); err != nil {
 		t.Fatalf("validateGenerationInterface() error = %v", err)
 	}
-	if err := validateGenerationInterface("video", "xai-video"); err != nil {
+	if err := validateGenerationInterface("video", "metaso-video"); err != nil {
 		t.Fatalf("validateGenerationInterface() error = %v", err)
 	}
-	if err := validateGenerationInterface("image", "grok-image"); err != nil {
+	if err := validateGenerationInterface("image", "agnes-image"); err != nil {
 		t.Fatalf("validateGenerationInterface() error = %v", err)
 	}
 }
@@ -3083,84 +2638,7 @@ func TestEquivalentStyleProfileJSONIgnoresObjectKeyOrder(t *testing.T) {
 	}
 }
 
-func TestRunNovitaVideoTaskDownloadsSucceededVideo(t *testing.T) {
-	t.Setenv("CANVAS_ALLOW_PRIVATE_UPSTREAMS", "true")
-	paths := make([]string, 0, 3)
-	var server *httptest.Server
-	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		paths = append(paths, r.Method+" "+r.URL.String())
-		switch r.Method + " " + r.URL.Path {
-		case "POST /v3/video/create":
-			if auth := r.Header.Get("Authorization"); auth != "Bearer test-key" {
-				t.Errorf("Authorization = %q", auth)
-			}
-			var body map[string]interface{}
-			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-				t.Fatalf("decode request: %v", err)
-			}
-			if body["model_name"] != "kling2.5_turbo_pro_t2v" || body["prompt"] != "make it move" || body["duration"] != float64(5) || body["aspect_ratio"] != "16:9" {
-				t.Errorf("body = %#v", body)
-			}
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"task_id":"novita-task-1"}`))
-		case "GET /v3/async/task-result":
-			if r.URL.Query().Get("task_id") != "novita-task-1" {
-				t.Errorf("task_id = %q", r.URL.Query().Get("task_id"))
-			}
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"status":"TASK_STATUS_SUCCEED","video_url":"` + server.URL + `/video.mp4"}`))
-		case "GET /video.mp4":
-			w.Header().Set("Content-Type", "video/mp4")
-			_, _ = w.Write([]byte("video"))
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer server.Close()
-
-	result, err := runVideoTaskForTest(context.Background(), canvasGenerationInput{
-		Prompt: "make it move",
-		Config: providerConfig{BaseURL: server.URL, APIKey: "test-key", Model: "kling2.5_turbo_pro_t2v", InterfaceType: "novita-video", VideoSeconds: "5", Size: "16:9"},
-	})
-	if err != nil {
-		t.Fatalf("runVideoTask() error = %v", err)
-	}
-	video := result["video"].(map[string]interface{})
-	if video["dataUrl"] != "data:video/mp4;base64,dmlkZW8=" {
-		t.Fatalf("video = %#v", video)
-	}
-	want := "POST /v3/video/create,GET /v3/async/task-result?task_id=novita-task-1,GET /video.mp4"
-	if got := strings.Join(paths, ","); got != want {
-		t.Fatalf("paths = %q, want %q", got, want)
-	}
-}
-
-func TestRunNovitaVideoTaskReturnsFailureReason(t *testing.T) {
-	t.Setenv("CANVAS_ALLOW_PRIVATE_UPSTREAMS", "true")
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.Method + " " + r.URL.Path {
-		case "POST /v3/video/create":
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"task_id":"novita-task-2"}`))
-		case "GET /v3/async/task-result":
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"status":"failed","fail_reason":"content violates policy"}`))
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer server.Close()
-
-	_, err := runVideoTaskForTest(context.Background(), canvasGenerationInput{
-		Prompt: "make it move",
-		Config: providerConfig{BaseURL: server.URL, APIKey: "test-key", Model: "kling2.5_turbo_pro_t2v", InterfaceType: "novita-video"},
-	})
-	if err == nil || !strings.Contains(err.Error(), "content violates policy") {
-		t.Fatalf("runVideoTask() error = %v, want reason in message", err)
-	}
-}
-
-func TestRunMiniMaxVideoTaskCreatesPollsAndDownloads(t *testing.T) {
+func TestRunMetasoVideoTaskCreatesPollsAndDownloads(t *testing.T) {
 	t.Setenv("CANVAS_ALLOW_PRIVATE_UPSTREAMS", "true")
 	paths := make([]string, 0, 3)
 	var server *httptest.Server
@@ -3200,7 +2678,7 @@ func TestRunMiniMaxVideoTaskCreatesPollsAndDownloads(t *testing.T) {
 	result, err := runVideoTaskForTest(context.Background(), canvasGenerationInput{
 		Mode:   "video",
 		Prompt: "make it move",
-		Config: providerConfig{BaseURL: server.URL, APIKey: "test-key", Model: "MiniMax-H3", InterfaceType: "minimax-video", VideoSeconds: "5", VQuality: "768P", Size: "16:9"},
+		Config: providerConfig{BaseURL: server.URL, APIKey: "test-key", Model: "MiniMax-H3", InterfaceType: "metaso-video", VideoSeconds: "5", VQuality: "768P", Size: "16:9"},
 	})
 	if err != nil {
 		t.Fatalf("runVideoTask() error = %v", err)
@@ -3214,7 +2692,7 @@ func TestRunMiniMaxVideoTaskCreatesPollsAndDownloads(t *testing.T) {
 	}
 }
 
-func TestRunMiniMaxVideoTaskSendsOfficial2KResolution(t *testing.T) {
+func TestRunMetasoVideoTaskSendsOfficial2KResolution(t *testing.T) {
 	t.Setenv("CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS", "127.0.0.1")
 	requested := false
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -3235,7 +2713,7 @@ func TestRunMiniMaxVideoTaskSendsOfficial2KResolution(t *testing.T) {
 	defer server.Close()
 	_, err := runVideoTaskForTest(context.Background(), canvasGenerationInput{
 		Mode: "video", Prompt: "make it move",
-		Config: providerConfig{BaseURL: server.URL, APIKey: "test-key", Model: "MiniMax-H3", InterfaceType: "minimax-video", VideoSeconds: "6", VQuality: "2K"},
+		Config: providerConfig{BaseURL: server.URL, APIKey: "test-key", Model: "MiniMax-H3", InterfaceType: "metaso-video", VideoSeconds: "6", VQuality: "2K"},
 	})
 	var unknown providerSubmissionUnknownError
 	if !requested || !errors.As(err, &unknown) {
@@ -3243,7 +2721,7 @@ func TestRunMiniMaxVideoTaskSendsOfficial2KResolution(t *testing.T) {
 	}
 }
 
-func TestRunMiniMaxVideoTaskUsesExplicitReferenceRoles(t *testing.T) {
+func TestRunMetasoVideoTaskUsesExplicitReferenceRoles(t *testing.T) {
 	t.Setenv("CANVAS_ALLOW_PRIVATE_UPSTREAMS", "true")
 	var server *httptest.Server
 	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -3282,9 +2760,9 @@ func TestRunMiniMaxVideoTaskUsesExplicitReferenceRoles(t *testing.T) {
 	_, err := runVideoTaskForTest(context.Background(), canvasGenerationInput{
 		Mode:            "video",
 		Prompt:          "保持角色一致",
-		Config:          providerConfig{BaseURL: server.URL, APIKey: "test-key", Model: "MiniMax-H3", InterfaceType: "minimax-video", VideoSeconds: "6", VQuality: "768P", Size: "16:9"},
+		Config:          providerConfig{BaseURL: server.URL, APIKey: "test-key", Model: "MiniMax-H3", InterfaceType: "metaso-video", VideoSeconds: "6", VQuality: "768P", Size: "16:9"},
 		ReferenceImages: []providerMedia{{ID: "character-1", URL: server.URL + "/character.png"}},
-		ReferenceAudios: []providerMedia{{ID: "voice-1", URL: server.URL + "/voice.mp3"}},
+		ReferenceAudios: []providerMedia{{ID: "voice-1", URL: server.URL + "/voice.mp3", DurationMs: 3000}},
 		Metadata:        map[string]interface{}{"videoEditOperation": "reference_to_video"},
 	})
 	if err != nil {
@@ -3292,7 +2770,7 @@ func TestRunMiniMaxVideoTaskUsesExplicitReferenceRoles(t *testing.T) {
 	}
 }
 
-func TestRunMiniMaxVideoTaskReturnsFailureReason(t *testing.T) {
+func TestRunMetasoVideoTaskReturnsFailureReason(t *testing.T) {
 	t.Setenv("CANVAS_ALLOW_PRIVATE_UPSTREAMS", "true")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method + " " + r.URL.Path {
@@ -3311,7 +2789,7 @@ func TestRunMiniMaxVideoTaskReturnsFailureReason(t *testing.T) {
 	_, err := runVideoTaskForTest(context.Background(), canvasGenerationInput{
 		Mode:   "video",
 		Prompt: "make it move",
-		Config: providerConfig{BaseURL: server.URL, APIKey: "test-key", Model: "MiniMax-H3", InterfaceType: "minimax-video", VideoSeconds: "6"},
+		Config: providerConfig{BaseURL: server.URL, APIKey: "test-key", Model: "MiniMax-H3", InterfaceType: "metaso-video", VideoSeconds: "6"},
 	})
 	if err == nil || !strings.Contains(err.Error(), "content violates policy") {
 		t.Fatalf("runVideoTask() error = %v", err)

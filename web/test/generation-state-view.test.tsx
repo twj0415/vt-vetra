@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { generationBatchState, generationFailureState, generationRunningState, generationStateFromTask } from "../src/lib/generation-state-view";
 import { explainGenerationError } from "../src/lib/generation-error";
 import { canvasBatchStateView, canvasNodeStateView } from "../src/lib/canvas/canvas-node-state-view";
-import { canvasNodeFailureActions } from "../src/lib/canvas/canvas-node-failure-actions";
+import { canvasNodeDetailsSource, canvasNodeFailureActions } from "../src/lib/canvas/canvas-node-failure-actions";
 import { generationTaskMetadata, resetGenerationTaskMetadata } from "../src/lib/canvas/canvas-project-generation";
 import { buildCanvasTaskBoard } from "../src/lib/canvas/canvas-task-board";
 import { failedImageBatchChildren } from "../src/lib/canvas/canvas-image-batch-retry";
@@ -147,6 +147,18 @@ test("creation running status shows phase and elapsed time on one line", () => {
 test("unconnected canvas recovery action is labeled details instead of misleading save", () => {
     const action = resolveCanvasNodeStateAction("save", { details: () => {} });
     expect(action?.action).toBe("details");
+});
+
+test("canvas and task panel can show saved failures without a task while pending receipts still use lookup", () => {
+    const metadata = { status: "error" as const, generationFailure: { version: 1, category: "invalid_params", reason: "参考视频过长", action: "请裁剪参考视频" } };
+    const failed = { ...node(task()), metadata };
+    const card = renderToStaticMarkup(<CanvasNodeStateCard node={failed} view={canvasNodeStateView(failed)!} theme={canvasThemes.dark} handlers={{ onOpenTaskDetails() {} }} />);
+    expect(card).toContain('aria-label="查看详情"');
+    expect(buildCanvasTaskBoard({ projectId: "canvas", nodes: [failed], activeTasks: [] }).attention[0].canOpenDetails).toBe(true);
+    const attempt = { ...metadata, taskClientOperationId: "attempt" };
+    expect(canvasNodeDetailsSource({ ...failed, metadata: { ...attempt, generationSubmissionState: "rejected" } })).toEqual({ kind: "failure" });
+    expect(canvasNodeDetailsSource({ ...failed, metadata: { ...attempt, generationSubmissionState: "unknown" } })).toEqual({ kind: "operation", operationId: "attempt" });
+    expect(canvasNodeDetailsSource({ ...failed, metadata: { ...attempt, taskId: "original" } })).toEqual({ kind: "task", taskId: "original" });
 });
 
 test("missing channel key is a local node failure with explicit configuration action", () => {

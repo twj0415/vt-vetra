@@ -885,7 +885,7 @@ test("助手浮窗覆盖添加节点菜单，空画布提示固定在画布中�
     await page.close();
 });
 
-test("播放后点击视频画面可重新打开生成面板，播放控件独立响应", async () => {
+test("切回生成版本后，播放后点击视频画面可重新打开生成面板，播放控件独立响应", async () => {
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: "reduce" });
     page.setDefaultTimeout(5000);
     try {
@@ -895,6 +895,11 @@ test("播放后点击视频画面可重新打开生成面板，播放控件独�
         const player = node.locator(".canvas-video-player");
         const video = player.locator("video");
         const playButton = player.locator(".vds-play-button:visible");
+        await node.click({ position: { x: 70, y: 70 } });
+        await panel.waitFor();
+        await panel.getByText("镜头拉远", { exact: true }).first().waitFor();
+        await page.mouse.click(1000, 150);
+        await panel.waitFor({ state: "hidden" });
         await node.getByRole("button", { name: "播放 分镜03" }).click();
         await page.waitForFunction(() => (document.querySelector("video")?.currentTime ?? 0) > 0);
         expect(await node.getAttribute("data-node-selected")).toBe("false");
@@ -932,6 +937,32 @@ test("播放后点击视频画面可重新打开生成面板，播放控件独�
         expect(await panel.count()).toBe(0);
         await video.click();
         await panel.waitFor();
+    } finally { await page.close(); }
+});
+
+test("剪辑片段播放后可以从画面删除，播放器控件和全屏保留按键", async () => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: "reduce" });
+    page.setDefaultTimeout(5000);
+    try {
+        const node = page.locator('[data-node-id="clip"]');
+        const player = node.locator(".canvas-video-player");
+        const video = player.locator("video");
+        for (const key of ["Delete", "Backspace"]) {
+            await page.goto(`${server.url}?video-interaction&trim${key === "Backspace" ? "&light" : ""}`);
+            await node.getByRole("button", { name: "播放 分镜03" }).click();
+            await page.waitForFunction(() => (document.querySelector("video")?.currentTime ?? 0) > 0);
+            await video.click();
+            expect(await node.getAttribute("data-node-selected")).toBe("true");
+            await player.locator(".vds-play-button:visible").press(key);
+            await player.locator(".vds-time-slider").press(key);
+            await player.evaluate(element => element.requestFullscreen());
+            await player.press(key);
+            expect(await node.count()).toBe(1);
+            await page.evaluate(() => document.exitFullscreen());
+            await video.click();
+            await page.keyboard.press(key);
+            await node.waitFor({ state: "detached" });
+        }
     } finally { await page.close(); }
 });
 

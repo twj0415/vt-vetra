@@ -343,9 +343,12 @@ test("model editor and diagnostics remain usable inside the settings hub", async
         await page.getByRole("button", { name: /编\s*辑/ }).click();
         const editor = page.getByRole("dialog");
         await editor.getByText("连接配置", { exact: true }).click();
+        expect(await editor.getByLabel("API Key", { exact: true }).inputValue()).toBe("fixture-key");
         await editor.getByRole("textbox", { name: "渠道名称" }).fill("更新后的工作室");
         await editor.getByText("模型管理", { exact: true }).click();
+        const save = page.waitForRequest(request => request.method() === "PUT" && request.url().endsWith("/api/workspace/model-config"));
         await editor.getByRole("button", { name: "保存修改" }).click();
+        expect((await save).postDataJSON().config.channels[0].apiKey).toBe("fixture-key");
         await editor.waitFor({ state: "hidden" });
         await page.getByRole("heading", { name: "更新后的工作室", exact: true }).waitFor();
         await page.getByRole("link", { name: "打开诊断链接" }).click();
@@ -502,11 +505,46 @@ for (const [width, height] of [[375, 844], [844, 375], [1440, 900]]) for (const 
         await editor.waitFor({ state: "hidden" });
         await page.locator(".settings-channel-master-item").filter({ hasText: "新服务" }).click();
         await page.getByRole("region", { name: "文本模型", exact: true }).getByRole("button", { name: "配置 new-text-model", exact: true }).waitFor();
+        await page.getByRole("button", { name: "设置默认模型", exact: true }).click();
+        await page.getByRole("combobox", { name: "默认文本模型", exact: true }).waitFor();
+        await page.getByRole("tab", { name: "模型配置", exact: true }).click();
+        await page.getByRole("button", { name: "管理模型", exact: true }).click();
+        await page.locator(".model-service-modal").getByText("管理模型 · 新服务", { exact: true }).waitFor();
+        await page.getByRole("textbox", { name: "搜索模型", exact: true }).waitFor();
+        await page.locator(".model-service-modal .app-dialog-close").click();
         expect(errors).toEqual([]);
     } catch (error) {
         console.error("Model groups fixture state:", errors, await page.locator("body").innerText());
         console.error("Model dialog geometry:", await page.locator(".model-editor-modal .ant-modal-body, .model-editor-modal .ant-tabs-body-holder, .model-editor-modal .ant-tabs-body, .model-editor-protocol-panel, .model-editor-protocol-panel .choice-browser-panels, .model-editor-protocol-panel .choice-browser-list, .model-editor-protocol-panel .choice-browser-detail").evaluateAll(elements => elements.map(element => ({ name: element.className, bounds: element.getBoundingClientRect().toJSON(), scrollHeight: element.scrollHeight, clientHeight: element.clientHeight }))));
         throw error;
+    } finally { await page.close(); }
+}, 30000);
+
+for (const [width, dark] of [[390, false], [1440, true]] as const) test(`switching a service preset asks before clearing the draft ${width} dark=${dark}`, async () => {
+    const page = await browser.newPage({ viewport: { width, height: 850 }, reducedMotion: "reduce" });
+    page.setDefaultTimeout(5000);
+    try {
+        await page.goto(`${server.url}?section=channels&empty=1${dark ? "&dark" : ""}`);
+        await page.getByText("添加你的第一个模型渠道", { exact: true }).waitFor();
+        await page.getByRole("button", { name: "添加渠道", exact: true }).click();
+        const editor = page.locator(".model-service-modal");
+        await editor.getByText("选择服务商", { exact: true }).waitFor();
+        expect(await editor.getByText("秘塔", { exact: true }).count()).toBe(0);
+        await editor.getByRole("textbox", { name: "渠道名称", exact: true }).fill("我的渠道草稿");
+        await editor.getByLabel("API Key", { exact: true }).fill("fixture-key");
+        await editor.getByRole("button", { name: "OpenAI", exact: true }).click();
+        const confirmation = page.getByRole("dialog").filter({ hasText: "切换服务商将清空当前配置" });
+        await confirmation.waitFor();
+        await confirmation.getByRole("button", { name: "继续编辑", exact: true }).click();
+        await confirmation.waitFor({ state: "hidden" });
+        expect(await editor.getByRole("textbox", { name: "渠道名称", exact: true }).inputValue()).toBe("我的渠道草稿");
+        expect(await editor.getByLabel("API Key", { exact: true }).inputValue()).toBe("fixture-key");
+        await editor.getByRole("button", { name: "OpenAI", exact: true }).click();
+        await confirmation.getByRole("button", { name: "切换服务商", exact: true }).click();
+        await confirmation.waitFor({ state: "hidden" });
+        expect(await editor.getByRole("textbox", { name: "渠道名称", exact: true }).inputValue()).toBe("OpenAI");
+        expect(await editor.getByRole("textbox", { name: "API 地址", exact: true }).inputValue()).toBe("https://api.openai.com/v1");
+        expect(await editor.getByLabel("API Key", { exact: true }).inputValue()).toBe("");
     } finally { await page.close(); }
 }, 30000);
 

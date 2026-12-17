@@ -42,5 +42,5 @@ test("custom skins map workspace tokens and clear them when returning to classic
 
 test("classic workspace sidebar follows the neutral navigation layer", () => {
     expect(skinCSSVariables(DEFAULT_CLASSIC_SKIN, "light")["--user-sidebar-bg"]).toBe(DEFAULT_CLASSIC_SKIN.tokens.light.surfaceSubtle);
-    expect(skinCSSVariables(DEFAULT_CLASSIC_SKIN, "dark")["--user-sidebar-bg"]).toBe(DEFAULT_CLASSIC_SKIN.tokens.dark.canvas);
+    expect(skinCSSVariables(DEFAULT_CLASSIC_SKIN, "dark")["--user-sidebar-bg"]).toBe(DEFAULT_CLASSIC_SKIN.tokens.dark.surface);
 });

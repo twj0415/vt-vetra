@@ -64,7 +64,7 @@ Tauri / Go sidecar / local dev
 | 剪辑语义计划 | `backend/internal/editing` | 版本化时间线渲染计划：选择、顺序、空隙、裁剪、音量、字幕与输出宽高/帧率/采样率。不依赖 `internal/app`，不接受本地路径或 ffmpeg 参数 |
 | 视频预览与工具 | `backend/internal/playback`、`backend/internal/mediatools` | 按需 H.264 预览、单任务转码、用户预览缓存清理；播放和剪辑共用随包 FFmpeg 解析，显式路径优先于随包工具，最后查 PATH |
 | HTTP | `backend/internal/handler` | 本地 `/api` 合同、输入限制和响应封装 |
-| 本机 MCP | `backend/cmd/vetra` | `vetra mcp serve` 使用官方 MCP SDK，经 `/api/ops` 访问本机工作区 |
+| 本机 MCP | `backend/cmd/vetra` | `vetra mcp serve` 通过 `/api/ops` 与 `/api/business/tools` 发现能力，`mcp_creation.go` 提供默认创作工具，`mcp_media.go` 处理媒体内容，`--all-tools` 启用完整业务目录 |
 | 桌面窗口标题栏 | `desktop/src-tauri/src/canvas_window.rs`、`web/src/services/desktop-window-frame.ts`、`web/src/components/layout/desktop-title-bar.tsx` | Windows 使用无边框窗口并由网页绘制标题栏，与页面主题同帧切换；macOS、Linux 保留原生标题栏 |
 | 桌面文件操作 | `desktop/src-tauri/src/owned_media_save.rs`、`backend/internal/bootstrap/owned_media_save.go` | 创作页通过 `creation-file-actions.tsx` 调用原生另存为或文件定位；只接受工作区资源 ID，由后端校验归属、就绪状态及本地文件边界 |
 | 桌面更新发布 | `scripts/build-vetra-tauri-windows.ps1`、`scripts/prepare-vetra-tauri-update.ps1`、`desktop/src-tauri/src/update_bridge.rs` | 构建完整安装包、生成 Tauri 更新签名、保存排空和安装后启动确认 |
@@ -74,7 +74,7 @@ Tauri / Go sidecar / local dev
 
 图片分层入口为 `creation-file-actions.tsx` 与画布 `use-canvas-media-tools.ts`，按需加载统一的 `components/image-layers/` 编辑器。`services/image-layers/provider.ts` 负责拆层模型筛选、专用协议/Seedream 原生拆层配置、提交回执及原任务恢复；不会自动重新提交。`lib/image-layers/work.ts` 定义只含资源引用与编辑属性的可持久化作品，加载时校验 PNG 尺寸、透明通道与内存预算。`services/image-layers/work.ts` 保存 scope 隔离的本机编辑副本；`assets.ts` 经现有素材写入端口保存合成图和完整作品，同一原图只保留一份作品素材并原地更新，创作交接与资产插入保留作品元数据。画布默认绑定一个分层节点，拆出独立节点复用已有 PNG，保存失败可重试同批节点。`image-layers-preview.tsx` 处理编辑器内像素位移和键盘微调，`encode.ts` 与导出 Worker 负责带位移的 alpha 合成、PSD 属性和清单；保存作品与下载合成图只生成合成 PNG，PSD 仅在导出时编码。没有新增数据库表或独立拆层业务 API。
 
-302.AI 拆层协议定义在 `plugin-packages/generate-catalog.mjs` 的 `302-qwen-image-layered` 条目，生成同名目录的 manifest、接口文档及 `.vetra-plugin` 包后由已有插件运行时加载。该协议负责单张图片的 Base64 提交、按 `request_id` 查询和 PNG 图层引用归一化，已接入 PSD 弹窗自动拆层。`app/provider_task_recovery.go` 为已失败的异步图片和视频任务查询原有结果，经既有资源交付流程落盘；`generation.QueryProtocolAdapterTask` 只构建查询和结果请求。未声明上游取消能力，停止等待只停止当前页面观察，回执保留用于继续获取原任务。
+桌面预装协议由 `plugin-packages/desktop-protocols.json` 列出，每个目录的 `manifest.json` 定义一个协议。自动拆层需要选择已启用拆层能力的模型，例如支持原生拆层的 Seedream 模型。`app/provider_task_recovery.go` 为已失败的异步图片和视频任务查询原有结果，经既有资源交付流程落盘。`generation.QueryProtocolAdapterTask` 只构建查询和结果请求。
 
 ## 硬边界
 

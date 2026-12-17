@@ -4,7 +4,9 @@ import * as storage from "../src/services/file-storage";
 import * as resources from "../src/services/api/resources";
 import * as metadata from "../src/lib/media-metadata";
 import * as projects from "../src/services/api/projects";
-import { hydrateNodeGenerationContext, type NodeGenerationContext } from "../src/components/canvas/canvas-node-generation";
+import { buildNodeGenerationContext, hydrateNodeGenerationContext, type NodeGenerationContext } from "../src/components/canvas/canvas-node-generation";
+import { CanvasNodeType, type CanvasNodeData } from "../src/types/canvas";
+import "../src/lib/canvas/node-registry/definitions/builtin-nodes";
 import { prepareBackendGenerationTask } from "../src/services/api/generation-task";
 import { createVideoGenerationTask } from "../src/services/api/video";
 import { createModelChannel, defaultConfig, encodeChannelModel } from "../src/stores/use-config-store";
@@ -40,6 +42,30 @@ function mockGeneratedAudio(durationMs: number | undefined) {
         },
     };
 }
+
+test("replacement audio uses current resources for both the 21s rejection and the 14s retry", async () => {
+    const sources: CanvasNodeData[] = [9980, 9130, 8560].map((durationMs, index) => ({
+        id: `source-${index}`, type: CanvasNodeType.Audio, title: `audio-${index}`,
+        position: { x: 0, y: 0 }, width: 320, height: 180,
+        metadata: { durationMs, storageKey: `resource:audio-${index}`, content: `/api/resources/audio-${index}/file`, mimeType: "audio/wav", status: "success" },
+    }));
+    const target: CanvasNodeData = { id: "video", type: CanvasNodeType.Video, title: "video", position: { x: 0, y: 300 }, width: 320, height: 180, metadata: {} };
+    const edges = sources.map(node => ({ id: `edge-${node.id}`, fromNodeId: node.id, toNodeId: target.id }));
+    const resource = spyOn(resources, "getResource").mockImplementation(async id => ({ id, durationMs: 7000, mimeType: "audio/wav" } as resources.RemoteResource));
+    const limited = { ...profile, references: { ...profile.references, maxAudios: 3, maxAudioTotalDurationSeconds: 15 } };
+    try {
+        for (const count of [3, 2]) {
+            const context = buildNodeGenerationContext(target.id, [...sources, target], edges.slice(0, count), "配音", []);
+            const { referenceAudios } = await hydrateNodeGenerationContext(context, "canvas", undefined, "video");
+            expect(referenceAudios.map(item => item.durationMs)).toEqual(Array(count).fill(7000));
+            const validate = () => assertVideoCapability(limited, [], [], referenceAudios, "5");
+            if (count === 3) expect(validate).toThrow("参考音频总时长为 21.00 秒");
+            else expect(validate).not.toThrow();
+        }
+    } finally {
+        resource.mockRestore();
+    }
+});
 
 test("unplayed generated audio is probed before canvas validation and its actual duration reaches the task", async () => {
     const mocks = mockGeneratedAudio(2500);

@@ -1,4 +1,4 @@
-# 火山方舟视频任务
+# 火山方舟 · Seedance
 
 本插件使用 Ark Contents Generations Tasks 异步接口。提示词、参考图、参考视频和参考音频组成 `content[]`；比例、分辨率、时长、生成音频和水印位于顶层任务参数。
 

@@ -1,3 +1,5 @@
+import { normalizeModelProtocol } from "@/lib/model-protocols";
+
 // Provider endpoint contracts, not limits inferred from a model's display name.
 // Sources and unverified providers: docs/backend/video-prompt-limits.
 export function videoPromptLimits(protocol = "", model = "") {
@@ -5,7 +7,7 @@ export function videoPromptLimits(protocol = "", model = "") {
     let promptMaxChars = 0;
     let promptMaxUtf16Units = 0;
     if (protocol === "full-video") promptMaxChars = 4000;
-    if (["openai", "openai-videos", "newapi"].includes(protocol) && /^sora-2(?:-pro)?$/.test(name)) promptMaxChars = 32000;
+    if ((protocol === "openai" || normalizeModelProtocol(protocol) === "openai-video") && /^sora-2(?:-pro)?$/.test(name)) promptMaxChars = 32000;
     if (protocol === "minimax-video" && ["minimax-h3", "minimax-h3-max"].includes(name)) promptMaxChars = 7000;
     if (protocol === "dashscope-wan-video") {
         if (/^wan3[.-]0/.test(name)) promptMaxChars = 20000;

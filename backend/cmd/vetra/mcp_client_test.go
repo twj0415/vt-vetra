@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -39,7 +40,7 @@ func TestMCPClientLoop(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	client := mcp.NewClient(&mcp.Implementation{Name: "vetra-acceptance-client", Version: "1.0.0"}, nil)
-	session, err := client.Connect(ctx, &mcp.CommandTransport{Command: exec.Command(bin, "mcp", "serve")}, nil)
+	session, err := client.Connect(ctx, &mcp.CommandTransport{Command: exec.Command(bin, "mcp", "serve", "--all-tools")}, nil)
 	if err != nil {
 		t.Fatalf("MCP 握手失败: %v", err)
 	}
@@ -67,6 +68,33 @@ func TestMCPClientLoop(t *testing.T) {
 	if len(tools.Tools) != len(expected)+len(business) {
 		t.Fatalf("MCP tools = %d, workspace operations = %d, business handlers = %d", len(tools.Tools), len(expected), len(business))
 	}
+	t.Logf("完整目录：%d 个共享操作，%d 个业务工具", len(expected), len(business))
+	paths := 0
+	for _, tool := range tools.Tools {
+		if !strings.HasPrefix(tool.Name, "business_") {
+			continue
+		}
+		var schema struct {
+			Required   []string
+			Properties map[string]struct{ Required []string }
+		}
+		encoded, err := json.Marshal(tool.InputSchema)
+		if err != nil || json.Unmarshal(encoded, &schema) != nil {
+			t.Fatalf("invalid schema: %s", tool.Name)
+		}
+		for _, field := range []string{"path", "query"} {
+			if len(schema.Properties[field].Required) == 0 {
+				continue
+			}
+			if !slices.Contains(schema.Required, field) {
+				t.Fatalf("%s: missing required %s", tool.Name, field)
+			}
+			if field == "path" {
+				paths++
+			}
+		}
+	}
+	t.Logf("已核对 %d 个带路径参数的工具", paths)
 	for _, operation := range expected {
 		found := false
 		for _, tool := range tools.Tools {

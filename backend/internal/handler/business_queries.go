@@ -16,6 +16,7 @@ func enrichBusinessQueries(tool *BusinessTool) {
 		"GET /projects/:id/asset-candidates":       "page=1 pageSize=100 unitId status category q",
 		"GET /projects/:id/chapter-apply-receipts": "taskIds",
 		"GET /tasks":                               "pageSize=50 projectId activeOnly",
+		"GET /tasks/by-operation/:operationId":     "projectId",
 		"GET /tasks/:id/text-events":               "after",
 		"GET /creation-conversations/:id/generation-requests/:requestId/events": "after",
 		"GET /skills":                                "page=1 pageSize=20 scope=public search tag sort=popular",
