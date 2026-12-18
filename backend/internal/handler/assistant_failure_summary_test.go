@@ -25,6 +25,7 @@ func TestCreationTextFailureSummaryMatchesRequestLogInStreamAndHistory(t *testin
 		{"quota", `{"error":{"code":"insufficient_quota","message":"quota exceeded"}}`, "", 429},
 		{"rate limit", `{"error":{"code":"rate_limit_exceeded","message":"rate limit exceeded"}}`, "throttled", 429},
 		{"invalid params", `{"error":{"code":"invalid_parameter","message":"invalid parameter"}}`, "invalid_params", 400},
+		{"model access", `{"error":{"type":"invalid_request_error","message":"model [example] is not allowed for user type [personal_free_user] (HTTP 400, 11158)"}}`, "permission", 200},
 		{"network", `{"error":{"type":"transport_error","code":"transport_error","message":"模型连接失败"}}`, "network", 0},
 		{"unknown", `{"error":{"message":"unrecognized upstream failure"}}`, "unknown", 200},
 	}
@@ -102,6 +103,9 @@ func TestCreationTextFailureSummaryMatchesRequestLogInStreamAndHistory(t *testin
 			if tc.category != "" && stored.ErrorCode != tc.category {
 				t.Fatalf("unexpected category: %s", stored.ErrorCode)
 			}
+			if tc.name == "invalid params" && strings.Contains(stored.ErrorAction, "尺寸") {
+				t.Fatalf("text request received media advice: %s", stored.ErrorAction)
+			}
 			want := map[string]any{"reason": stored.ErrorReason, "action": stored.ErrorAction}
 			if stored.ErrorCode != "" {
 				want["failureCode"] = stored.ErrorCode
@@ -165,6 +169,40 @@ func TestAttachAssistantFailureSummaryUsesSanitizedTextLog(t *testing.T) {
 		if _, exists := rejected["failureSummary"]; exists {
 			t.Fatalf("non-model failure retained a request summary: %#v", rejected)
 		}
+	}
+}
+
+func TestAssistantHistoricalModelAccessFailure(t *testing.T) {
+	env := newAssistantTestEnv(t, nil)
+	owner, err := env.service.LocalWorkspaceOwner()
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	log := model.ApiCallLog{
+		ID: "access", UserID: owner.ID, TurnID: "aabbccddeeff9988", Source: "assistant-runtime", Capability: "text",
+		RequestKind: "create", ChannelID: "test", Model: "test-model", Status: "failed", StartedAt: now, CreatedAt: now,
+		ErrorCode: "invalid_params", ErrorReason: "模型不接受当前参数", ErrorAction: "检查尺寸",
+		ProviderErrorMessage: "model [test-model] is not allowed for user type [private-account]",
+	}
+	if err := env.repo.DB().Create(&log).Error; err != nil {
+		t.Fatal(err)
+	}
+	summary, err := env.service.AssistantTurnFailureSummary(owner.ID, log.TurnID)
+	if err != nil || summary == nil || summary.FailureCode != "permission" || strings.Contains(summary.Action, "尺寸") {
+		t.Fatalf("summary=%+v err=%v", summary, err)
+	}
+	report, err := env.service.ModelCallHealth(owner.ID, now)
+	if err != nil || len(report.Models) != 1 || report.Models[0].LastFailureCode != "permission" || strings.Contains(string(mustMarshal(t, report)), "private-account") {
+		t.Fatalf("report=%+v err=%v", report, err)
+	}
+	log.ID, log.Status, log.CreatedAt = "recovered", "succeeded", now.Add(time.Second)
+	if err := env.repo.DB().Create(&log).Error; err != nil {
+		t.Fatal(err)
+	}
+	report, err = env.service.ModelCallHealth(owner.ID, log.CreatedAt)
+	if err != nil || len(report.Models) != 1 || report.Models[0].LastFailureCode != "" || !reflect.DeepEqual(report.Models[0].RecentResults, []bool{false, true}) {
+		t.Fatalf("recovered report=%+v err=%v", report, err)
 	}
 }
 

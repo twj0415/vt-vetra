@@ -65,7 +65,7 @@ const DOCK_METRICS: Record<NonNullable<FloatingDockProps["size"]>, DockMetrics> 
     default: { base: 30, magnified: 38, icon: 15, iconMagnified: 18, distance: 100 },
     // 画布视图控制、多选工具条用：固定尺寸不放大，悬停底色不会撑出工具条边框。
     compact: { base: 28, magnified: 28, icon: 15, iconMagnified: 15, distance: 84 },
-    navigation: { base: 32, magnified: 32, icon: 18, iconMagnified: 18, distance: 0 },
+    navigation: { base: 28, magnified: 28, icon: 16, iconMagnified: 16, distance: 0 },
 };
 
 const TOUCH_DOCK_METRICS: Record<NonNullable<FloatingDockProps["size"]>, DockMetrics> = {
@@ -409,7 +409,7 @@ function DockSeparator({ compact, labeled }: { compact: boolean; labeled: boolea
 }
 
 function proximitySize(distance: number, base: number, magnified: number, range: number, enabled: boolean) {
-    if (!enabled || !Number.isFinite(distance)) return base;
+    if (!enabled || magnified === base || !Number.isFinite(distance)) return base;
     const proximity = 1 - Math.min(Math.abs(distance) / range, 1);
     return base + (magnified - base) * proximity * proximity;
 }

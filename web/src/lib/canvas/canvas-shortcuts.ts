@@ -4,6 +4,10 @@ export type CanvasShortcutItem = {
     keys: string[][];
 };
 
+export function canvasShortcutModifier() {
+    return /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "") ? "⌘" : "Ctrl";
+}
+
 export const CANVAS_SHORTCUTS: CanvasShortcutItem[] = [
     { id: "search", title: "搜索画布节点", keys: [["⌘", "F"]] },
     { id: "assistant", title: "打开／关闭助手", keys: [["⌘", "J"]] },
@@ -14,7 +18,7 @@ export const CANVAS_SHORTCUTS: CanvasShortcutItem[] = [
     { id: "zoom-in", title: "放大画布", keys: [["⌘", "+"]] },
     { id: "zoom-out", title: "缩小画布", keys: [["⌘", "−"]] },
     { id: "actual-size", title: "恢复 100%", keys: [["⌘", "1"]] },
-    { id: "fit-canvas", title: "适应全部节点", keys: [["⌘", "0"], ["⌘", "2"]] },
+    { id: "fit-canvas", title: "查看全部节点", keys: [["⌘", "0"], ["⌘", "2"]] },
     { id: "fit-selection", title: "适应选中节点", keys: [["⌘", "3"]] },
     { id: "escape", title: "关闭节点搜索", keys: [["Esc"]] },
 ];

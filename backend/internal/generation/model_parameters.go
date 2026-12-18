@@ -26,6 +26,9 @@ import (
 // against the plugin too, including callers without a saved local profile.
 func prepareModelParameters(ctx context.Context, input Input, metadata protocol.Metadata, request *protocol.GenerationRequest) error {
 	contracts := metadata.ModelCapabilities
+	if metadata.ID == "autodl-video" && (input.Mode != "video" || request.Model != "minimax-h3-cloud" || contracts[request.Model] == nil) {
+		return errors.New("AutoDL 请选择视频模型 minimax-h3-cloud")
+	}
 	ir := metadata.ID == "metaso-h3-ir"
 	if ir {
 		adapter, ok := ProtocolAdapterForContext(EnsureOfficialProtocolAdapter(ctx, "metaso-video"), "metaso-video")
@@ -170,6 +173,9 @@ func prepareModelParameters(ctx context.Context, input Input, metadata protocol.
 		}
 		if metadata.ID == "metaso-video" || ir {
 			return prepareMetasoVideo(ctx, input, request, video, options)
+		}
+		if metadata.ID == "autodl-video" {
+			return prepareAutoDLVideo(input, request)
 		}
 	}
 	return nil

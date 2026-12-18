@@ -50,6 +50,9 @@ const BUILTIN_OPENAI_PROTOCOLS: ModelProtocolDefinition[] = [
     { value: "openai-video", label: "OpenAI Videos", vendor: "OpenAI compatible", capability: "video", create: "POST /v1/videos", poll: "GET /v1/videos/{task_id}", contentType: "multipart/form-data", media: "内置协议", enabled: true },
 ];
 
+// 随安装包提供的可选协议，在渠道设置中归入「导入」。
+const optionalProtocols = new Set(["metaso-video", "agnes-image", "comfyui-video", "autodl-video"]);
+
 function toProviderDefinition(item: PluginProviderCatalogItem): ModelProtocolDefinition {
     return {
         value: item.id,
@@ -60,8 +63,7 @@ function toProviderDefinition(item: PluginProviderCatalogItem): ModelProtocolDef
         poll: item.poll,
         contentType: item.contentType || "application/json",
         media: `${item.vendor} · ${item.version}`,
-        // The two preinstalled optional protocols currently use the same runtime as built-ins.
-        sourceLabel: item.origin === "uploaded" || item.id === "metaso-video" || item.id === "agnes-image" ? "导入" : "内置",
+        sourceLabel: item.origin === "uploaded" || optionalProtocols.has(item.id) ? "导入" : "内置",
         enabled: item.enabled && !item.unavailableReason,
         baseUrl: item.baseUrl,
         authType: item.authType,

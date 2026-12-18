@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { FileDown } from "lucide-react";
 import { ASSISTANT_ATTACHMENT_LIMIT, type AssistantAttachmentFileType } from "@/lib/assistant-attachment-files";
+import type { VideoFrameRole } from "@/lib/video-mode";
 
 export function CreationFileDropZone({ children, className, disabled, fileTypes, remaining, limit = ASSISTANT_ATTACHMENT_LIMIT, onFiles }: {
     children: ReactNode;
@@ -9,12 +10,16 @@ export function CreationFileDropZone({ children, className, disabled, fileTypes,
     fileTypes: readonly AssistantAttachmentFileType[];
     remaining: number;
     limit?: number;
-    onFiles: (files: File[]) => void;
+    onFiles: (files: File[], role?: VideoFrameRole) => void;
 }) {
     const [dragging, setDragging] = useState(false);
     const depth = useRef(0);
     const clear = () => { depth.current = 0; setDragging(false); };
     const isFileDrag = (event: DragEvent<HTMLElement>) => event.currentTarget.contains(event.target as Node) && event.dataTransfer.types.includes("Files");
+    const frameAt = (event: DragEvent<HTMLElement>) => {
+        const role = event.target instanceof Element && event.target.closest<HTMLElement>("[data-video-frame]")?.dataset.videoFrame;
+        return role === "first" || role === "last" ? role : undefined;
+    };
     useEffect(() => { clear(); }, [disabled, fileTypes, remaining]);
     useEffect(() => {
         const escape = (event: KeyboardEvent) => { if (event.key === "Escape") clear(); };
@@ -38,7 +43,7 @@ export function CreationFileDropZone({ children, className, disabled, fileTypes,
         onDragOverCapture={event => {
             if (!isFileDrag(event)) return;
             event.preventDefault(); event.stopPropagation();
-            event.dataTransfer.dropEffect = disabled || !remaining || !fileTypes.length ? "none" : "copy";
+            event.dataTransfer.dropEffect = disabled || (!remaining && !frameAt(event)) || !fileTypes.length ? "none" : "copy";
         }}
         onDragLeaveCapture={event => {
             if (!event.currentTarget.contains(event.target as Node) || !depth.current) return;
@@ -48,7 +53,7 @@ export function CreationFileDropZone({ children, className, disabled, fileTypes,
         onDropCapture={event => {
             if (!isFileDrag(event)) return;
             event.preventDefault(); event.stopPropagation(); clear();
-            if (!disabled) onFiles(Array.from(event.dataTransfer.files));
+            if (!disabled) onFiles(Array.from(event.dataTransfer.files), frameAt(event));
         }}>
         {children}
         {dragging ? <div className="creation-file-drop" role="status" aria-atomic="true">

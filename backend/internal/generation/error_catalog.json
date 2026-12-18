@@ -24,6 +24,7 @@
     "concurrency": { "short": "服务繁忙", "reason": "同时进行的生成过多", "action": "请等待已有任务完成后再试", "retryable": true, "autoRetry": true },
     "provider_unavailable": { "short": "服务暂不可用", "reason": "模型服务暂时不可用", "action": "请稍后重试", "retryable": true, "autoRetry": true },
     "network": { "short": "网络连接失败", "reason": "网络连接失败", "action": "请检查网络并核对原任务状态后，再决定是否重新生成", "retryable": true },
+    "channel_address": { "short": "渠道地址异常", "reason": "模型服务地址校验失败", "action": "请检查渠道服务地址、域名解析和代理设置" },
     "request_not_sent": { "short": "请求未发出", "reason": "未能连接服务，本次请求尚未提交", "action": "请检查网络或代理后重试", "retryable": true, "autoRetry": true },
     "timeout": { "short": "响应超时", "reason": "模型服务响应超时", "action": "请稍后查询原任务，不要立即重新提交", "retryable": true },
     "submission_uncertain": { "short": "提交待确认", "reason": "提交结果尚未确认，上游任务可能仍在执行", "action": "请先查询原任务状态，不要立即重新提交" },
@@ -211,6 +212,7 @@
     "update_data_error": { "category": "unknown" }
   },
   "keywords": [
+    {"category": "permission", "any": ["is not allowed for user type", "does not have access to model", "do not have access to the model", "无权使用该模型"]},
     {"category": "moderation_output", "any": ["生成的图片可能违反", "生成的视频可能违反", "生成的内容可能违反", "生成结果可能违反"]},
     {"category": "moderation_input", "any": ["违反了我们的内容政策", "违反内容政策", "违禁词", "敏感词", "敏感内容", "违规内容", "不当内容"]}
   ]

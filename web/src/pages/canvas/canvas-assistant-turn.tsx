@@ -66,6 +66,7 @@ export type CanvasAssistantLiveTurn = {
 const conflictFieldLabels: Record<string, string> = {
     dialogue: "建议台词", plotDescription: "建议剧情", durationSeconds: "建议时长", seconds: "建议时长（秒）", title: "建议名称", content: "建议内容",
     imageGenerationPrompt: "建议首帧", videoMotionPrompt: "建议视频描述",
+    model: "建议模型", size: "建议比例", quality: "建议质量", count: "建议数量", resolution: "建议分辨率",
 };
 
 function storyboardPatches(call: AgentToolCall): Array<{ rowId: string } & Record<string, unknown>> {
@@ -82,6 +83,20 @@ function ConflictText({ label, value }: { label: string; value: string }) {
             </Typography.Paragraph>
         </div>
     );
+}
+
+const editLabels: Record<string, string> = {
+    prepend: "建议在开头添加", append: "建议在末尾添加", before: "建议在原文前插入", after: "建议在原文后插入", replaceAll: "建议全部替换为",
+};
+
+function ConflictEdit({ edit }: { edit: unknown }) {
+    if (!edit || typeof edit !== "object") return null;
+    const { match, text, mode } = edit as Record<string, unknown>;
+    if (typeof mode !== "string" || !Object.hasOwn(editLabels, mode) || typeof text !== "string") return null;
+    return <>
+        {typeof match === "string" && match ? <ConflictText label="匹配的原文" value={match} /> : null}
+        {mode === "replaceAll" && !text ? <span>建议删除全部匹配的原文</span> : <ConflictText label={editLabels[mode]} value={text} />}
+    </>;
 }
 
 /** 助手回复用 Markdown 渲染，只走 react-markdown 的安全默认值，不放开原始 HTML。 */
@@ -131,7 +146,7 @@ export const CanvasAssistantTurnView = memo(function CanvasAssistantTurnView({ t
     const failedActions = assistantUnresolvedFailures(turn.toolCalls);
     const localCalls = (turn.toolCalls ?? []).filter(call => canvasId && call.args?.canvasId === canvasId);
     const conflicts = localCalls.filter((call, index) => call.errorReason === "revision_conflict" && !assistantFailureResolved(localCalls, index)
-        && (call.tool === "canvas.node.update" || call.tool === "canvas.nodes.update" || call.tool === "canvas.script.row.update"));
+        && ["canvas.node.update", "canvas.nodes.update", "canvas.node.configure", "canvas.nodes.configure", "canvas.script.row.update"].includes(call.tool));
     const revisedRows = new Map<string, { nodeId: string; rowId: string }>();
     const failedRows = new Map<string, { nodeId: string; rowId: string }>();
     localCalls.forEach((call, index) => {
@@ -153,14 +168,17 @@ export const CanvasAssistantTurnView = memo(function CanvasAssistantTurnView({ t
     const answerEchoed = assistantAnswerEchoed(turn, turns);
     const stoppedGenerationNotice = "已提交的生成任务可能仍在处理，可以在任务里查看最终状态。";
     const incompleteLabel = canContinue ? "尚未完成" : "这一轮没有完成";
-    const { reply, stageNotes } = canvasReplyContent(turn);
+    const { reply, stageNotes } = canvasReplyContent(turn, live?.running);
     const showReceipt = Boolean(summary && (!reply || turn.error || turn.cancelled || changedCanvasCount > 1 || failedActions.length));
+    const processSummary = live?.summary || (!showReceipt && !undone ? summary : null);
     const legacyTools = turn.toolCalls?.length && !turn.contentParts?.some(part => part.type === "tool");
     const processProps: AssistantProcessProps = {
         canvas: true,
-        liveSummary: live?.summary,
         stageNotes,
-        receipt: summary && !showReceipt && !undone ? <p className="assistant-process-foot">{summary}</p> : undefined,
+        receipt: processSummary || live?.notice ? <>
+            {processSummary && <p className="assistant-process-foot">{processSummary}</p>}
+            {live?.notice && <p className="assistant-process-foot" role="status">{live.notice}</p>}
+        </> : undefined,
         outcome: turn.cancelled ? "stopped" : turn.error ? "failed" : undefined,
         parts: legacyTools ? undefined : turn.contentParts,
         tools: legacyTools ? processToolsFromCalls(turn.toolCalls) : undefined,
@@ -198,7 +216,6 @@ export const CanvasAssistantTurnView = memo(function CanvasAssistantTurnView({ t
                 <CanvasAssistantUserMessage text={input.message} skills={input.skills} attachments={input.attachments} references={references} labels={input.referenceLabels} onLocate={onLocate} />
             </div>) : (turn.supplements || []).map((text, index) => <CanvasAssistantUserMessage key={`supplement:${index}`} text={text} references={references} onLocate={onLocate} />)}
             {!directResult && <AssistantProcess {...processProps} />}
-            {live?.notice ? <p className="canvas-assistant-meta" role="status">{live.notice}</p> : null}
             {reply && <CanvasAssistantReply text={reply} />}
             {turn.outputs?.length ? <CanvasAssistantOutputs outputs={turn.outputs} /> : null}
             {!turn.error && !turn.cancelled && onAnswer && onAnswerGroup && turn.questions?.length ? <CreationQuestionGroup
@@ -229,18 +246,21 @@ export const CanvasAssistantTurnView = memo(function CanvasAssistantTurnView({ t
 
             {conflicts.map((call, index) => {
                 const nodeId = typeof call.args?.nodeId === "string" ? call.args.nodeId : "";
+                const targets = Array.isArray(call.args?.nodeIds) ? call.args.nodeIds : nodeId ? [nodeId] : [];
                 const patch = call.args?.patch;
                 const fields = patch && typeof patch === "object" ? Object.entries(patch) : [];
                 const updates = call.tool === "canvas.nodes.update" && Array.isArray(call.args?.updates) ? call.args.updates : [];
                 return (
                     <details key={call.toolCallId ?? index} className="canvas-assistant-card">
                         <summary>画布已更新 · 查看助手建议</summary>
-                        {nodeId && call.tool === "canvas.node.update" ? <Button type="text" size="small" onClick={() => onLocate([nodeId])}>查看画布当前稿</Button> : null}
-                        {fields.filter(([key, value]) => ["title", "content"].includes(key) && typeof value === "string").map(([key, value]) => (
-                            <ConflictText key={key} label={key === "title" ? "建议名称" : "建议内容"} value={String(value)} />
+                        {targets.length && call.tool !== "canvas.script.row.update" ? <Button type="text" size="small" onClick={() => onLocate(targets)}>查看画布当前稿</Button> : null}
+                        {fields.filter(([, value]) => typeof value === "string" || typeof value === "number").map(([key, value]) => (
+                            <ConflictText key={key} label={conflictFieldLabels[key] ?? `建议参数 ${key}`} value={String(value)} />
                         ))}
                         {updates.map(({ nodeId, ...draft }, i) => <div key={nodeId}>
                             <Button type="text" size="small" onClick={() => onLocate([nodeId])}>查看第 {i + 1} 个节点</Button>
+                            {typeof draft.sourceNodeId === "string" ? <Button type="text" size="small" onClick={() => onLocate([draft.sourceNodeId])}>查看复制来源</Button> : null}
+                            <ConflictEdit edit={draft.edit ?? call.args?.edit} />
                             {Object.entries(draft).map(([key, value]) => typeof value === "string" && conflictFieldLabels[key]
                                 ? <ConflictText key={key} label={conflictFieldLabels[key]} value={value} /> : null)}
                         </div>)}

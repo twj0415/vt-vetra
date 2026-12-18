@@ -39,7 +39,7 @@ const provider = createServer(async (req, res) => {
     if (config.documents) {
       const documents = config.titles.map(title => '# ' + title + '\n\n' + config.reference.repeat(300));
       const schema = request.tools.find(tool => tool.function?.name === 'canvas_documents_create')?.function.parameters;
-      assert.deepEqual(Object.keys(schema?.properties ?? {}).sort(), ['documents', 'expectedRevision']);
+      assert.deepEqual(Object.keys(schema?.properties ?? {}).sort(), ['anchorNodeIds', 'documents', 'expectedRevision']);
       if (results.length === 1) return send(res, request.model, 'canvas_documents_create', {
         expectedRevision: 1, documents: documents.slice(0, 3),
       });
@@ -47,9 +47,10 @@ const provider = createServer(async (req, res) => {
       assert.deepEqual(first.created.map(node => node.title), config.titles.slice(0, 3));
       assert.equal(first.revision, 2);
       for (const [index, node] of first.created.entries()) {
-        if (index === 0) continue;
-        const previous = first.created[index - 1];
-        assert(node.position.x >= previous.position.x + previous.width);
+        for (const previous of first.created.slice(0, index)) {
+          assert(node.position.x >= previous.position.x + previous.width ||
+            node.position.y >= previous.position.y + previous.height, 'documents overlap or appear out of order');
+        }
       }
       if (results.length === 2) return send(res, request.model, 'canvas_nodes_create', {
         expectedRevision: 2,
@@ -105,7 +106,8 @@ try {
     await until(async () => { try { return (await fetch(base + '/health', { signal: AbortSignal.timeout(500) })).ok; } catch { return false; } });
   }
   await start();
-  await api('/chat', { canvasId: config.canvasId, turnId: config.turnId, message: config.instruction, revisionBefore: 1, skills: [config.pin] });
+  const message = config.documents ? `${config.instruction}最后两份分别放在 (2800, 0) 和位置 (3320, 0)。` : config.instruction;
+  await api('/chat', { canvasId: config.canvasId, turnId: config.turnId, message, revisionBefore: 1, skills: [config.pin] });
   let history;
   await until(async () => { history = await (await api('/history?canvasId=' + config.canvasId)).json(); return history.turns?.length === 1; });
   assert.equal(history.turns[0].error, null, JSON.stringify(history));

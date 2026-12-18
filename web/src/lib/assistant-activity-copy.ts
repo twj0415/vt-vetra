@@ -7,7 +7,7 @@ export type AssistantActivityState = "pending" | "running" | "completed" | "fail
 // {x} 替换为对象；没有对象时用 noun。合并文案只用于同类连续完成的多次调用。
 // 中断默认由进行时文案去掉“正在”再接“时中断”；进行时不以“正在”开头的条目单独写 interrupted。
 // tag 是带对象标签时的动作标题（原型写法：“查看图片 [a.png] [b.png]”），对象不再拼进句子。
-type ToolCopy = { running: string; done: string; failed: string; noun: string; group?: string; interrupted?: string; tag?: { running: string; done: string; failed: string } };
+type ToolCopy = { preparing?: string; running: string; done: string; failed: string; noun: string; group?: string; interrupted?: string; tag?: { running: string; done: string; failed: string } };
 
 const toolKey = (name: string) => name.replace(/[._-]/g, "").toLowerCase();
 
@@ -46,13 +46,13 @@ const COPY: Array<[test: (key: string) => boolean, copy: ToolCopy]> = [
     [key => key === "canvasstoryboardgroupcreate", { running: "正在创建图片分镜组", done: "创建图片分镜组", failed: "未能创建图片分镜组", noun: "", group: "canvas" }],
     [key => key === "canvasassetsimport", { running: "正在导入素材", done: "导入画布素材", failed: "未能导入画布素材", noun: "", group: "canvas" }],
     [key => key === "canvasnodesarrange", { running: "正在整理节点", done: "整理节点", failed: "未能整理节点", noun: "", group: "canvas" }],
-    [key => key === "canvasedgescreate", { running: "正在批量连接节点", done: "批量连接节点", failed: "未能批量连接节点", noun: "", group: "canvas" }],
+    [key => key === "canvasedgescreate", { preparing: "正在准备节点连线", running: "正在批量连接节点", done: "批量连接节点", failed: "未能批量连接节点", noun: "", group: "canvas" }],
     [key => key === "canvascharactersave", { running: "正在保存角色卡", done: "保存角色卡", failed: "未能保存角色卡", noun: "", group: "canvas" }],
     [key => key === "canvasscriptcreate", { running: "正在创建分镜脚本", done: "创建分镜脚本", failed: "未能创建分镜脚本", noun: "", group: "canvas" }],
     [key => key === "canvasbatchrowsappend", { running: "正在填写批量表", done: "填写批量表", failed: "未能填写批量表", noun: "", group: "canvas" }],
-    [key => key.includes("canvasnodescreate") || key.includes("canvasnodecreate"), { running: "正在添加{x}", done: "添加{x}", failed: "未能添加{x}", noun: "节点", group: "canvas" }],
+    [key => key.includes("canvasnodescreate") || key.includes("canvasnodecreate"), { preparing: "正在准备新节点", running: "正在添加{x}", done: "添加{x}", failed: "未能添加{x}", noun: "节点", group: "canvas" }],
     [key => key.includes("canvasnodeconfigure") || key === "canvasnodesconfigure", { running: "正在设置生成参数", done: "设置生成参数", failed: "未能设置生成参数", noun: "", group: "canvas" }],
-    [key => key.includes("canvasnodeupdate") || key === "canvasnodesupdate", { running: "正在修改{x}", done: "修改{x}", failed: "未能修改{x}", noun: "节点", group: "canvas" }],
+    [key => key.includes("canvasnodeupdate") || key === "canvasnodesupdate", { preparing: "正在准备节点修改内容", running: "正在修改{x}", done: "修改{x}", failed: "未能修改{x}", noun: "节点", group: "canvas" }],
     [key => key === "canvasnodebindasset", { running: "正在将素材放入节点", done: "将素材放入节点", failed: "未能将素材放入节点", noun: "", group: "canvas" }],
     [key => key === "canvastaskbind", { running: "正在关联生成结果", done: "关联生成结果", failed: "未能关联生成结果", noun: "", group: "canvas" }],
     [key => key === "canvasdocumentcommit", { running: "正在保存画布内容", done: "保存画布内容", failed: "未能保存画布内容", noun: "", group: "canvas" }],
@@ -102,6 +102,7 @@ function interruptedTemplate(copy: ToolCopy) {
 
 export function assistantActivityLabel(toolName: string, state: AssistantActivityState, subject?: string) {
     const copy = copyFor(toolName);
+    if (state === "pending" && copy.preparing) return copy.preparing;
     if (state === "interrupted") return fill(interruptedTemplate(copy), subject, copy.noun).replace(/\s+时中断$/, "时中断");
     const template = state === "running" || state === "pending" ? copy.running : state === "completed" ? copy.done : copy.failed;
     return fill(template, subject, copy.noun);
@@ -142,6 +143,7 @@ export function assistantElapsedText(ms: number) {
 /** 带对象标签展示时只取动作部分（“查看了”“参考了技能”），对象由标签单独呈现。 */
 export function assistantActivityAction(toolName: string, state: AssistantActivityState) {
     const copy = copyFor(toolName);
+    if (state === "pending" && copy.preparing) return copy.preparing;
     if (state === "interrupted") return fill(interruptedTemplate(copy.tag ? { ...copy, ...copy.tag } : copy), "", "").replace(/\s+时中断$/, "时中断");
     const source = copy.tag || copy;
     const template = state === "running" || state === "pending" ? source.running : state === "completed" ? source.done : source.failed;

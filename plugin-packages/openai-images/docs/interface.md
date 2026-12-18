@@ -76,7 +76,7 @@
 | 映射位置 | 上游路径或转换表达式 |
 | --- | --- |
 | `response.status` | `"succeeded"` |
-| `response.images` | `{"$map":{"from":{"$ref":"response.data"},"as":"item","in":{"url":{"$omitEmpty":{"$ref":"item.url"}},"dataUrl":{"$if":{"condition":{"$ref":"item.b64_json"},"then":{"$concat":["data:image/png;base64,",{"$ref":"item.b64_json"}]},"else":null}}}}}` |
+| `response.images` | 遍历 `response.data`，保留每项的 `url`，将 `b64_json` 映射到 `dataUrl`。宿主为裸 Base64 补全媒体类型，优先使用单项的 `output_format`，其次使用响应顶层的 `output_format`，缺省为 PNG。 |
 | `response.usage` | `{"$ref":"response.usage"}` |
 | `response.errorPaths[0]` | `"error.code"` |
 | `response.messagePaths[0]` | `"error.message"` |
@@ -99,7 +99,7 @@
   "apiVersion": "vetra.plugin/v2",
   "id": "openai-images",
   "name": "OpenAI Images",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "author": "vetra Contributors",
   "description": "OpenAI Images 独立请求协议插件。",
   "documentation": "<当前插件的完整 documentation，由 README.md 与 docs/interface.md 拼接而成；为避免 JSON 递归，此处不重复展开正文。>",
@@ -538,20 +538,17 @@
                   }
                 },
                 "dataUrl": {
-                  "$if": {
-                    "condition": {
-                      "$ref": "item.b64_json"
+                  "$ref": "item.b64_json"
+                },
+                "output_format": {
+                  "$coalesce": [
+                    {
+                      "$ref": "item.output_format"
                     },
-                    "then": {
-                      "$concat": [
-                        "data:image/png;base64,",
-                        {
-                          "$ref": "item.b64_json"
-                        }
-                      ]
-                    },
-                    "else": null
-                  }
+                    {
+                      "$ref": "response.output_format"
+                    }
+                  ]
                 }
               }
             }

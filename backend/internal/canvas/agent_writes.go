@@ -24,11 +24,12 @@ import (
 // NodeDraft 是创建节点所需的最小输入；尺寸与 metadata 由 capability 描述符决定。
 // Position 是节点左上角的画布坐标；留空时按整批节点的实际尺寸就近排布。
 type NodeDraft struct {
-	Title    string
-	Type     string
-	Prompt   string
-	Size     string
-	Position *NodePosition
+	Title            string
+	Type             string
+	Prompt           string
+	Size             string
+	Position         *NodePosition
+	ReferenceNodeIDs []string
 }
 
 // NodePosition 是画布坐标（节点左上角），与文档里 node.position 同一含义。
@@ -42,12 +43,13 @@ type NodePosition struct {
 // 用标题回找会在标题带空白/重名/被并发改写时丢结果。
 // 位置和尺寸是实际落点，调用方据此如实描述节点在哪，不能凭请求推断。
 type CreatedNode struct {
-	ID       string       `json:"id"`
-	Title    string       `json:"title"`
-	Type     string       `json:"type"`
-	Position NodePosition `json:"position"`
-	Width    float64      `json:"width"`
-	Height   float64      `json:"height"`
+	ID             string       `json:"id"`
+	Title          string       `json:"title"`
+	Type           string       `json:"type"`
+	Position       NodePosition `json:"position"`
+	Width          float64      `json:"width"`
+	Height         float64      `json:"height"`
+	CreatedEdgeIDs []string     `json:"-"`
 }
 
 // validNodeCoordinate 与 canvas.node.move 的坐标校验一致：有限且不超出画布可表示范围。
@@ -230,6 +232,17 @@ func (s *Service) CreateUserCanvasNodes(userID, canvasID string, drafts []NodeDr
 		})
 	}
 	doc["nodes"] = nodes
+	for i, draft := range drafts {
+		for _, source := range draft.ReferenceNodeIDs {
+			edgeID, err := AppendReferenceConnection(doc, source, created[i].ID)
+			if err != nil {
+				return UserDataSummary{}, nil, err
+			}
+			if edgeID != "" {
+				created[i].CreatedEdgeIDs = append(created[i].CreatedEdgeIDs, edgeID)
+			}
+		}
+	}
 	summary, err := s.saveCanvasDocWithRevision(userID, canvasID, doc, expectedRevision)
 	if err != nil {
 		return UserDataSummary{}, nil, err

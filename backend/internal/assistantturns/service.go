@@ -82,16 +82,26 @@ func beginCollision() *Error {
 // snapshot revision. A different scope on that ID is refused. Legacy files
 // are read-only migration inputs; this method never writes them.
 func (s *Service) Begin(userID, canvasID, turnID string, input Input) (int64, error) {
+	receipt, err := s.Admit(userID, canvasID, turnID, input)
+	return receipt.RevisionBefore, err
+}
+
+type Admission struct {
+	RevisionBefore int64
+	Replayed       bool
+}
+
+func (s *Service) Admit(userID, canvasID, turnID string, input Input) (Admission, error) {
 	if len(input.SkillPins) > 4 {
-		return 0, errors.New("每轮最多选择 4 个技能")
+		return Admission{}, errors.New("每轮最多选择 4 个技能")
 	}
 	seenSkill := map[string]bool{}
 	for _, pin := range input.SkillPins {
 		if err := skills.ValidatePin(pin); err != nil {
-			return 0, err
+			return Admission{}, err
 		}
 		if seenSkill[pin.SkillID] {
-			return 0, errors.New("技能版本选择重复")
+			return Admission{}, errors.New("技能版本选择重复")
 		}
 		seenSkill[pin.SkillID] = true
 	}
@@ -100,25 +110,26 @@ func (s *Service) Begin(userID, canvasID, turnID string, input Input) (int64, er
 		businessScope = BusinessScope{Kind: "canvas", ID: canvasID}
 	}
 	if !businessScope.Valid() || strings.TrimSpace(userID) == "" || (businessScope.Kind == "canvas" && businessScope.ID != canvasID) || (businessScope.Kind == "creation" && (canvasID != "" || len(input.SelectedNodeIDs) != 0)) {
-		return 0, &Error{Reason: ReasonIdentity, Message: "助手业务范围无效"}
+		return Admission{}, &Error{Reason: ReasonIdentity, Message: "助手业务范围无效"}
 	}
 	input.BusinessScope = businessScope
 	if err := requireActor(userID, businessScope.ID); err != nil {
-		return 0, err
+		return Admission{}, err
 	}
 	id := NormalizeTurnID(turnID)
 	if id == "" {
-		return 0, errInvalidID()
+		return Admission{}, errInvalidID()
 	}
 	if s.canvas == nil && businessScope.Kind == "canvas" {
-		return 0, errors.New("画布存储不可用")
+		return Admission{}, errors.New("画布存储不可用")
 	}
 	if !s.storeReady() {
-		return 0, storeUnavailable()
+		return Admission{}, storeUnavailable()
 	}
 	var rec Record
+	var inserted bool
 	if !ValidMode(input.PermissionMode) {
-		return 0, &Error{Reason: "invalid_permission_mode", Message: "助手权限无效"}
+		return Admission{}, &Error{Reason: "invalid_permission_mode", Message: "助手权限无效"}
 	}
 	err := s.store.DB().Transaction(func(tx *gorm.DB) error {
 		existing, found, resolveErr := s.resolveIdentity(tx, id)
@@ -174,7 +185,8 @@ func (s *Service) Begin(userID, canvasID, turnID string, input Input) (int64, er
 			AssociatedTaskIDs:   associatedTasks,
 			SkillPins:           SortedSkillPins(input.SkillPins),
 		}
-		inserted, insErr := s.store.Insert(tx, recordToModel(rec, s.now()))
+		var insErr error
+		inserted, insErr = s.store.Insert(tx, recordToModel(rec, s.now()))
 		if insErr != nil {
 			return insErr
 		}
@@ -196,10 +208,10 @@ func (s *Service) Begin(userID, canvasID, turnID string, input Input) (int64, er
 		return nil
 	})
 	if err != nil {
-		return 0, err
+		return Admission{}, err
 	}
 	s.prune()
-	return rec.RevisionBefore, nil
+	return Admission{RevisionBefore: rec.RevisionBefore, Replayed: !inserted}, nil
 }
 
 // ScopeForHost returns the verified range for an open, non-undone round
@@ -331,6 +343,9 @@ func (s *Service) CompleteGenerationContext(userID, turnID string, result contex
 		envelope, err := contextcontract.Decode(rec.ContextJSON)
 		if err != nil {
 			return err
+		}
+		if err := envelope.BindVideoSelection(&result); err != nil {
+			return &Error{Reason: ReasonContext, Message: err.Error()}
 		}
 		if err := envelope.ValidateResult(result); err != nil {
 			return conflict

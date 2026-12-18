@@ -988,6 +988,56 @@ for (const dark of [false, true]) test(`creation skills: material shortcut opens
     } finally { await page.close(); }
 });
 
+for (const dark of [false, true]) test(`视频模式与模型同底色，帧位在提示词上方且可交换 dark=${dark}`, async () => {
+    fixtureConfig = { channels: [{ id: "studio", name: "创作渠道", baseUrl: "https://fixture.example", apiKey: "fixture", models: ["chat", "video"], modelProfiles: [
+        { model: "chat", capability: "text", protocol: "chat-completion" },
+        { model: "video", capability: "video", protocol: "full-video" },
+    ] }] };
+    const page = await open(1280, dark);
+    try {
+        await chooseMode(page, "video");
+        const trigger = page.locator(".video-mode-trigger");
+        const selectMode = async (name: string) => {
+            await trigger.click();
+            await page.getByRole("group", { name: "视频生成模式" }).getByRole("button", { name, exact: true }).click();
+        };
+        await selectMode("首尾帧");
+        await page.mouse.move(0, 0);
+        await page.getByRole("button", { name: "添加尾帧" }).waitFor();
+        const layout = await page.evaluate(() => {
+            const rect = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+            const bg = (selector: string) => getComputedStyle(document.querySelector(selector)!).backgroundColor;
+            return {
+                mode: bg(".video-mode-trigger"), model: bg(".creation-media-model"),
+                tops: [".video-mode-trigger", ".creation-media-model", ".creation-parameter-trigger"].map(selector => rect(selector).top),
+                above: rect(".video-frame-pair").bottom <= rect('[aria-label="给助手的消息"]').top,
+            };
+        });
+        expect(layout.mode).toBe(layout.model);
+        expect(layout.mode).not.toBe("rgba(0, 0, 0, 0)");
+        expect(new Set(layout.tops).size).toBe(1);
+        expect(layout.above).toBe(true);
+        mkdirSync(import.meta.dir + "/../../.local/cache/creation-interaction", { recursive: true });
+        await page.locator(".canvas-assistant-composer").screenshot({ path: import.meta.dir + `/../../.local/cache/creation-interaction/video-frames-${dark ? "dark" : "light"}.png`, animations: "disabled" });
+        await page.getByRole("button", { name: "添加尾帧" }).click();
+        await page.getByRole("menuitem", { name: "从资产库选择" }).click();
+        await page.getByRole("button", { name: "选择人物参考" }).click();
+        await page.getByRole("button", { name: "预览尾帧 人物参考" }).waitFor();
+        await page.getByRole("menuitem", { name: "从资产库选择" }).waitFor({ state: "hidden" });
+        await page.getByRole("button", { name: "添加首帧" }).click();
+        const chooser = page.waitForEvent("filechooser");
+        await page.getByRole("menuitem", { name: "从本地上传" }).click();
+        await (await chooser).setFiles({ name: "frame.svg", mimeType: "image/svg+xml", buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><circle cx="32" cy="32" r="25"/></svg>') });
+        await page.getByRole("button", { name: "预览首帧 frame.svg" }).waitFor();
+        expect(await page.locator(".creation-input-attachments .assistant-attachment-simple").count()).toBe(0);
+        await page.getByRole("button", { name: "交换首尾帧" }).click();
+        await page.getByRole("button", { name: "预览首帧 人物参考" }).waitFor();
+        await selectMode("全能参考");
+        expect(await page.locator(".video-reference-label").allTextContents()).toEqual(["图片1", "图片2"]);
+        expect(pageErrors.get(page)).toEqual([]);
+    } finally { await page.close(); }
+});
+
 for (const dark of [false, true]) for (const kind of ["image", "video"] as const) test(`creation materials: ${kind} mention shortcut exposes both sources dark=${dark}`, async () => {
     const page = await open(1280, dark);
     try {
@@ -1019,7 +1069,9 @@ for (const dark of [false, true]) for (const kind of ["image", "video"] as const
         await openMaterials();
         await page.getByRole("menuitem", { name: "从资产库添加素材", exact: true }).click();
         await page.getByRole("dialog", { name: "资产库", exact: true }).getByRole("button", { name: "选择人物参考", exact: true }).click();
-        await page.locator(".canvas-assistant-composer .assistant-attachments-compact").getByRole("button", { name: "移除 人物参考", exact: true }).waitFor();
+        const attachments = page.locator(".canvas-assistant-composer .assistant-attachments-compact");
+        if (kind === "video") await attachments.getByRole("button", { name: "预览首帧 人物参考", exact: true }).waitFor();
+        await attachments.getByRole("button", { name: kind === "video" ? "移除首帧" : "移除 人物参考", exact: true }).waitFor();
         expect(await mentions.isVisible()).toBe(false);
         expect(await editor.innerText()).toContain("保留正文");
         expect(await editor.innerText()).not.toMatch(/@\s*$/);
@@ -1608,6 +1660,21 @@ for (const dark of [false, true]) test("home hands off files once and preserves 
     } finally { await page.close(); }
 });
 
+test("创作页助手回复时可查看模型，切换时提示并保留原选择", async () => {
+    const page = await open();
+    try {
+        await send(page);
+        const selection = page.locator(".canvas-assistant-model");
+        const original = await selection.textContent();
+        await page.getByRole("combobox", { name: "助手模型" }).click();
+        await page.locator(".ant-cascader-menu").last().getByText("chat-alternate", { exact: true }).click();
+        await page.getByText("助手正在执行任务，请等待本轮结束后再切换模型。", { exact: true }).waitFor();
+        expect(await selection.textContent()).toBe(original);
+        finish(0);
+        await page.getByRole("button", { name: "停止回复", exact: true }).waitFor({ state: "hidden" });
+    } finally { await page.close(); }
+});
+
 test("live text tools keep the draft and show only stop during reply", async () => {
     const page = await open();
     try {
@@ -1780,15 +1847,21 @@ test("question needs explicit answer, sends identity once and restores answered 
         const admitted = page.waitForResponse(response => response.url().endsWith("/assistant/chat") && response.status() === 200);
         await page.getByRole("button", { name: "发送回答", exact: true }).click();
         await admitted;
-        const receipt = page.locator(".creation-question-history").getByText("已回答：图片", { exact: true });
-        await receipt.waitFor();
+        const receipt = page.locator("details.creation-question-history-group");
+        const summary = receipt.locator("summary").filter({ hasText: "已回答追问" });
+        await summary.waitFor();
+        expect(await receipt.locator("ol").isVisible()).toBe(false);
         expect(await page.locator(".creation-chat-user").getByText("图片", { exact: true }).count()).toBe(0);
         expect(chatBodies).toHaveLength(1);
         expect(chatBodies[0].questionAnswer).toEqual({ turnId: "t1", questionId: "q1", optionId: "1", text: "图片" });
         const answeredTurn = { ...initialTurn, turnId: "t2", userText: "图片", reply: "准备图片草稿", questionAnswer: chatBodies[0].questionAnswer };
         finish(0, answeredTurn);
         history = [...history, answeredTurn];
-        await page.reload(); await receipt.waitFor();
+        await page.reload(); await summary.waitFor();
+        expect(await receipt.locator("ol").isVisible()).toBe(false);
+        await summary.press("Enter");
+        expect(await receipt.getByText(question.question, { exact: true }).isVisible()).toBe(true);
+        expect(await receipt.locator("li").innerText()).toContain("图片");
         expect(await page.locator(".creation-question").count()).toBe(0);
         expect(await page.getByText(initialTurn.reply, { exact: true }).count()).toBe(0);
         expect(await receipt.count()).toBe(1);
@@ -3064,6 +3137,7 @@ for (const [width, dark] of [[375, false], [1280, true]] as const) test(`slow at
         expect(await editor.boundingBox()).toEqual(before);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
         await page.screenshot({ path: import.meta.dir + `/../../.local/cache/creation-interaction/attachment-ready-${width}-${dark ? "dark" : "light"}.png` });
+        await thumbnail.hover();
         await page.getByRole("button", { name: "移除 参考.svg", exact: true }).click();
         expect(await page.evaluate(url => (window as any).fixtureRevokedUrls.includes(url), previewUrl)).toBe(true);
         expect(await editor.innerText()).toBe("参考这张图，保留输入中的想法"); expect(pageErrors.get(page)).toEqual([]);
@@ -3250,6 +3324,9 @@ test("activity keeps user expansion through terminal events and respects explici
     try {
         await send(page); streams[0].enqueue(line({ type: "lifecycle", phase: "tool", toolName: "document_read", toolCallId: "read" }));
         const head = page.locator(".assistant-process-head");
+        await page.locator('.assistant-process-head[aria-expanded="true"]').waitFor();
+        await head.click();
+        expect(await head.getAttribute("aria-expanded")).toBe("false");
         await head.click();
         expect(await head.getAttribute("aria-expanded")).toBe("true");
         streams[0].enqueue(line({ type: "lifecycle", phase: "tool_end", toolName: "document_read", toolCallId: "read", success: false }));
@@ -3383,7 +3460,8 @@ test("empty process has no disclosure control and leaves after one second with r
         await send(page, "需要查看步骤");
         const processWithContent = page.locator(".creation-chat-turn:last-of-type .assistant-process");
         finish(1, { contentParts: [{ type: "tool", id: "read", toolCallId: "read", toolName: "document_read", state: "completed" }],
-            toolCalls: [{ tool: "document_read", toolCallId: "read", isError: false }], plan: [], reply: "已读取。" });
+            toolCalls: [{ tool: "document_read", toolCallId: "read", isError: false }], plan: [], reply: "已读取。",
+            attemptStartedAt: initialTurn.createdAt, completedAt: initialTurn.completedAt });
         const summary = processWithContent.locator(".assistant-process-head");
         await summary.waitFor();
         expect(await processWithContent.locator(".assistant-process-steps").evaluate(element => getComputedStyle(element, "::before").backgroundColor)).not.toBe("rgba(0, 0, 0, 0)");
@@ -3391,8 +3469,8 @@ test("empty process has no disclosure control and leaves after one second with r
         const labelBox = await summary.locator(".assistant-process-label").boundingBox();
         const metaBox = await summary.locator(".assistant-process-meta").boundingBox();
         expect(labelBox).not.toBeNull(); expect(metaBox).not.toBeNull();
-        expect(metaBox!.x).toBeGreaterThanOrEqual(labelBox!.x + labelBox!.width);
-        expect(metaBox!.x - (labelBox!.x + labelBox!.width)).toBeLessThanOrEqual(8);
+        const headingGap = await summary.locator(".assistant-process-heading").evaluate(element => parseFloat(getComputedStyle(element).columnGap));
+        expect(metaBox!.x - (labelBox!.x + labelBox!.width)).toBeCloseTo(headingGap, 1);
         await summary.hover();
         expect(await summary.evaluate(element => getComputedStyle(element).backgroundColor)).toBe("rgba(0, 0, 0, 0)");
         const hoverInk = await summary.locator(".assistant-process-meta").evaluate(element => getComputedStyle(element).color);

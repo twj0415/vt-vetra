@@ -8,15 +8,15 @@ import { renderToStaticMarkup } from "react-dom/server.node";
 import { CanvasModeMenu, createCanvasModeDockCommand } from "@/components/canvas/canvas-toolbar";
 
 describe("LibTV canvas navigation dock", () => {
-    test("keeps the centered creation rail on the same compact scale as the left view rail", () => {
+    test("uses compact navigation controls and reads the toolbar spacing tokens", () => {
         const root = resolve(import.meta.dir, "..");
         const dock = readFileSync(resolve(root, "src/components/ui/aceternity/floating-dock.tsx"), "utf8");
         const styles = readFileSync(resolve(root, "src/styles/globals.css"), "utf8");
 
-        expect(dock).toContain("navigation: { base: 32, magnified: 32, icon: 18, iconMagnified: 18, distance: 0 }");
+        expect(dock).toContain("navigation: { base: 28, magnified: 28, icon: 16, iconMagnified: 16, distance: 0 }");
         const bar = styles.match(/^    \.canvas-command-bar \{([^}]+)\}/m)?.[1];
         expect(bar).toContain("height: var(--canvas-dock-height, 44px) !important;");
-        expect(bar).toContain("padding: 4px !important;");
+        expect(bar).toContain("padding: var(--canvas-dock-padding, var(--space-1)) !important;");
     });
 
     test("the prominent add button pairs the action background with its foreground token", () => {

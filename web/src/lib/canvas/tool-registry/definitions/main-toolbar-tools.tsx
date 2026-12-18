@@ -1,4 +1,4 @@
-import { Eraser, Hand, MousePointer2, Palette, Plus, Redo2, ScanFace, Trash2, Undo2, Waypoints } from "lucide-react";
+import { Eraser, Hand, MousePointer2, Plus, Redo2, ScanFace, SlidersHorizontal, Trash2, Undo2, Waypoints } from "lucide-react";
 
 import { registerToolbarTools, type ToolDefinition } from "@/lib/canvas/tool-registry";
 import type { CanvasToolMode } from "@/types/canvas";
@@ -13,8 +13,8 @@ export const mainToolbarTools: ToolDefinition[] = [
         id: "tool-appearance",
         toolbar: "main",
         category: "appearance",
-        label: "画布外观",
-        icon: <Palette />,
+        label: "画布设置",
+        icon: <SlidersHorizontal />,
         defaultVisible: true,
         defaultOrder: 48,
         expands: true,

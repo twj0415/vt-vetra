@@ -55,6 +55,9 @@ Tauri / Go sidecar / local dev
 | 生成结果绑定 | `backend/internal/taskbinding` | 将已交付产物绑定到原先指定的画布节点；多张图片按创建前记录的 `outputNodeIds` 与输出序号逐项核对，不新建上游任务 |
 | Seedream 图片与图层 | `generation/image_seedream.go`、`task/seedream_outputs.go`、`app/seedream_outputs.go`、`canvas/seedream_outputs.go` | 按所选渠道提交原生拆层或关联组图；变量数量输出按任务和序号生成独立画布节点，保留图层元数据及删除标记，复用现有资源交付与画布版本校验 |
 | 生成域 | `backend/internal/generation` | 统一生成输入、引用、能力、registry 协议调度和失败归类 |
+| 视频生成模式 | `web/src/components/video-mode-picker.tsx`、`web/src/lib/video-mode.ts`、`backend/internal/contextcontract/generation.go`、`backend/internal/modelcatalog/capability.go` | 创作和画布共用模式选择、首尾帧绑定和原声设置。创作在准备结果保存前核对角色，任务准入按模型能力校验素材和模式 |
+| 优云智算 ComfyUI | `plugin-packages/comfyui-video/manifest.json`、`web/src/services/api/comfy-video.ts`、`backend/internal/generation/comfy_video.go`、`backend/internal/generation/comfy_h3.go` | 模型规格、节点探测、MiniMax H3 工作流组装、素材上传、提交、查询和 MP4 取回 |
+| AutoDL | `plugin-packages/autodl-video/manifest.json`、`web/src/services/api/autodl-video.ts`、`backend/internal/generation/autodl_video.go`、`backend/internal/generation/protocol.go` | H3 网关探测、生成模式和参考素材映射、提交、轮询、取消和 MP4 取回 |
 | 视频结果取回 | `backend/internal/generation/video_delivery.go` | 视频入口共用下载重试、10 秒无进展检测和原任务结果刷新；通过所选供应商协议查询原任务获取新地址，不重新生成。认证由所选协议提供，跨域媒体请求清除供应商凭据 |
 | 供应商适配 | `backend/internal/provider`, `protocol`, `outbound` | 外部模型 API、自定义渠道和插件协议 |
 | 模型目录 | `backend/internal/modelcatalog` | 能力合同、渠道目录校验/解析/合并与 通用视频能力归一化；出站 HTTP 仍走 outbound |

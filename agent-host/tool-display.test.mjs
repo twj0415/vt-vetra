@@ -50,6 +50,7 @@ test('failed tool results distinguish write conflicts and ambiguous media withou
   const { toolOutcome } = await import('./tool-display.mjs');
   const failed = reason => ({ isError: true, content: [{ type: 'text', text: `<harness>\n[error] ${reason}: /private/path\n</harness>` }] });
   expect(toolOutcome('canvas_node_configure', failed('revision_conflict'))).toBe('画布已有其他修改，已保留当前内容');
+  expect(toolOutcome('canvas_get', { isError: true, content: [{ type: 'text', text: '<harness>\n[error] canvas_read_field_missing\n</harness>' }] })).toBe('找不到指定的字段');
   expect(toolOutcome('canvas_node_configure', failed('node_field_conflict_already_reported'))).toBe('该字段已有冲突，本轮跳过重复写入');
   expect(toolOutcome('canvas_nodes_create', failed('unsupported_node_type'))).toBe('当前画布不支持直接创建这种节点');
   expect(toolOutcome('canvas_nodes_create', failed('Validation failed for tool "canvas_nodes_create"'))).toBe('节点参数格式有误，本次未写入');

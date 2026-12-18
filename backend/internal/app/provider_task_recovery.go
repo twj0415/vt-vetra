@@ -218,7 +218,14 @@ func (s *Service) queryFailedProviderTask(ctx context.Context, task *model.Task,
 		return nil, err
 	}
 	if result == nil {
-		_ = s.log(task.UserID, task.ID, "info", "人工查询完成，上游任务仍在处理", providerStatus)
+		message := "人工查询完成，上游任务仍在处理"
+		switch providerStatus {
+		case generation.ComfyJobMissing:
+			message = "当前 ComfyUI 实例查不到原任务，请核对原实例和输出目录"
+		case "status_unavailable":
+			message = "暂时无法确认上游任务状态，请稍后再取回结果"
+		}
+		_ = s.log(task.UserID, task.ID, "info", message, providerStatus)
 		task.CanQueryProviderResult = s.canQueryProviderResult(*task)
 		return &ProviderTaskQueryResult{Task: taskForOutput(*task), ProviderStatus: providerStatus, Recovered: false}, nil
 	}

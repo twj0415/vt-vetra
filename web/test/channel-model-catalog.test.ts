@@ -124,6 +124,49 @@ describe("public channel model catalog", () => {
         expect(requests[0]?.url).toBe("/ai/models");
         expect(requests[0]?.data).toMatchObject({ baseUrl: "https://manual.example", apiKey: "synthetic-local" });
     });
+    test("catalog refresh for a manually configured ComfyUI model probes its nodes", async () => {
+        const requests: Array<Record<string, unknown>> = [];
+        const nodes = Object.fromEntries([
+            "MiniMaxH3ImageToVideo", "MiniMaxH3ReferenceToVideo", "VHS_VideoCombine", "VHS_LoadVideo",
+            "VHS_LoadAudioUpload", "PathchSageAttentionKJ", "EasyCache", "ModelPatchTorchSettings",
+        ].map((name) => [name, {}]));
+        axios.request = (async (request: Record<string, unknown>) => {
+            requests.push(request);
+            return { status: 200, data: nodes };
+        }) as typeof axios.request;
+        const model = "minimax-h3-int8";
+        const channel = createModelChannel({
+            baseUrl: "https://comfy.example/proxy",
+            models: [model],
+            modelProfiles: [{ model, capability: "video", protocol: "comfyui-video", authType: "none" }],
+        });
+        const { signal } = new AbortController();
+        expect(await fetchChannelModels(channel, true, signal)).toEqual({ models: [model], catalog: [{ id: model, modelType: "video" }] });
+        expect(requests).toHaveLength(1);
+        expect(requests[0]).toMatchObject({ method: "get", url: "/api/ai/custom", headers: { "x-canvas-upstream-url": "https://comfy.example/proxy/object_info" } });
+        expect(requests[0]?.signal).toBe(signal);
+    });
+    test("AutoDL refresh checks the engine and gateway contract with GET only", async () => {
+        const requests: Array<Record<string, unknown>> = [];
+        const capabilities = { modes: ["t2va", "i2va", "fl2va", "l2va", "ref2va"], preset_names: ["draft", "balanced", "quality"] };
+        axios.request = (async (request: Record<string, unknown>) => {
+            requests.push(request);
+            return { status: 200, data: requests.length % 2 ? { status: "ok", comfyui: "ready" } : capabilities };
+        }) as typeof axios.request;
+        const model = "minimax-h3-cloud";
+        const channel = createModelChannel({
+            baseUrl: "https://gateway.example/proxy/v1/",
+            models: [model],
+            modelProfiles: [{ model, capability: "video", protocol: "autodl-video", authType: "none" }],
+        });
+        expect((await fetchChannelModels(channel, true)).models).toEqual([model]);
+        expect(requests).toHaveLength(2);
+        for (const [index, suffix] of ["health", "v1/capabilities"].entries()) {
+            expect(requests[index]).toMatchObject({ method: "get", url: "/api/ai/custom", headers: { "x-canvas-upstream-url": `https://gateway.example/proxy/${suffix}` } });
+        }
+        capabilities.modes.pop();
+        await expect(fetchChannelModels(channel, true)).rejects.toThrow("缺少生成模式");
+    });
     test("backend catalogue authentication failure keeps its actionable message", async () => {
         apiClient.request = (async () => ({ status: 502, data: { code: 502, data: null, msg: "模型服务鉴权失败，请检查 API Key", reason: "bad_gateway" } })) as typeof apiClient.request;
         await expect(fetchChannelModels(createModelChannel({ apiKey: "synthetic-invalid" }), true)).rejects.toThrow("模型服务鉴权失败，请检查 API Key");

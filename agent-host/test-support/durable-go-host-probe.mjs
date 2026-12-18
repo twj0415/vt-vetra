@@ -17,6 +17,11 @@ function send(res, model, tool, args = {}) {
 }
 const provider = createServer(async (req, res) => {
   const request = await readBody(req); modelCalls++;
+  if (config.scenario === 'linked-drafts') {
+    if (modelCalls > 1) return send(res, request.model);
+    const nodes = Array.from({ length: 11 }, (_, i) => ({ type: 'video', title: `镜头 ${i + 1}`, prompt: `scene-${i}`, referenceNodeIds: ['n1'] }));
+    return send(res, request.model, 'canvas_nodes_create', { nodes, layout: 'column', finishTurn: true });
+  }
   if (phase === 'crash' && modelCalls === 2) return; // Actual nodes committed; host killed during next model request.
   const results = request.messages.filter((message) => message.role === 'tool');
   if (!results.length) return send(res, request.model, 'canvas_nodes_create', { expectedRevision: 1, nodes: [{ type: 'video', title: 'one' }, { type: 'video', title: 'two' }] });
@@ -87,6 +92,22 @@ async function runProbe() {
   }
   await start();
   if (config.attachments) return importImages();
+  if (config.scenario === 'linked-drafts') {
+    const { canvasId, turnId } = config;
+    const response = await api('/chat', { canvasId, turnId, scope: { kind: 'canvas', id: canvasId }, revisionBefore: 1,
+      message: '用现有节点作参考，创建 11 个视频节点，填好提示词并排成一列。' });
+    const end = JSON.parse((await response.text()).trim().split('\n').at(-1));
+    assert.equal(end.type, 'turn_end', JSON.stringify(end));
+    assert.equal(end.error, null, JSON.stringify(end));
+    assert.equal(end.reply, '已创建 11 个节点，添加 11 条参考连线。', JSON.stringify(end));
+    assert.equal(end.toolCalls.length, 1);
+    assert.equal(end.change.createdNodeIds.length, 11);
+    assert.equal(end.change.createdEdgeIds.length, 11);
+    assert.equal(end.change.revisionAfter, 2);
+    assert.equal(modelCalls, 1);
+    assert.equal((await backend('/assistant/runtime/turns/' + turnId)).value.data.open, false);
+    return;
+  }
   let progress;
   const pending = api('/chat', { canvasId: config.canvasId, turnId: config.turnId, message: 'Create two video drafts and reference the existing node.', revisionBefore: 1 }).then(async response => {
     let buffer = '';

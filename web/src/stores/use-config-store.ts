@@ -419,6 +419,7 @@ export type AiConfig = {
     audioVolume: string;
     audioInstructions: string;
     videoSeconds: string;
+    videoIntent?: string;
     vquality: string;
     videoGenerateAudio: string;
     generationParameters?: string;

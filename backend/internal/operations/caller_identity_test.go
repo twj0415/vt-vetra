@@ -3,6 +3,7 @@ package operations_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -118,6 +119,31 @@ func opErr(t *testing.T, err error) *operations.Error {
 		t.Fatalf("期望结构化操作错误，得到 %v", err)
 	}
 	return typed
+}
+
+func TestAssistantCreatesVideoNodesInOneRevision(t *testing.T) {
+	h := newHarness(t)
+	nodes := make([]map[string]string, 33)
+	for i := range nodes {
+		nodes[i] = map[string]string{"title": fmt.Sprintf("分镜视频 %02d", i+1), "type": "video"}
+	}
+	params := map[string]any{"canvasId": h.canvasID, "expectedRevision": h.revision, "nodes": nodes}
+	_, err := h.execute(t, h.assistant(), "canvas.nodes.create", "oversize", params)
+	if opErr(t, err).Reason != "invalid_batch" || h.revisionNow(t) != h.revision {
+		t.Fatalf("超限批次应整批拒绝: %v", err)
+	}
+	params["nodes"] = nodes[:32]
+	for _, retry := range []bool{false, true} {
+		result, err := h.execute(t, h.assistant(), "canvas.nodes.create", "batch-video", params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var receipt struct{ Created []struct{ ID string } }
+		raw, err := json.Marshal(result.Result)
+		if err != nil || json.Unmarshal(raw, &receipt) != nil || len(receipt.Created) != 32 || result.Replayed != retry || h.revisionNow(t) != h.revision+1 {
+			t.Fatalf("批量创建回执异常: replayed=%t count=%d revision=%d", result.Replayed, len(receipt.Created), result.Revision)
+		}
+	}
 }
 
 func TestSameWriteOperationAcrossManualAssistantExternal(t *testing.T) {

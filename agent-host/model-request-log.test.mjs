@@ -27,6 +27,8 @@ test('tool-only responses are valid and are not reported as empty', async () => 
     const {events} = await observe('data: ' + JSON.stringify(payload) + '\n\ndata: [DONE]\n\n');
     assert.equal(events.at(-1).outcome, 'succeeded');
     assert.equal(events.at(-1).responseBody.hasToolCalls, true);
+    const timing = events.at(-1).responseBody._vetraTiming;
+    assert(timing.headersMs >= 0 && timing.firstOutputMs >= timing.headersMs && timing.elapsedMs >= timing.firstOutputMs);
   }
 });
 

@@ -11,6 +11,7 @@ import { useCreationPreferencesStore } from "@/stores/use-creation-preferences-s
 import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
 
 const mode = new URLSearchParams(location.search).get("mode") === "video" ? "video" : "image";
+const withFrames = new URLSearchParams(location.search).has("frames");
 const channel = createModelChannel({ id: "fixture", name: "Fixture", baseUrl: "https://example.invalid", apiKey: "fixture", models: [`${mode}-a`, `${mode}-b`] });
 channel.modelProfiles = channel.models.map((model) => {
     const capabilityConfig = defaultModelCapabilityConfig(mode === "image" ? "openai-image" : "openai-videos");
@@ -18,6 +19,11 @@ channel.modelProfiles = channel.models.map((model) => {
     capabilityConfig.video!.ratios = model.endsWith("-a") ? ["16:9", "9:16"] : ["9:16"];
     capabilityConfig.video!.defaultRatio = "9:16";
     capabilityConfig.video!.duration = { selection: "enum", values: [5, 10], default: 5 };
+    if (withFrames) {
+        capabilityConfig.video!.operations = ["text_to_video", "image_to_video", "reference_to_video"];
+        capabilityConfig.video!.references.maxImages = 2;
+        capabilityConfig.video!.endFrame = true;
+    }
     return { model, displayName: model, capability: mode, protocol: mode === "image" ? "openai-image" : "openai-videos", capabilityConfig };
 });
 const config = { ...defaultConfig, channels: [channel], imageModel: "fixture::image-a", videoModel: "fixture::video-a" };
@@ -26,15 +32,19 @@ useCreationPreferencesStore.setState({ preferences: { [mode]: { model: `fixture:
 const initial: CanvasNodeData = { id: "source", type: mode === "image" ? CanvasNodeType.Image : CanvasNodeType.Video, title: "Fixture", width: 500, height: 300, position: { x: 0, y: 0 }, metadata: { model: `fixture::${mode}-a`, size: "16:9", seconds: "10", count: 2, generateAudio: "false", watermark: "false", prompt: "Fixture prompt" } };
 
 function Harness() {
-    const [node, setNode] = useState(initial);
+    const [node, setNode] = useState<CanvasNodeData>(withFrames ? { ...initial, metadata: { ...initial.metadata, videoMode: "image_to_video" } } : initial);
     const [next, setNext] = useState<CanvasNodeData>();
+    const [running, setRunning] = useState(false);
     const preferences = useCreationPreferencesStore(state => state.preferences);
     const hydrated = useCreationPreferencesStore(state => state.hydrated);
     return <main style={{ padding: 24, maxWidth: 680 }}>
         <output data-testid="preferences-hydrated">{String(hydrated)}</output>
         <section data-testid="node-panel">
-            <CanvasNodePromptPanel projectId="fixture" node={node} isRunning={false} onPromptChange={() => {}} onConfigChange={(_id, patch) => setNode(current => ({ ...current, metadata: { ...current.metadata, ...patch } }))} onGenerate={() => { throw new Error("Fixture cannot generate"); }} />
+            <CanvasNodePromptPanel projectId="fixture" node={node} isRunning={running} onPromptChange={() => {}}
+                mentionReferences={withFrames ? ["A", "B"].map(id => ({ id, nodeId: id, kind: "image", title: id, label: id, active: true })) : []}
+                onConfigChange={(_id, patch) => setNode(current => ({ ...current, metadata: { ...current.metadata, ...patch } }))} onGenerate={() => { throw new Error("Fixture cannot generate"); }} />
         </section>
+        <button onClick={() => setRunning(!running)}>Toggle running</button>
         <button onClick={() => setNext({ ...initial, id: "next", metadata: preferredMediaGeneratorMetadata(config, mode) })}>New node</button>
         <output data-testid="current-config">{JSON.stringify(buildGenerationConfig(config, node, mode))}</output>
         <output data-testid="next-config">{next ? JSON.stringify(buildGenerationConfig(config, next, mode)) : ""}</output>

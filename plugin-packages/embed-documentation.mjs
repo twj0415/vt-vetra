@@ -37,8 +37,8 @@ ${contractEnd}`;
 }
 
 const roster = JSON.parse(await readFile(join(root, "desktop-protocols.json"), "utf8"));
-if (Object.keys(roster).length !== 12 || new Set(Object.values(roster)).size !== 12) {
-  throw new Error("expected 12 distinct desktop protocols");
+if (Object.keys(roster).length !== 14 || new Set(Object.values(roster)).size !== 14) {
+  throw new Error("expected 14 distinct desktop protocols");
 }
 const requestedPackageIDs = new Set(process.argv.slice(2).map((value) => value.trim()).filter(Boolean));
 const packageDirectories = Object.keys(roster)

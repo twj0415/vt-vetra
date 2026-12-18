@@ -1,6 +1,6 @@
 // 助手执行流程的唯一模型：文本、图片、视频三种模式和画布助手共用。
 // 输入一轮的事实（有序内容、旧形态工具记录、生成回执汇总），输出有序步骤和顶部一行。
-// 顶部只写整体状态和总时间；做了哪些事由展开后的步骤说明，不在顶部重复数量。
+// 画布完成时只统计计划步骤，工具调用和阶段说明留在展开详情中。
 import type { AgentToolCall, AssistantContentPart, AssistantSkillRouting, CreationPlanStep } from "@/services/api/agent-assistant";
 import { assistantActivityGroup, assistantActivityLabel, assistantActivityMany, isPlanTool, type AssistantActivityState } from "@/lib/assistant-activity-copy";
 import { isCreationQuestion } from "@/lib/assistant-tool-resolution";
@@ -28,7 +28,7 @@ export type ProcessGeneration = {
 
 export type ProcessInput = {
     canvas?: boolean;
-    /** Only public stage updates taken from text blocks before a tool call. */
+    /** 由画布从公开文本中识别的阶段说明。 */
     stageNotes?: ReadonlyMap<string, string>;
     parts?: AssistantContentPart[];
     tools?: ProcessTool[];
@@ -193,13 +193,17 @@ export function buildProcessView(input: ProcessInput): ProcessView {
     const generationFailed = Boolean(batch && !batch.active && !batch.completed && batch.failed);
     const state: AssistantActivityState = live ? "running"
         : input.canvas && input.waitingForAnswer ? "pending"
+        : input.canvas && input.outcome === "stopped" ? "interrupted"
         : input.outcome === "failed" || failedRows.length || generationFailed ? "failed"
         : input.outcome === "interrupted" || input.outcome === "stopped" || interrupted ? "interrupted"
         : input.waitingForAnswer || pendingPlan ? "pending" : "completed";
 
-    const lastPart = input.parts?.filter(part => part.type === "text" ? part.text.trim() : part.type === "tool").at(-1);
+    const lastPart = input.parts?.findLast(part => part.type === "text" ? part.text.trim() && !input.stageNotes?.has(part.id) : part.type === "tool");
     const phase: ProcessPhase = !live ? "done" : delegated ? "delegated" : lastPart?.type === "text" ? "writing" : "working";
     const runningRow = [...rows].reverse().find(row => row.state === "running");
+    // A streamed batch can still grow. Only the execution event confirms its size.
+    const canvasAction = input.canvas && (runningRow ?? rows.at(-1));
+    const activeWrite = canvasAction && canvasAction.activityGroup === "canvas" && (canvasAction.state === "pending" || canvasAction.state === "running");
     const runningStep = plan?.find(step => step.state === "running");
     const noun = generation ? nounOf(generation.kind) : "";
     const unit = generation ? unitOf(generation.kind) : "";
@@ -207,12 +211,14 @@ export function buildProcessView(input: ProcessInput): ProcessView {
     // 标题只说能确认的事：执行中的那一步；正文在输出时“正在写回复”；其余时间模型在读内容、推理，统称“正在思考”。
     const label = input.syncing ? "正在确认进度"
         : input.waitingForAnswer ? "等待你的回答"
+        : live && activeWrite ? canvasAction.label
         : live && input.canvas && runningStep ? progressiveTitle(runningStep.title)
         : live && input.canvas && !runningRow && phase === "working" ? "正在处理"
         : live ? runningRow ? runningRow.label : runningStep ? progressiveTitle(runningStep.title) : phase === "writing" ? "正在写回复" : "正在思考"
         : state === "failed" ? generationFailed ? `${noun}生成失败` : failedRows.length ? failedLabel(failedRows.at(-1)!) : "处理遇到问题"
         : state === "interrupted" ? input.outcome === "stopped" ? "已停止" : "处理已中断"
         : state === "pending" ? "等待继续"
+        : input.canvas && plan?.length ? `已完成 ${plan.length} 个步骤`
         : batch && (batch.failed || batch.attention || batch.cancelled) ? "生成结束" : "已完成";
 
     // 第二段只放整体结论：多步失败的总数、部分失败的数量、计划未开始的步数。生成中的进度已在标题里。

@@ -524,7 +524,7 @@
             "type": "string"
           },
           "minItems": 1,
-          "maxItems": 8
+          "maxItems": 32
         },
         "kind": {
           "type": "string",
@@ -1163,8 +1163,43 @@
         "canvasId": {
           "type": "string"
         },
+        "edit": {
+          "additionalProperties": false,
+          "properties": {
+            "match": {
+              "description": "原文字面量。before/after 要求唯一匹配。",
+              "type": "string"
+            },
+            "mode": {
+              "enum": [
+                "replaceAll",
+                "before",
+                "after",
+                "append",
+                "prepend"
+              ],
+              "type": "string"
+            },
+            "text": {
+              "description": "仅填新增或替换的文字，保留需要的空格与换行。",
+              "type": "string"
+            }
+          },
+          "required": [
+            "mode",
+            "text"
+          ],
+          "type": "object"
+        },
         "expectedRevision": {
           "type": "integer"
+        },
+        "layout": {
+          "enum": [
+            "row",
+            "column"
+          ],
+          "type": "string"
         },
         "nodes": {
           "items": {
@@ -1189,9 +1224,24 @@
               "prompt": {
                 "type": "string"
               },
+              "referenceNodeIds": {
+                "description": "从这些已有节点连接到新节点。整批最多 64 条。",
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 64,
+                "type": "array",
+                "uniqueItems": true
+              },
               "size": {
                 "description": "图片或视频的目标宽高比，如 9:16。未指定则省略。",
                 "maxLength": 32,
+                "type": "string"
+              },
+              "sourceNodeId": {
+                "description": "复制已有节点的可编辑原文，省略 prompt。",
+                "minLength": 1,
                 "type": "string"
               },
               "title": {
@@ -1216,7 +1266,7 @@
             ],
             "type": "object"
           },
-          "maxItems": 8,
+          "maxItems": 32,
           "minItems": 1,
           "type": "array"
         },
@@ -1250,7 +1300,7 @@
   },
   {
     "id": "canvas.nodes.update",
-    "summary": "一次保存多个节点各自的名称 title、正文或提示词草稿 content、视频时长 seconds。只传要修改的字段，时长用数字字符串。任一项失败整批取消。",
+    "summary": "批量修改标题、正文、提示词、视频时长。局部修改用 edit，按原稿复制用 sourceNodeId，均省略 content。整批提交。",
     "readOnly": false,
     "scope": "canvas",
     "params": {
@@ -1258,6 +1308,34 @@
       "properties": {
         "canvasId": {
           "type": "string"
+        },
+        "edit": {
+          "additionalProperties": false,
+          "properties": {
+            "match": {
+              "description": "原文字面量。before/after 要求唯一匹配。",
+              "type": "string"
+            },
+            "mode": {
+              "enum": [
+                "replaceAll",
+                "before",
+                "after",
+                "append",
+                "prepend"
+              ],
+              "type": "string"
+            },
+            "text": {
+              "description": "仅填新增或替换的文字，保留需要的空格与换行。",
+              "type": "string"
+            }
+          },
+          "required": [
+            "mode",
+            "text"
+          ],
+          "type": "object"
         },
         "expectedRevision": {
           "minimum": 1,
@@ -1274,10 +1352,42 @@
               "content": {
                 "type": "string"
               },
+              "edit": {
+                "additionalProperties": false,
+                "properties": {
+                  "match": {
+                    "description": "原文字面量。before/after 要求唯一匹配。",
+                    "type": "string"
+                  },
+                  "mode": {
+                    "enum": [
+                      "replaceAll",
+                      "before",
+                      "after",
+                      "append",
+                      "prepend"
+                    ],
+                    "type": "string"
+                  },
+                  "text": {
+                    "description": "仅填新增或替换的文字，保留需要的空格与换行。",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "mode",
+                  "text"
+                ],
+                "type": "object"
+              },
               "nodeId": {
                 "type": "string"
               },
               "seconds": {
+                "type": "string"
+              },
+              "sourceNodeId": {
+                "minLength": 1,
                 "type": "string"
               },
               "title": {
@@ -2467,6 +2577,7 @@
     "scope": "canvas",
     "params": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "canvasId": {
           "type": "string"
@@ -2474,19 +2585,15 @@
         "query": {
           "type": "string"
         },
-        "kind": {
-          "type": "string",
-          "enum": [
-            "image",
-            "video",
-            "audio"
-          ]
-        },
         "page": {
-          "type": "integer"
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000
         },
         "pageSize": {
-          "type": "integer"
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 20
         }
       },
       "required": [
@@ -2510,6 +2617,7 @@
     "scope": "canvas",
     "params": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "canvasId": {
           "type": "string"
@@ -2526,10 +2634,14 @@
           ]
         },
         "page": {
-          "type": "integer"
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000
         },
         "pageSize": {
-          "type": "integer"
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 20
         }
       },
       "required": [

@@ -118,6 +118,7 @@ func changeFromReceipts(record Record, receipts []model.AgentOpRecord) (*Change,
 				change.TimelineUpdated = true
 			}
 		case "canvas.nodes.create", "canvas.storyboard_group.create", "canvas.assets.import":
+			change.CreatedEdgeIDs = uniqueSorted(append(change.CreatedEdgeIDs, stringItems(item.payload["createdEdgeIds"])...))
 			for _, raw := range docItems(item.payload["created"]) {
 				if id, _ := raw["id"].(string); id != "" && !slices.Contains(change.CreatedNodeIDs, id) {
 					change.CreatedNodeIDs = append(change.CreatedNodeIDs, id)

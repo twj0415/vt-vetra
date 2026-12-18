@@ -2,6 +2,12 @@ import referenceVideoErrors from "./fixtures/reference-video-errors.json";
 import { describe, expect, test } from "bun:test";
 import { ApiError } from "../src/services/api/request";
 
+test("模型账号权限拒绝优先于通用请求错误", () => {
+    const error = { type: "invalid_request_error", message: "model [example] is not allowed for user type [personal_free_user] (HTTP 400, 11158)" };
+    expect(explainGenerationError({ error }).category).toBe("permission");
+    expect(explainGenerationError({ error: { ...error, message: "parameter is not allowed" } }).category).toBe("invalid_params");
+});
+
 test("reference transport admission identifies blocked inputs and survives persisted display", () => {
     const message = "当前渠道需要在线素材链接：参考图片 2、参考视频 1无法直接读取。请替换为可访问的 HTTPS 链接，或切换支持本地素材的渠道";
     const failure = explainGenerationError(new ApiError(message, { status: 400, reason: "reference_media_requires_url" }));
@@ -251,10 +257,11 @@ describe("shared error catalog", () => {
 
 describe("generation error classification", () => {
     test("all declared gateway error codes match the shared backend contract", () => {
-        expect(Object.keys(gatewayCodes)).toHaveLength(51);
+        expect(Object.keys(gatewayCodes)).toHaveLength(53);
         for (const [code, category] of Object.entries(gatewayCodes)) {
             expect(explainGenerationError({ code, message: "opaque provider message" }).category).toBe(category);
-            expect(explainGenerationError({ status: 400, data: { error: { code } } }).category).toBe(category);
+            const wrapper = ["bad_response_status_code", "upstream_rejected", "upstream_error"].includes(code);
+            expect(explainGenerationError({ status: 400, data: { error: { code } } }).category).toBe(wrapper ? "invalid_params" : category);
         }
     });
     test("an explicit video queue rejection is translated and safe to retry", () => {

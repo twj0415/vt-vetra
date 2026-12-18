@@ -28,6 +28,7 @@ export function localTaskHistoryFromProjects(projects: CanvasProject[]): Generat
                 status,
                 progress: metadata?.taskProgress ?? (status === "succeeded" ? 100 : status === "running" ? 50 : undefined),
                 stage: metadata?.taskStage,
+                execution: metadata?.taskExecution,
                 prompt: metadata?.prompt || node.title || "未命名本地任务",
                 model: metadata?.model,
                 provider: metadata?.taskProvider || "local",

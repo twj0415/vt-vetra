@@ -10,6 +10,71 @@ const fixture = (count = 23) => ({ result: { canvasId: 'canvas', canvas: {
 } } });
 
 describe('bounded authenticated canvas read view', () => {
+  test('batch text ranges, selected node summaries and linked edges use the same bounded reader', () => {
+    const board = fixture(11);
+    const nodeIds = board.result.canvas.nodes.map(n => n.id);
+    const request = { nodeIds, fieldPath: '/metadata/prompt', textOffset: 0, textLength: 8000, expectedRevision: 399 };
+    const batch = canvasReadView(board, request).result;
+    expect(batch.values).toHaveLength(11);
+    expect(batch.values[10].value).toBe('real prompt 10');
+    const first = canvasReadView(board, { ...request, textLength: 4 }).result.values[0];
+    expect(first.value).toBe('real');
+    expect(canvasReadView(board, first.readView).result.value).toBe(' pro');
+    expect(canvasReadView(board, { nodeIds }).result.values.map(item => item.nodeId)).toEqual(nodeIds);
+    expect(canvasReadView(board, { nodeIds, textLength: 8000 }).result.values[0].value.title).toBe('shot-0');
+    board.result.canvas.nodes[0].metadata.content = '正文';
+    expect(() => canvasReadView(board, { nodeId: 'node-0', fieldPath: '/text' })).toThrow('/metadata/content');
+    board.result.canvas.connections = [{ fromNodeId: 'node-2', toNodeId: 'node-1' }, { fromNodeId: 'node-1', toNodeId: 'node-0' }];
+    expect(canvasReadView(board, { section: 'connections', nodeIds: ['node-0'] }).result.canvas.connections).toEqual(board.result.canvas.connections.slice(1));
+    expect(canvasReadView(board, { nodeId: 'node-0', fieldPath: '/metadata', textLength: 8000 }).result.readView.type).toBe('objectEntries');
+  });
+  test('a spatial command gets all 56 IDs and positions without adding historical prompts to the snapshot', () => {
+    const board = fixture(56);
+    board.result.canvas.nodes[55].position = { x: 700, y: 120 };
+    const input = '把左边的提示词复制到右边微动版';
+    const view = canvasDraftContext(board, [], input);
+    expect(view.layout.rows).toHaveLength(56);
+    expect(view.layout.rows.at(-1)).toEqual(['node-55', 'video', 'shot-55', 700, 120, undefined, false]);
+    expect(JSON.stringify(view)).not.toContain('real prompt');
+    expect(canvasDraftContext(board, [], '解释一下视频参数')).not.toHaveProperty('layout');
+    expect(canvasDraftContext(fixture(100), [], input)).not.toHaveProperty('layout');
+  });
+  test('batch reads keep ID order, revision, empty drafts and long-field cursors', () => {
+    const board = fixture(11);
+    const nodeIds = board.result.canvas.nodes.map(node => node.id).reverse();
+    const request = { nodeIds, fieldPath: '/metadata/composerContent', expectedRevision: 399 };
+    board.result.canvas.nodes[0].metadata.composerContent = '';
+    const result = canvasReadView(board, request).result;
+    expect(result.values.map(item => item.nodeId)).toEqual(nodeIds);
+    expect(result.values[0].value).toBe('real prompt 10');
+    expect(result.values.at(-1).value).toBe('');
+    board.result.canvas.nodes[10].metadata.composerContent = '词'.repeat(10000);
+    const partial = canvasReadView(board, request).result;
+    expect(partial.readView.complete).toBe(false);
+    expect(canvasReadView(board, partial.values[0].readView).result.readView.nextTextOffset).toBe(8000);
+    expect(() => canvasReadView(board, { ...request, expectedRevision: 400 })).toThrow('canvas_read_revision_changed');
+    expect(() => canvasReadView(board, { ...request, nodeIds: ['node-0', 'node-0'] })).toThrow('invalid_canvas_read_view');
+  });
+  test('media draft reads match the editor, including paging and explicitly cleared drafts', () => {
+    const board = fixture(1);
+    const node = board.result.canvas.nodes[0];
+    const request = { nodeId: node.id, fieldPath: '/metadata/composerContent', textLength: 4, expectedRevision: 399 };
+    for (const type of ['image', 'video', 'audio']) {
+      node.type = type;
+      expect(canvasReadView(board, request).result).toMatchObject({ value: 'real', readView: { complete: false, nextTextOffset: 4 } });
+      expect(canvasReadView(board, { ...request, textOffset: 4 }).result.value).toBe(' pro');
+      expect(node.metadata).not.toHaveProperty('composerContent');
+    }
+    node.metadata.composerContent = '';
+    expect(canvasReadView(board, request).result.value).toBe('');
+    node.metadata.composerContent = '新草稿';
+    expect(canvasReadView(board, request).result.value).toBe('新草稿');
+    delete node.metadata;
+    expect(canvasReadView(board, request).result.value).toBe('');
+    node.type = 'markdown';
+    expect(() => canvasReadView(board, request)).toThrow('canvas_read_field_missing');
+  });
+
   test('an absent node error is an empty result, while unknown fields and nodes still fail', () => {
     const board = fixture(1);
     const request = { nodeId: 'node-0', fieldPath: '/metadata/errorDetails', textLength: 100 };

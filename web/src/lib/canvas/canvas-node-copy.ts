@@ -80,6 +80,7 @@ export function isolateCopiedNodeMetadata(node: CanvasNodeData, idMap: ReadonlyM
     metadata.videoEndFrameNodeId = remapReferenceId(node.metadata?.videoEndFrameNodeId, idMap);
     metadata.videoMiddleFrameNodeId = remapReferenceId(node.metadata?.videoMiddleFrameNodeId, idMap);
     metadata.videoReferenceOrder = remapReferenceIds(node.metadata?.videoReferenceOrder,idMap);
+    metadata.videoMutedInputs = remapReferenceIds(node.metadata?.videoMutedInputs, idMap);
 
     const characterViewNodeIds = node.metadata?.characterViewNodeIds;
     const copiedCharacterViewNodeIds = characterViewNodeIds ? {

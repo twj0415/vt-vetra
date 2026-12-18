@@ -17,14 +17,14 @@ import { VIDEO_RESOLUTION_CAPABILITY_OPTIONS } from "@/lib/video-generation-opti
 const ratioOptions = ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"];
 const operationOptions = [
     { label: "文生视频", value: "text_to_video" },
-    { label: "图生视频", value: "image_to_video" },
-    { label: "全模态参考", value: "reference_to_video" },
+    { label: "首尾帧", value: "image_to_video" },
+    { label: "全能参考", value: "reference_to_video" },
     { label: "视频续写", value: "extend" },
     { label: "局部修改", value: "inpaint" },
     { label: "元素替换", value: "replace_element" },
     { label: "运镜调整", value: "camera_motion" },
     { label: "风格迁移", value: "style_transfer" },
-    { label: "音频生视频", value: "audio_to_video" },
+    { label: "全能参考 · 纯音频", value: "audio_to_video" },
 ];
 
 function ImageSizeHelp() {
@@ -342,6 +342,9 @@ export function ModelCapabilityEditor({ value, limits, onChange, protocol, capab
                             />
                             <NumberField label="单张图片上限 MB" value={bytesToMB(profile.references.maxImageBytes)} min={0} max={contract && bytesToMB(contract.references.maxImageBytes)} disabled={disabled} onChange={(value) => updateReferences({ maxImageBytes: mbToBytes(value) })} />
                             {contract?.mixedFrameReferences && <ParameterField label="混合参考图" description="允许首尾帧搭配普通参考图" supported={Boolean(profile.mixedFrameReferences)} disabled={disabled} onChange={mixedFrameReferences => update({ mixedFrameReferences })} />}
+                            {contract?.endFrame && <ParameterField label="尾帧" description="允许指定结束画面" supported={profile.endFrame !== false} disabled={disabled} onChange={endFrame => update({ endFrame, lastFrameOnly: endFrame && profile.lastFrameOnly })} />}
+                            {contract?.maxReferenceFiles && <NumberField label="全能参考文件总数" value={profile.maxReferenceFiles ?? contract.maxReferenceFiles} min={1} max={contract.maxReferenceFiles} disabled={disabled} onChange={value => update({ maxReferenceFiles: value ?? contract.maxReferenceFiles })} />}
+                            {contract?.videoSoundtrack && <ParameterField label="参考视频原声" description="允许逐段选择原声" supported={!!profile.videoSoundtrack} disabled={disabled} onChange={videoSoundtrack => update({ videoSoundtrack })} />}
                             {contract?.lastFrameOnly && <ParameterField label="单独尾帧" description="可以只指定尾帧" supported={Boolean(profile.lastFrameOnly)} disabled={disabled} onChange={lastFrameOnly => update({ lastFrameOnly })} />}
                         </div>
                     </CapabilityBlock>}

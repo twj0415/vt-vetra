@@ -107,7 +107,7 @@ function reconcileGenerationPatch(change: Change<CanvasNodeData>, current: Canva
     }
 
     const metadata = { ...before.metadata };
-    for (const key of ["status", "taskStatus", "taskProgress", "taskStage"] as const) {
+    for (const key of ["status", "taskStatus", "taskProgress", "taskExecution", "taskStage"] as const) {
         if (!equal(metadata[key], after.metadata?.[key])) Object.assign(metadata, { [key]: current.metadata?.[key] });
     }
     return { before: { ...before, metadata }, after };

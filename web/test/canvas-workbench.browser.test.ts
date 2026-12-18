@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { build } from "vite";
 import { chromium, type Browser, type Page } from "playwright";
+import { getCanvasNodesBounds } from "../src/lib/canvas/canvas-viewport";
 
 setDefaultTimeout(90_000);
 let browser: Browser, server: ReturnType<typeof Bun.serve>;
@@ -195,22 +196,95 @@ test("18 张图宫格排成五列四行，工具栏在窄屏内完整可用", as
     }
 });
 
-test("自动整理各范围都保持视口，点击适合屏幕后才缩放", async () => {
+test("左下单条工具栏合并设置和缩放，左栏快捷键支持键盘与焦点返回", async () => {
+    const page = await browser.newPage({ reducedMotion: "reduce" });
+    page.setDefaultTimeout(5000);
+    const dock = page.locator(".canvas-command-bar");
+    const button = (name: string) => dock.getByRole("button", { name, exact: true });
+    const labels = () => dock.getByRole("button").evaluateAll(items => items.map(item => item.getAttribute("aria-label")));
+    const help = page.getByRole("button", { name: "快捷键", exact: true });
+    const shortcuts = page.getByRole("dialog", { name: "画布快捷键" });
+    try {
+        for (const width of [1280, 360]) {
+            await page.setViewportSize({ width, height: width > 720 ? 800 : 570 });
+            await page.goto(`${server.url}?chrome&empty&shortcuts${width === 360 ? "&light" : ""}`);
+            await page.locator(".canvas-side-rail-add").waitFor();
+            await help.waitFor();
+            expect(await labels()).toEqual(["抓手工具", "查看全部节点", "整理画布", "缩放画布", "画布设置"]);
+            expect(await dock.evaluate(el => el.clientWidth >= el.scrollWidth && el.getBoundingClientRect().height === 38)).toBe(true);
+            expect((await button("抓手工具").boundingBox())?.height).toBe(28);
+            await help.click();
+            expect(await help.getAttribute("aria-expanded")).toBe("true");
+            await shortcuts.waitFor();
+            await page.keyboard.press("Escape");
+            await shortcuts.waitFor({ state: "hidden" });
+            await page.keyboard.press("?");
+            await shortcuts.waitFor();
+            await page.waitForFunction(() => document.activeElement?.classList.contains("canvas-shortcuts-scroll"));
+            expect(await shortcuts.evaluate(el => {
+                const { left, top, width, height, right } = el.getBoundingClientRect();
+                return right <= innerWidth && el.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+            })).toBe(true);
+            await page.keyboard.press("Tab");
+            await page.keyboard.press("Escape");
+            await shortcuts.waitFor({ state: "hidden" });
+            expect(await help.evaluate(el => document.activeElement === el)).toBe(true);
+            await button("画布设置").click();
+            await shortcuts.waitFor({ state: "hidden" });
+            const settings = page.getByRole("dialog", { name: "画布设置" });
+            for (const [label, hint] of [
+                ["显示节点连线说明", "关闭后，仅显示悬停或选中节点的相关连线。"],
+                ["对齐到网格说明", "拖动节点松手时，按 16 px 间距对齐。"],
+            ]) {
+                await settings.getByRole("button", { name: label }).hover();
+                await page.getByRole("tooltip").filter({ hasText: hint }).waitFor();
+            }
+            for (const name of ["显示节点连线", "显示小地图", "对齐到网格"]) {
+                const toggle = settings.getByRole("switch", { name });
+                await toggle.click();
+                expect(await toggle.isChecked()).toBe(name !== "显示节点连线");
+            }
+            await page.screenshot({ path: resolve(outputDir, `dock-settings-${width}.png`), animations: "disabled" });
+            await button("缩放画布").click();
+            expect(await settings.count()).toBe(0);
+            const input = page.getByLabel("输入画布缩放百分比");
+            await input.fill("16");
+            await input.press("Enter");
+            expect(await button("缩放画布").textContent()).toContain("16%");
+            await button("缩放画布").click();
+            await input.fill("77");
+            await input.press("Escape");
+            expect(await button("缩放画布").textContent()).toContain("16%");
+        }
+        await page.goto(`${server.url}?chrome&empty&readonly`);
+        await dock.waitFor();
+        expect(await labels()).toEqual(["查看全部节点", "缩放画布", "画布设置"]);
+    } finally { await page.close(); }
+});
+
+test("自动整理各范围都保持视口，点击查看全部节点后才缩放", async () => {
     const page = await browser.newPage({ viewport: { width: 1200, height: 800 }, reducedMotion: "reduce" });
     page.setDefaultTimeout(5000);
     const button = (name: string) => page.getByRole("button", { name, exact: true });
     try {
         for (const scope of ["整理选区", "整理助手本轮新增", "整理全部画布"]) {
-            await page.goto(`${server.url}?empty&selection&seven&autoArrange&selectionZoom=1.25`);
-            await button("自动整理节点").click();
+            const theme = scope === "整理选区" ? "light" : "dark";
+            await page.goto(`${server.url}?empty&selection&seven&autoArrange&selectionZoom=1.25&${theme}`);
+            await button("整理画布").click();
             const state = () => page.evaluate(() => (window as any).selectionState);
             const before = await state();
             await button(scope).click();
             const after = await state();
             expect(after.nodes).not.toEqual(before.nodes);
             expect(after.viewport).toEqual(before.viewport);
+            expect(after.connections).toEqual(before.connections);
+            const [source, output] = after.nodes;
+            expect(output.position.x).toBeGreaterThan(source.position.x + source.width);
+            expect(output.position.y).toBe(source.position.y);
+            const bounds = getCanvasNodesBounds(after.nodes)!;
+            expect(bounds.right - bounds.left).toBeGreaterThan(bounds.bottom - bounds.top);
         }
-        await button("适合屏幕").click();
+        await button("查看全部节点").click();
         await page.waitForFunction(() => (window as any).selectionState.viewport.k < 1);
     } finally {
         await page.close();
@@ -982,7 +1056,7 @@ test("视频和空媒体节点共用工具栏右侧展开位置，按内容打�
     } finally { await page.close(); }
 });
 
-test("宽窄屏图片工具栏可操作，底部工具栏避让缩放控件", async () => {
+test("宽窄屏图片工具栏可操作，底部工具栏完整可见", async () => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
     page.setDefaultTimeout(5_000);
     const errors: string[] = [];
@@ -992,15 +1066,16 @@ test("宽窄屏图片工具栏可操作，底部工具栏避让缩放控件", as
     const preview = await checkExpandButton(page, "预览图片", "更多图片操作");
     await preview.click();
     expect(await status.textContent()).toBe("media:sample-image");
-    await page.getByRole("button", { name: "打开画布版本记录", exact: true }).click();
+    const topActions = page.locator(".canvas-topbar-local-cluster");
+    expect(await topActions.getByRole("button").evaluateAll(items => items.map(item => item.getAttribute("aria-label")))).toEqual(["搜索画布节点", "更多画布操作"]);
+    await page.getByRole("button", { name: "版本记录", exact: true }).click();
     expect(await status.textContent()).toBe("canvas-versions");
     await page.setViewportSize({ width: 390, height: 844 });
     await page.waitForFunction(() => {
         const toolbar = document.querySelector(".canvas-node-toolbar")?.getBoundingClientRect();
         if (!toolbar || toolbar.width === 0 || toolbar.left < 0 || toolbar.right > innerWidth) return false;
         const dock = document.querySelector(".canvas-main-toolbar .canvas-command-bar")?.getBoundingClientRect();
-        const view = document.querySelector(".canvas-view-controls")?.getBoundingClientRect();
-        return dock && view && (view.bottom <= dock.top || view.right <= dock.left);
+        return dock && dock.left >= 0 && dock.right <= innerWidth && dock.bottom <= innerHeight;
     }, undefined, { timeout: 5000 });
     const moreButton = page.getByRole("button", { name: "更多图片操作", exact: true });
     await checkExpandButton(page, "预览图片", "更多图片操作");
@@ -1088,7 +1163,7 @@ test("作品画风从左栏或生成面板打开，取消不应用，确认只�
     }
 });
 
-test("长提示词避让两侧面板和换行的底部工具，生成按钮保持可见", async () => {
+test("长提示词避让两侧面板和底部工具，生成按钮保持可见", async () => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
     page.setDefaultTimeout(5000);
     try {
@@ -1103,10 +1178,8 @@ test("长提示词避让两侧面板和换行的底部工具，生成按钮保�
         const checkLayout = async (name: string) => {
             await page.screenshot({ path: resolve(outputDir, name), animations: "disabled" });
             const box = (await panel.boundingBox())!;
-            for (const selector of [".canvas-view-controls", ".canvas-command-bar"]) {
-                const controls = (await page.locator(selector).boundingBox())!;
-                expect(box.y + box.height).toBeLessThanOrEqual(controls.y);
-            }
+            const controls = (await page.locator(".canvas-command-bar").boundingBox())!;
+            expect(box.y + box.height).toBeLessThanOrEqual(controls.y);
             expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
             expect(await panel.getByRole("button", { name: "生成", exact: true }).evaluate(button => {
                 const rect = button.getBoundingClientRect();
@@ -1123,8 +1196,7 @@ test("长提示词避让两侧面板和换行的底部工具，生成按钮保�
         await page.setViewportSize({ width: 360, height: 640 });
         await page.waitForFunction(() => {
             const dock = document.querySelector(".canvas-command-bar")?.getBoundingClientRect();
-            const view = document.querySelector(".canvas-view-controls")?.getBoundingClientRect();
-            return dock && view && dock.bottom <= innerHeight && view.bottom <= dock.top;
+            return dock && dock.bottom <= innerHeight && dock.right <= innerWidth;
         });
         await checkLayout("image-composer-narrow.png");
     } finally { await page.close(); }
@@ -1149,7 +1221,7 @@ test("图片生成面板支持创意预设和放大编辑，21% 缩放可操作�
     const toolbar = (await page.locator(".canvas-node-toolbar").boundingBox())!;
     expect(toolbar.x).toBeGreaterThanOrEqual(rail.x + rail.width);
     expect(toolbar.height).toBe(40);
-    expect(panelBounds.y + panelBounds.height).toBeLessThanOrEqual((await page.locator(".canvas-view-controls").boundingBox())!.y);
+    expect(panelBounds.y + panelBounds.height).toBeLessThanOrEqual((await page.locator(".canvas-command-bar").boundingBox())!.y);
     await page.mouse.move(30, 130);
     await page.screenshot({ path: resolve(outputDir, "image-composer-dark.png"), animations: "disabled" });
     await header.getByRole("button", { name: "放大编辑提示词" }).click();

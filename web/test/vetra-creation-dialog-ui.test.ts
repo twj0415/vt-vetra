@@ -2,13 +2,15 @@ import { expect, test } from "bun:test";
 const page = await Bun.file(new URL("../src/pages/create/index.tsx", import.meta.url)).text();
 const composer = await Bun.file(new URL("../src/components/assistant/assistant-composer.tsx", import.meta.url)).text();
 const controls = await Bun.file(new URL("../src/pages/create/creation-mode-controls.tsx", import.meta.url)).text();
+const tabs = await Bun.file(new URL("../src/components/creation/creation-mode-tabs.tsx", import.meta.url)).text();
+const attachments = await Bun.file(new URL("../src/pages/create/creation-input-attachments.tsx", import.meta.url)).text();
 
 test("创作模式共用输入框，媒体参数由底部摘要展开", () => {
     expect(page).toContain("<AssistantComposer");
     expect(page).toContain("useAssistantSession(scope)");
     // 模式是贴在输入框左上角的标签页，不再放在底栏里。
     expect(page).toContain("<CreationModeTabs");
-    expect(controls).toContain('role="tablist"');
+    expect(tabs).toContain('role="tablist"');
     expect(page).toContain("<CreationMediaControls");
     expect(controls).toContain('placement="topLeft"');
     expect(controls).toContain("creation-parameter-trigger");
@@ -22,12 +24,15 @@ test("创作模式共用输入框，媒体参数由底部摘要展开", () => {
     expect(composer).toContain("onDrop=");
 });
 
-test("创作输入栏按参考、技能、模型、参数排序", () => {
+test("创作输入栏按参考、技能、模型、模式、参数排序，帧位在附件区", () => {
     const toolbar = page.slice(page.indexOf("modelContent={tools =>"), page.indexOf("includeAssetLibrary={false}"));
     expect(toolbar.indexOf("{tools}")).toBeGreaterThanOrEqual(0);
     expect(toolbar.indexOf("{tools}")).toBeLessThan(toolbar.indexOf("<AssistantModelPicker"));
     expect(controls.indexOf("{tools}")).toBeLessThan(controls.indexOf("<ChannelModelSelect"));
-    expect(controls.indexOf("<ChannelModelSelect")).toBeLessThan(controls.indexOf("<SlidersHorizontal"));
+    expect(controls.indexOf("<ChannelModelSelect")).toBeLessThan(controls.indexOf("<VideoModePicker"));
+    expect(controls.indexOf("<VideoModePicker")).toBeLessThan(controls.indexOf("<SlidersHorizontal"));
+    expect(controls).not.toContain("<VideoMaterialTools");
+    expect(attachments).toContain("<VideoMaterialTools");
     expect(controls).not.toContain("afterModel");
 });
 

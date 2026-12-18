@@ -234,7 +234,10 @@ test('stalled tool arguments remain failed without treating partial arguments as
   assert.equal(durableCompletion(unanswered, null).error, assistant.errorMessage);
   assert.equal(durableCompletion(unanswered, null, { reason: 'turn_request_budget_exhausted' }).errorReason, 'turn_request_budget_exhausted');
   assert.equal(durableCompletion(unanswered, null, undefined, true).cancelled, true);
-  assert.equal(durableCompletion({ ...unanswered, detail: 'Model stream idle timeout: no text or tool progress for 95000 ms' }, null).errorReason, 'turn_timeout');
+  for (const detail of ['Model stream idle timeout: no text or tool progress for 95000 ms', 'Model response timeout: no response headers for 95000 ms', 'Request timed out.']) {
+    assert.equal(durableCompletion({ ...unanswered, detail }, null).errorReason, 'turn_timeout');
+    assert.equal(durableCompletion({ ...unanswered, detail }, null, undefined, true).cancelled, true);
+  }
 });
 
 test('failed or unanswered submission cannot reuse a prior assistant as a successful reply', () => {

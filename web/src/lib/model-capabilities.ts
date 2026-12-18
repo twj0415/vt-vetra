@@ -106,6 +106,10 @@ export type ImageCapabilityConfig = {
 };
 
 export type VideoCapabilityConfig = {
+    endFrame?: boolean;
+    frameAudio?: boolean;
+    videoSoundtrack?: boolean;
+    maxReferenceFiles?: number;
     maxDurationByResolution?: Record<string, number>;
     mixedFrameReferences?: boolean;
     lastFrameOnly?: boolean;
@@ -381,7 +385,8 @@ export function sanitizeServerVideoCapability(value: unknown): VideoCapabilityCo
         if (typeof object.durationSupported !== "boolean") return null;
         video.durationSupported = object.durationSupported;
     }
-    for (const flag of ["mixedFrameReferences", "lastFrameOnly"] as const) {
+    if (typeof object.maxReferenceFiles === "number" && Number.isSafeInteger(object.maxReferenceFiles) && object.maxReferenceFiles > 0) video.maxReferenceFiles = object.maxReferenceFiles;
+    for (const flag of ["mixedFrameReferences", "lastFrameOnly", "endFrame", "frameAudio", "videoSoundtrack"] as const) {
         if (typeof object[flag] === "boolean") video[flag] = object[flag];
     }
     const limits = catalogObject(object.maxDurationByResolution);

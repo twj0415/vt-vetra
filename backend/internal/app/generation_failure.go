@@ -83,7 +83,8 @@ func applyAppFailureWrappers(err error, failure generation.Failure) generation.F
 		failure = generation.WithConcurrencyFailure(failure)
 	}
 	var appErr *kernel.AppError
-	if errors.As(err, &appErr) && appErr != nil {
+	// 渠道地址校验的本地 400 不是上游 HTTP 响应。
+	if failure.Category != generation.CategoryChannelAddress && errors.As(err, &appErr) && appErr != nil {
 		classified := generation.ClassifyAppError(appErr.Status, appErr.Code, string(appErr.Reason), appErr.Message)
 		if failure.Category == generation.CategoryUnknown || classified.Category != generation.CategoryUnknown {
 			failure = classified

@@ -112,6 +112,24 @@ func enrichBusinessSchemas(catalog *BusinessCatalog) {
 		enrichBusinessQueries(t)
 		var request any
 		switch t.Method + " " + t.Path {
+		case "POST " + creationAssistantPath + "/messages":
+			request = creationMessage{}
+			t.Summary = "发送创作文本或回答澄清，按当前助手模型计费。使用 clientRequestId 去重，按 turnId 查询历史。"
+			t.SubmitsGeneration, t.Cost = true, "selected-channel"
+		case "POST " + creationAssistantPath + "/supplements":
+			request = creationSupplement{}
+			t.Summary = "向正在执行的文本轮次补充要求，同一次补充复用 requestId。"
+		case "POST " + creationAssistantPath + "/stop":
+			request = creationStop{}
+			t.Summary = "停止指定的创作文本轮次，最终状态以历史为准。"
+		case "POST " + creationAssistantPath + "/questions/cancel":
+			request = creationDismiss{}
+			t.Summary = "取消指定轮次的一组待回答问题。"
+		case "PATCH /creation-conversations/:id":
+			request = struct {
+				ExpectedRevision int64  `json:"expectedRevision"`
+				Title            string `json:"title"`
+			}{}
 		case "POST /projects":
 			request = project.CreateProjectRequest{}
 			t.require("body")
@@ -138,7 +156,23 @@ func enrichBusinessSchemas(catalog *BusinessCatalog) {
 			properties, _ := t.Params["properties"].(map[string]any)
 			body := businessGoSchema(reflect.TypeOf(request), 0)
 			fields := body["properties"].(map[string]any)
+			if t.Method == "PATCH" && t.Path == "/creation-conversations/:id" {
+				t.require("body")
+				body["required"] = []string{"expectedRevision", "title"}
+			}
+			if strings.HasPrefix(t.Path, creationAssistantPath+"/") {
+				t.require("body")
+			}
 			switch request.(type) {
+			case creationMessage:
+				body["required"] = []string{"clientRequestId"}
+				fields["clientRequestId"] = map[string]any{"type": "string", "minLength": 1, "maxLength": 80, "description": "每条新消息使用新编号，重发同一请求复用原编号。"}
+			case creationSupplement:
+				body["required"] = []string{"sessionId", "turnId", "requestId"}
+			case creationStop:
+				body["required"] = []string{"turnId"}
+			case creationDismiss:
+				body["required"] = []string{"sessionId", "turnId", "groupId"}
 			case project.CreateProjectRequest:
 				body["required"] = []string{"name"}
 			case task.CreateRequest:

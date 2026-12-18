@@ -162,18 +162,6 @@ func resolveMediaResource(ctx *Context, args mediaArgs) (string, error) {
 	if args.NodeID != "" {
 		for _, candidate := range canvasNodes(doc) {
 			if node, ok := candidate.(map[string]any); ok && node["id"] == args.NodeID {
-				kind, _ := node["type"].(string)
-				if args.ResourceID == "" && configurableMediaKind(kind) {
-					metadata, _ := node["metadata"].(map[string]any)
-					storageKey, _ := metadata["storageKey"].(string)
-					locator := metadata["content"]
-					if storageKey != "" {
-						locator = storageKey
-					}
-					if id := mediaResourceLocatorID(locator); id != "" {
-						return id, nil
-					}
-				}
 				target = node
 				break
 			}
@@ -204,20 +192,55 @@ func resolveMediaResource(ctx *Context, args mediaArgs) (string, error) {
 	if len(ids) == 0 {
 		return "", NotFound("media_not_found", "目标没有可读取的媒体资源，请核对附件或先查看素材")
 	}
-	if len(ids) > 1 {
-		candidates := make([]string, 0, len(ids))
-		for id := range ids {
-			candidates = append(candidates, id)
+	if args.NodeID != "" {
+		node, _ := target.(map[string]any)
+		if id := currentMediaResourceID(node, ids); id != "" {
+			return id, nil
 		}
-		sort.Strings(candidates)
-		candidates = candidates[:min(len(candidates), 8)]
-		message := "目标关联多项媒体，请从画布或附件信息确认要读取的 resourceId。候选 ID 为 " + strings.Join(candidates, "、")
-		return "", newError(CodeInvalidArgument, "media_resource_required", message, map[string]any{"candidateResourceIds": candidates, "total": len(ids)})
+	} else if len(ids) == 1 {
+		for id := range ids {
+			return id, nil
+		}
+	}
+	candidates := make([]string, 0, len(ids))
+	for id := range ids {
+		candidates = append(candidates, id)
+	}
+	sort.Strings(candidates)
+	candidates = candidates[:min(len(candidates), 8)]
+	message := "请从画布或附件信息确认要读取的 resourceId。候选 ID 为 " + strings.Join(candidates, "、")
+	return "", newError(CodeInvalidArgument, "media_resource_required", message, map[string]any{"candidateResourceIds": candidates, "total": len(ids)})
+}
+
+// 当前媒体的素材 ID 只对应主资源。预览、参考和历史版本各有自己的归属。
+func currentMediaResourceID(node map[string]any, ids map[string]bool) string {
+	kind, _ := node["type"].(string)
+	meta, _ := node["metadata"].(map[string]any)
+	if configurableMediaKind(kind) {
+		if id := primaryResourceID(meta); ids[id] {
+			return id
+		}
+	}
+	versions, _ := meta["mediaVersions"].([]any)
+	refs, _ := meta["references"].([]any)
+	if len(ids) != 1 || len(versions) > 0 || len(refs) > 0 || meta["videoPreview"] != nil {
+		return ""
 	}
 	for id := range ids {
-		return id, nil
+		return id
 	}
-	return "", NotFound("media_not_found", "媒体不存在")
+	return ""
+}
+
+func primaryResourceID(meta map[string]any) string {
+	if id := mediaResourceLocatorID(meta["storageKey"]); id != "" {
+		return id
+	}
+	if id := mediaResourceLocatorID(meta["content"]); id != "" {
+		return id
+	}
+	id, _ := meta["resourceId"].(string)
+	return strings.TrimSpace(id)
 }
 
 func collectMediaResourceIDs(value any, ids map[string]bool) {

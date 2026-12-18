@@ -198,12 +198,93 @@ paths:
     post:
       tags: [creation-conversations]
       summary: 新建一条创作助手对话
-      description: 仅可信 UI。创建空的 Durable 助手对话记录，不发送消息，不启动模型。
+      description: 允许可信 UI 与有写权限的已登记客户端。创建空的 Durable 助手对话记录。
       responses:
         "200":
           description: 信封 data 为新建的对话记录
         "403":
-          description: 不是可信 UI
+          description: 缺少创作写权限
+  /creation-conversations/{id}/assistant/history:
+    get:
+      tags: [creation-conversations]
+      summary: 读取创作文本历史和当前轮次
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string } }
+        - { in: query, name: beforeTurnId, schema: { type: string } }
+      responses:
+        "200":
+          description: 信封 data 含 sessionId、turns、active、hasMore、nextBefore
+  /creation-conversations/{id}/assistant/messages:
+    post:
+      tags: [creation-conversations]
+      summary: 发送文本、回答问题或重试原轮次
+      description: 请求含 clientRequestId 与 message 或 attachments。可附 questionAnswers 或 retryOfTurnId。重复提交同一请求时，宿主已确认才返回原回执。
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: 信封 data 含 conversationId、turnId、clientRequestId、replayed。使用历史接口确认进度
+        "409":
+          description: 对话正在生成、编号冲突、问题过期或送达尚未确认
+  /creation-conversations/{id}/assistant/supplements:
+    post:
+      tags: [creation-conversations]
+      summary: 补充正在运行的文本轮次
+      description: 请求含 sessionId、turnId、requestId 与 message 或 attachments。
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: 已收到补充要求
+        "409":
+          description: 指定轮次或会话已经变化
+  /creation-conversations/{id}/assistant/stop:
+    post:
+      tags: [creation-conversations]
+      summary: 停止指定文本轮次
+      description: 请求含正在运行的 turnId。通过历史接口确认终态。
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: 已接收停止指令
+        "409":
+          description: 指定轮次已结束
+  /creation-conversations/{id}/assistant/questions/cancel:
+    post:
+      tags: [creation-conversations]
+      summary: 取消一组待回答问题
+      description: 请求含 sessionId、turnId、groupId。
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: 信封 data 含已取消的 questionIds
+        "409":
+          description: 对话正在执行或问题已经过期
+  /creation-conversations/{id}/open:
+    post:
+      tags: [creation-conversations]
+      summary: 在开发版创作页切换到对话
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: 页面已处理切换请求。可读取当前页面状态确认渲染结果
+        "409":
+          description: 创作页不可用或页面状态已变化
+  /creation-view:
+    get:
+      tags: [creation-conversations]
+      summary: 观察开发版创作页
+      parameters:
+        - { in: query, name: conversationId, schema: { type: string } }
+        - { in: query, name: screenshot, schema: { type: boolean } }
+      responses:
+        "200":
+          description: 信封 data 含页面模式、轮数、滚动和控件状态，可附重绘预览
+        "409":
+          description: 创作页不可用或页面状态已变化
   /creation-conversations/summary:
     get:
       tags: [creation-conversations]
@@ -1292,7 +1373,7 @@ paths:
     get:
       tags: [diagnostics]
       summary: 查询当前用户各渠道模型的最近调用结果
-      description: 统计当前用户最近 30 天 create 请求的最终结果，不含轮询和下载。绑定生成任务且模型与任务所选模型一致的请求按任务最终状态计，同一任务只算一次，排队、执行中和已取消的任务不计入；后端任务日志缺少本地渠道 ID 时按任务模型值 channelId::model 归属渠道。其他请求按自身成功或失败计入。models 按渠道 ID 与上游模型名聚合，channels 按渠道 ID 聚合；recentResults 最多 10 项，按时间从旧到新，true 为成功。sampleCount24h 与 successCount24h 为近 24 小时次数。该结果只描述历史调用，不影响路由或可用性判断。
+      description: 统计当前用户最近 30 天 create 请求的最终结果，不含轮询和下载。绑定生成任务且模型与任务所选模型一致的请求按任务最终状态计，同一任务只算一次，排队、执行中和已取消的任务不计入；后端任务日志缺少本地渠道 ID 时按任务模型值 channelId::model 归属渠道。其他请求按自身成功或失败计入。models 按渠道 ID 与上游模型名聚合，channels 按渠道 ID 聚合；recentResults 最多 10 项，按时间从旧到新，true 为成功。最近一次调用失败且有对应的失败日志时，lastFailureCode 提供内部错误分类。sampleCount24h 与 successCount24h 为近 24 小时次数。该结果只描述历史调用，不影响路由或可用性判断。
       responses:
         "200":
           $ref: "#/components/responses/Envelope"

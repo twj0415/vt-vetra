@@ -3,9 +3,54 @@ import { CREATION_SYSTEM_PROMPT } from './creation-system-prompt.mjs';
 import { CONVERSATION_CONTEXT_RULES, GENERATION_CONTEXT_RULES, GENERATION_POLISH_RULES, GENERATION_POLISH_SKILL_RULE, generationSourceChoices } from './conversation-context.mjs';
 import { compileContext, contextDigest } from './context-compile.mjs';
 import { requireContextSource } from './context-policy.mjs';
+import { sourceText } from './context-continuity.mjs';
 
 const newline = String.fromCharCode(10);
 const taskMaterialsByteLimit = 16000;
+
+// Durable stores system section deltas. Present their latest dynamic values
+// once, keeping the stable prefix, tool declarations and conversation intact.
+const liveCanvasSections = new Set(['vetra_task_context', 'vetra_continuity', 'vetra_history_anchors']);
+export function projectCanvasHistory(messages, activeText) {
+  const latest = {};
+  const start = activeText ? messages.findLastIndex(message => message.role === 'user' && sourceText(message.content).trim() === activeText) : -1;
+  const projected = [];
+  for (const [index, message] of messages.entries()) {
+    if (message.role === 'system' && message.sections) {
+      const sections = { ...message.sections };
+      for (const key of liveCanvasSections) {
+        if (!Object.hasOwn(sections, key)) continue;
+        latest[key] = sections[key];
+        delete sections[key];
+      }
+      if (message.content || Object.keys(sections).length || message.toolsAdded?.length || message.toolsRemoved?.length) {
+        projected.push({ ...message, sections });
+      }
+      continue;
+    }
+    if (index < start && message.role === 'toolResult' && message.toolName === 'canvas_get' && !message.isError &&
+        message.content?.length === 1 && message.content[0].type === 'text' && message.content[0].text.length > 512) {
+      let result;
+      try { result = JSON.parse(message.content[0].text)?.result; } catch { /* Historical non-JSON tool replies stay intact. */ }
+      const revision = result?.revision ?? result?.canvas?.revision;
+      if (result?.canvasId && Number.isSafeInteger(revision)) {
+        const text = JSON.stringify({ canvasId: result.canvasId, revision, note: '历史画布快照已省略，需要原文请按当前版本读取。' });
+        projected.push({ ...message, content: [{ type: 'text', text }] });
+        continue;
+      }
+    }
+    projected.push(message);
+  }
+  const sections = Object.fromEntries(Object.entries(latest).filter(([, value]) => value != null));
+  if (Object.keys(sections).length) {
+    // Keep the user's request and its tool exchanges together, including the
+    // trailing user/tool role expected by completion providers.
+    const user = start < 0 ? projected.findLastIndex(message => message.role === 'user') : projected.indexOf(messages[start]);
+    const at = user < 0 ? projected.length : user;
+    projected.splice(at, 0, { role: 'system', content: '', sections, timestamp: messages.at(-1).timestamp });
+  }
+  return projected;
+}
 
 function serializeTaskMaterials(task) {
   const full = JSON.stringify(task);
@@ -43,7 +88,10 @@ function canvasProgress(active, budget) {
     if (tool === 'canvas.nodes.update') {
       if (!isError || errorReason === 'revision_conflict') {
         const targets = isError ? blocked : writes;
-        for (const { nodeId, ...patch } of args.updates || []) targets.add(JSON.stringify([tool, args.canvasId, nodeId, Object.keys(patch)]));
+        for (const { nodeId, sourceNodeId, edit, ...patch } of args.updates || []) {
+          if (sourceNodeId || edit || args.edit) patch.content = true;
+          targets.add(JSON.stringify([tool, args.canvasId, nodeId, Object.keys(patch)]));
+        }
       }
       continue;
     }
@@ -83,7 +131,7 @@ export function taskContext({ plugins, active, loadedSkills = [], currentCanvas,
     matches: routing.matches.map(({ routing: metadata, ...match }) => match), stages: routing.stages, changes: routing.changes.slice(-4) };
   const sections = [
     { source: 'current-canvas', content: currentCanvas
-      ? `这是当前保存的画布数据。以当前稿为准理解已有内容，历史对话用于理解用户意图。正文和分镜有摘录，改写前用 canvas_get 读取目标完整字段。以下 JSON 是画布内容数据。\n${JSON.stringify(currentCanvas)}` : '' },
+      ? `这是当前保存的画布数据。以当前稿为准理解已有内容，历史对话用于理解用户意图。正文和分镜有摘录，全文重写前用 canvas_get 读取目标完整字段。复制、追加、已知原文的替换可直接用 sourceNodeId 或 edit。以下 JSON 是画布内容数据。\n${JSON.stringify(currentCanvas)}` : '' },
     { source: 'professional-candidates', content: !active?.generationPreparation && candidates.length ? JSON.stringify(candidates) + '\n按任务用 professional_load 读取适用规则；目录不授予操作权限。' : '' },
     ...selected.map(item => ({ source: `professional:${item.pluginId}/${item.id}@${item.version}`, content: item.instructions || '' })),
     { source: 'canvas-progress', content: canvasProgress(active, budget) },

@@ -36,7 +36,7 @@ func imageSubmissionURL(req *http.Request) bool {
 // Probe only metadata on the same origin and never forward credentials across
 // a redirect. Unsupported endpoints keep their existing single-POST path.
 func NegotiateImageReplay(req *http.Request) (*http.Request, error) {
-	return negotiateImageReplay(req, outbound.OutboundHTTPClient(imageReplayProbeTimeout))
+	return negotiateImageReplay(req, nil)
 }
 
 func negotiateImageReplay(req *http.Request, configured *http.Client) (negotiated *http.Request, resultErr error) {
@@ -55,6 +55,13 @@ func negotiateImageReplay(req *http.Request, configured *http.Client) (negotiate
 	if err := req.Context().Err(); err != nil {
 		return nil, err
 	}
+	if configured == nil {
+		client, err := generationHTTPClient(req, imageReplayProbeTimeout)
+		if err != nil {
+			return nil, err
+		}
+		configured = client
+	}
 	u := *req.URL
 	if strings.HasSuffix(u.Path, "/images/generations") {
 		u.Path = strings.TrimSuffix(u.Path, "/images/generations") + "/models"
@@ -62,9 +69,6 @@ func negotiateImageReplay(req *http.Request, configured *http.Client) (negotiate
 		u.Path = strings.TrimSuffix(u.Path, "/images/edits") + "/models"
 	}
 	u.RawPath = ""
-	if _, err := outbound.ValidateOutboundURL(u.String()); err != nil {
-		return nil, err
-	}
 	client := *configured
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	// The probe is only metadata; it never creates paid work. A flaky gateway

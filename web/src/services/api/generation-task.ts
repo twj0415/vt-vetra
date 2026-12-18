@@ -223,6 +223,7 @@ export async function runBackendGenerationTaskBatch(options: BackendGenerationTa
 
 function generationOperation(options: BackendGenerationTaskOptions) {
     if (options.mode !== "video") return options.mode;
+    if (options.metadata?.videoMode && typeof options.metadata.videoEditOperation === "string") return options.metadata.videoEditOperation;
     return resolveVideoOperation(
         {
             textCount: 0,
@@ -375,6 +376,9 @@ function assertPreparedVideoCapability(mode: BackendGenerationMode, config: AiCo
         if (prepared.referenceImages.length || prepared.referenceVideos.length || prepared.referenceAudios.length) throw new Error("按任务 ID 升级时请移除参考素材");
     }
     if (preparingTemplate) return;
+    if (protocol === "autodl-video" && options.accepted_terms !== true) {
+        throw new Error("请阅读 MiniMax H3 使用条款，同意后在高级设置中开启对应选项");
+    }
     if (baseVideo && !prepared.referenceVideos.length) throw new Error("请将 768P 源视频放在视频引用的最后一位");
     assertVideoCapability(profile, prepared.referenceImages, prepared.referenceVideos, prepared.referenceAudios, config.videoSeconds, { deferResourceMetadataToBackend: true, resolution: config.vquality, baseVideo });
 }
@@ -511,6 +515,7 @@ export function backendProviderConfig(config: AiConfig, mode: BackendGenerationM
     const audio = mode === "audio" && capabilities.audio ? resolveAudioSpeechSettings(config.model, config, capabilities.audio) : config;
     const generationOptions = {
         generationParameters: serializableGenerationParameters(config),
+        ...(mode === "video" && config.videoIntent ? { videoIntent: config.videoIntent } : {}),
         size: animated ? "auto" : config.size,
         quality: omittedImageQuality(config.quality, requestConfig),
         transparentBackground: animated ? "false" : config.transparentBackground,

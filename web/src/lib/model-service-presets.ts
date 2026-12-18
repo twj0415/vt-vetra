@@ -88,7 +88,7 @@ export function serviceModelProfile(channel: ModelChannel, item: ChannelModelCat
 
 export function channelAllowsEmptyAPIKey(channel: Pick<ModelChannel, "models" | "modelProfiles" | "interfaceType">, protocols?: ModelProtocolDefinition[]) {
     const models = (channel.models || []).map((model) => model.trim()).filter(Boolean);
-    if (!models.length) return false;
+    if (!models.length) return Boolean(instanceVideoProtocol(channel) && protocols?.some(item => item.value === channel.interfaceType && item.enabled !== false && item.authType === "none"));
     return models.every((model) => {
         const profile = channel.modelProfiles?.find((item) => item.model === model);
         const protocolId = profile?.protocol || channel.interfaceType;
@@ -115,9 +115,21 @@ export function serviceConnectionError(channel: ModelChannel, options?: { protoc
     return "";
 }
 
+export function instanceVideoProtocol(channel: Pick<ModelChannel, "interfaceType" | "models" | "modelProfiles">) {
+    const configured = channel.interfaceType;
+    if (configured === "comfyui-video" || configured === "autodl-video") return configured;
+    const protocols = channel.models.map(model => channel.modelProfiles?.find(item => item.model === model)?.protocol);
+    const first = protocols[0];
+    if ((first === "comfyui-video" || first === "autodl-video") && protocols.every(protocol => protocol === first)) return first;
+}
+
 export function modelCatalogRequestURL(channel: ModelChannel) {
     if (!channel.baseUrl.trim()) return "";
     try {
+        const protocol = instanceVideoProtocol(channel);
+        const base = channel.baseUrl.trim().replace(/\/+$/, "");
+        if (protocol === "comfyui-video") return `${base}/object_info`;
+        if (protocol === "autodl-video") return `${base.replace(/\/v1$/, "")}/v1/capabilities`;
         if (channel.apiFormat === "gemini") return `${channel.baseUrl.replace(/\/+$/, "").replace(/\/v1beta$/, "")}/v1beta/models`;
         return buildApiUrl(channel.baseUrl, "/models");
     } catch { return ""; }

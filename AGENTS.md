@@ -74,6 +74,7 @@ Vetra（`twj0415/vt-vetra`）是本地优先的通用 AI 创作平台，不限�
 
 ### 模型渠道和流式请求
 
+- 「添加渠道 → 选择服务商」固定保留「第三方模型服务」「OpenAI」「Google Gemini」「火山方舟」四个默认预设。新增协议或插件的渠道接入入口是「模型管理 → 模型协议、能力与参数」中的请求协议选项，禁止新增服务商卡片。其他服务地址通过「第三方模型服务」配置。
 - 自定义渠道 URL/Header 仍由 `custom-channel-relay.ts` 的 `channelRequest` 解析；实际发出走 `channel-transport.ts` 的 `createChannelTransport`。image / video / audio 只组协议 payload，不再各自 `axios + channelRequest`。
 - 自定义渠道由本地后端 `/api/ai/custom` 中转；重建 headers 时清除 `x-goog-api-key` 和旧的 `X-Canvas-Upstream-Headers`，不得把第三方密钥放入浏览器 URL。
 - Provider 特有 payload、响应解包和状态机留在对应 `image.ts`、`video.ts`、`audio.ts`；不要塞进通用 `request.ts`。

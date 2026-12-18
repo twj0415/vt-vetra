@@ -39,6 +39,11 @@ var (
 	}
 )
 
+func isInstanceVideoProbe(method, apiFormat, requestPath, rawQuery string) bool {
+	return method == http.MethodGet && apiFormat == "openai" && rawQuery == "" &&
+		(strings.HasSuffix(requestPath, "/object_info") || strings.HasSuffix(requestPath, "/health") || strings.HasSuffix(requestPath, "/v1/capabilities"))
+}
+
 func authorizeCustomRelay(method string, target *url.URL, apiFormat string, contentType string) error {
 	requestPath, err := normalizedCustomRelayPath(target.EscapedPath())
 	if err != nil {
@@ -60,6 +65,9 @@ func authorizeCustomRelay(method string, target *url.URL, apiFormat string, cont
 		return errors.New("自定义渠道调用格式无效")
 	}
 	if method == http.MethodGet {
+		if isInstanceVideoProbe(method, apiFormat, requestPath, target.RawQuery) {
+			return nil
+		}
 		if apiFormat == "openai" && requestPath == "/agnesapi" {
 			if len(query) == 2 && len(query["video_id"]) == 1 && len(query["model_name"]) == 1 && strings.TrimSpace(query.Get("video_id")) != "" && strings.TrimSpace(query.Get("model_name")) != "" {
 				return nil

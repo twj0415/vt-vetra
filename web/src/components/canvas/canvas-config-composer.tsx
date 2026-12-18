@@ -12,7 +12,10 @@ import { CanvasVideoPromptTools } from "./canvas-video-prompt-tools";
 import { CanvasImagePreview } from "./canvas-image-preview";
 import type { CanvasGenerationMode, CanvasNodeMetadata, CanvasWorkspaceMode } from "@/types/canvas";
 import { CanvasH3ReferenceOrder } from "./canvas-h3-reference-order";
-import { isH3Style } from "@/lib/h3-video";
+import { VideoMaterialTools, VideoModePicker, type VideoMaterialActions } from "@/components/video-mode-picker";
+import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
+import { isMetasoVideoUpgrade } from "@/lib/generation-parameters";
+import { useEffectiveConfig } from "@/stores/use-config-store";
 import { CanvasPromptFontControl } from "./canvas-prompt-font-control";
 import { DEFAULT_PROMPT_FONT_SIZE, useCreationPreferencesStore } from "@/stores/use-creation-preferences-store";
 
@@ -23,6 +26,7 @@ type CanvasConfigComposerProps = {
     skillReferences?: CanvasResourceReference[];
     generationMode?: CanvasGenerationMode;
     metadata?: CanvasNodeMetadata;
+    videoActions?: VideoMaterialActions;
     onChange: (value: string) => void;
     onMetadataChange?: (patch: Partial<CanvasNodeMetadata>) => void;
     onClose: () => void;
@@ -50,7 +54,7 @@ type ComposerCandidate =
 
 export const CONFIG_REFERENCE_PATTERN = /@\[node:([^\]]+)\]|@(图片|视频|音频|文本|角色|绘图)(\d+)/g;
 
-export function CanvasConfigComposer({ value, inputs, skillReferences = [], generationMode, metadata, model="", onChange, onMetadataChange, onClose, workspaceMode = "professional" }: CanvasConfigComposerProps) {
+export function CanvasConfigComposer({ value, inputs, skillReferences = [], generationMode, metadata, videoActions, model="", onChange, onMetadataChange, onClose, workspaceMode = "professional" }: CanvasConfigComposerProps) {
     const theme = canvasThemes[useActiveTheme()];
     const promptFontSize = useCreationPreferencesStore((state) => state.preferences.promptFontSize ?? DEFAULT_PROMPT_FONT_SIZE);
     const promptTextStyle = { fontSize: promptFontSize, lineHeight: 1.6 };
@@ -63,6 +67,16 @@ export function CanvasConfigComposer({ value, inputs, skillReferences = [], gene
     const [imagePreview, setImagePreview] = useState<string | null>(null);
     const simpleMode = workspaceMode === "simple";
     const workflowVideoReferenceMode = generationMode === "video" && isCanvasWorkflowProvider(metadata);
+    const config = useEffectiveConfig();
+    const selectedModel = model || config.videoModel;
+    const upgrade = generationMode === "video" && isMetasoVideoUpgrade({ ...config, model: selectedModel, generationParameters: metadata?.generationParameters });
+    const profile = generationMode === "video" && !workflowVideoReferenceMode && !upgrade ? modelCapabilityConfigFor(config, selectedModel).video : undefined;
+    const counts = {
+        imageCount: inputs.filter(input => input.type === "image").length,
+        characterCount: inputs.filter(input => input.type === "character").length,
+        videoCount: inputs.filter(input => input.type === "video").length,
+        audioCount: inputs.filter(input => input.type === "audio").length,
+    };
     const tokens = useMemo(() => parseComposerTokens(value, inputs), [inputs, value]);
     const referenceById = useMemo(() => new Map(inputs.map((input) => [input.nodeId, input])), [inputs]);
     const videoFrameOptions = useMemo(
@@ -179,21 +193,15 @@ export function CanvasConfigComposer({ value, inputs, skillReferences = [], gene
                     <Button size="small" type="text" aria-label="关闭组装面板" icon={<X className="size-4" />} onClick={onClose} />
                 </div>
             </header>
-            {generationMode === "video" && onMetadataChange && !simpleMode ? (
+            {generationMode === "video" && !upgrade && onMetadataChange ? (
                 <div className="mb-3 rounded-lg px-2 py-2" style={{ background: theme.node.fill }}>
-                    <CanvasVideoPromptTools
-                        metadata={metadata}
-                        endFrameSupported={!isH3Style(model)}
-                        referenceLabel={workflowVideoReferenceMode?"工作流参考":"参考生成"}
-                        frameOptions={videoFrameOptions}
-                        referenceMode={workflowVideoReferenceMode || model.split("::").at(-1)==="minimax-h3" && metadata?.videoEditOperation==="reference_to_video" ? "all" : "frames"}
-                        referenceSummary={{
-                            imageCount: inputs.filter((input) => input.type === "image" || input.type === "character").length,
-                            videoCount: inputs.filter((input) => input.type === "video").length,
-                            audioCount: inputs.filter((input) => input.type === "audio").length,
-                        }}
-                        onMetadataChange={onMetadataChange}
-                    />
+                    {profile && <div className="flex flex-wrap items-center gap-2">
+                        <VideoModePicker profile={profile} input={counts} selection={metadata || {}} onChange={patch => onMetadataChange({ ...patch, videoEditOperation: patch.videoMode })} />
+                        <VideoMaterialTools {...videoActions} profile={profile} input={counts} selection={metadata || {}} onChange={onMetadataChange}
+                            images={videoFrameOptions.map(item => ({ id: item.nodeId, name: item.title, previewUrl: item.previewUrl }))}
+                            videos={inputs.filter(item => item.type === "video").map(item => ({ id: item.nodeId, name: item.title }))} />
+                    </div>}
+                    {workflowVideoReferenceMode && <CanvasVideoPromptTools metadata={metadata} frameOptions={videoFrameOptions} referenceMode="all" referenceSummary={counts} onMetadataChange={onMetadataChange} />}
                     <CanvasH3ReferenceOrder model={model} inputs={inputs} metadata={metadata} onChange={onMetadataChange} />
                 </div>
             ) : null}

@@ -1,6 +1,9 @@
 import { sanitizeChannelModelCatalogItem, type ChannelModelCatalogItem } from "@/lib/channel-model-catalog";
+import { instanceVideoProtocol } from "@/lib/model-service-presets";
 import { captureUserScope, isUserScopeAbandonedError } from "@/lib/user-scope-guard";
 import { createChannelTransport } from "@/services/api/channel-transport";
+import { probeComfyVideo } from "./comfy-video";
+import { probeAutoDLVideo } from "./autodl-video";
 import { readAxiosError, validateGeminiPayload } from "@/services/api/image-response";
 import { geminiApiUrl, geminiHeaders } from "@/services/api/image-transport";
 import { ApiError, http } from "@/services/api/request";
@@ -66,6 +69,15 @@ export type ChannelModelFetchResult = { models: string[]; catalog: ChannelModelC
 
 export async function fetchChannelModels(channel: ModelChannel, viaBackend = false, signal?: AbortSignal): Promise<ChannelModelFetchResult> {
     const expectedScope = captureUserScope();
+    const protocol = instanceVideoProtocol(channel);
+    if (protocol === "autodl-video") {
+        await probeAutoDLVideo(channel, signal);
+        return { models: ["minimax-h3-cloud"], catalog: [{ id: "minimax-h3-cloud", modelType: "video" }] };
+    }
+    if (protocol === "comfyui-video") {
+        await probeComfyVideo(channel, signal);
+        return { models: ["minimax-h3-int8"], catalog: [{ id: "minimax-h3-int8", modelType: "video" }] };
+    }
     if (!viaBackend) {
         if (channel.apiFormat !== "gemini") {
             const catalog = await fetchOpenAIModelCatalog(channel);

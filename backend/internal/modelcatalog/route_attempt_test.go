@@ -25,10 +25,9 @@ func TestDecideExistingAttempt(t *testing.T) {
 	if got := DecideExistingAttempt(task, accepted, image); got.Action != AttemptReuseAccepted {
 		t.Fatalf("image accepted with provider_request_id should be reuse_accepted, got action = %v", got.Action)
 	}
-	// 修改: submission_unknown 无 send_count 时允许重用
 	unknown := []model.RouteAttempt{{DispatchState: "submission_unknown"}}
-	if got := DecideExistingAttempt(task, unknown, ImageSubmissionView{}); got.Action != AttemptReuse {
-		t.Fatalf("unknown without submission should allow reuse, got action = %v", got.Action)
+	if got := DecideExistingAttempt(task, unknown, ImageSubmissionView{}); got.Action != AttemptUncertain || !IsDispatchUncertain(got.Error) {
+		t.Fatalf("unknown without submission should stop dispatch, got %+v", got)
 	}
 	rejectedImage := []model.RouteAttempt{{DispatchState: "rejected_no_job", FailureCode: "image_throttled", AttemptNumber: 1}}
 	if got := DecideExistingAttempt(task, rejectedImage, ImageSubmissionView{}); got.Action != AttemptRetryImage {

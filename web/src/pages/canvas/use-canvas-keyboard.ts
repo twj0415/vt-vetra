@@ -164,6 +164,11 @@ export function useCanvasKeyboard({
                 return;
             }
             if (isTextEditingTarget) return;
+            if (event.key === "?" && !isModifierShortcut && !event.altKey) {
+                event.preventDefault();
+                setShortcutRequestNonce((value) => value + 1);
+                return;
+            }
             if (target?.closest("[data-canvas-no-zoom]")) {
                 const selectionHistoryShortcut = target.closest(".canvas-selection-commands") && (key === "z" || key === "y");
                 const controlShortcut = isModifierShortcut && !event.altKey && (key === "c" || key === "v" || selectionHistoryShortcut);
@@ -178,11 +183,6 @@ export function useCanvasKeyboard({
             if (event.altKey && !isModifierShortcut && key === "l") {
                 event.preventDefault();
                 if (!event.repeat && selectedNodeIdsRef.current.size > 1) beginBatchConnection();
-                return;
-            }
-            if (event.key === "?" && !isModifierShortcut && !event.altKey) {
-                event.preventDefault();
-                setShortcutRequestNonce((value) => value + 1);
                 return;
             }
             if (isModifierShortcut && !event.altKey && (key === "1" || key === "2" || key === "3")) {

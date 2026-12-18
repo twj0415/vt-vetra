@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"infinite-canvas/backend/internal/model"
 	"infinite-canvas/backend/internal/outbound"
 )
 
@@ -94,6 +95,7 @@ type ReceiptPort interface {
 // The adapter owns task identity and lease fencing.
 type StagePort interface {
 	SetStage(ctx context.Context, stage string) error
+	SetExecution(ctx context.Context, progress model.TaskExecutionProgress) error
 }
 
 type ImageSubmissionPort interface {

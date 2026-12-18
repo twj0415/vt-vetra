@@ -19,7 +19,13 @@ func creationTool(tool businessTool) *mcp.Tool {
 	text := map[string]any{"type": "string", "minLength": 1}
 	pageSize := map[string]any{"type": "integer", "minimum": 1}
 	entry := &mcp.Tool{InputSchema: params, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: tool.ReadOnly}}
+	if strings.HasPrefix(tool.Path, "/creation-conversations") {
+		return conversationTool(tool, entry, params, fields, props)
+	}
 	switch tool.Method + " " + tool.Path {
+	case "GET /creation-view":
+		entry.Name, entry.Description = "creation.ui", "读取开发版当前创作页的控件、滚动位置和状态。可指定 conversationId 校验页面，screenshot=true 附脱敏页面预览。"
+		fields["conversationId"], fields["screenshot"] = text, map[string]any{"type": "boolean"}
 	case "GET /projects":
 		entry.Name = "project.list"
 		entry.Description = "分页列出工作区作品，取得 projectId 后用 project.get 查看详情。"
@@ -87,6 +93,67 @@ func creationTool(tool businessTool) *mcp.Tool {
 	return entry
 }
 
+func conversationTool(tool businessTool, entry *mcp.Tool, params, fields, props map[string]any) *mcp.Tool {
+	const assistant = "/creation-conversations/:id/assistant"
+	text := map[string]any{"type": "string", "minLength": 1}
+	entry.Description = tool.Summary
+	switch tool.Method + " " + tool.Path {
+	case "GET /creation-conversations":
+		entry.Name, entry.Description = "creation.list", "列出创作对话，返回 id、标题、归档与运行状态。"
+	case "POST /creation-conversations":
+		entry.Name, entry.Description = "creation.create", "创建可在创作页历史中打开的对话，使用返回的 id 作为 conversationId。"
+	case "GET /creation-conversations/:id":
+		entry.Name, entry.Description = "creation.get", "读取对话标题、revision 和状态。消息正文使用 creation.history。"
+	case "PATCH /creation-conversations/:id":
+		entry.Name, entry.Description = "creation.rename", "用 creation.get 返回的 revision 作为 expectedRevision 修改标题。"
+	case "POST /creation-conversations/:id/read":
+		entry.Name, entry.Description = "creation.read", "标记指定对话已读。"
+	case "POST /creation-conversations/:id/open":
+		entry.Name, entry.Description = "creation.open", "在已打开的开发版创作页切换到指定对话。通过 creation.ui 确认页面加载完成。"
+	case "POST /creation-conversations/:id/archive":
+		entry.Name, entry.Description = "creation.archive", "归档已结束的对话。"
+	case "POST /creation-conversations/:id/unarchive":
+		entry.Name, entry.Description = "creation.unarchive", "恢复已归档的对话。"
+	case "GET " + assistant + "/history":
+		entry.Name, entry.Description = "creation.history", "读取最近 40 轮和生成中的 active。hasMore 时把 nextBefore 传给 beforeTurnId。"
+		fields["beforeTurnId"] = text
+	case "POST " + assistant + "/messages":
+		entry.Name = "creation.send"
+		entry.Description += " 传 message 或附件。追问沿用 conversationId 并换新编号。回答附 questionAnswers，重试附 retryOfTurnId 和原输入。"
+		entry.Annotations.IdempotentHint = true
+	case "POST " + assistant + "/supplements":
+		entry.Name = "creation.supplement"
+	case "POST " + assistant + "/stop":
+		entry.Name = "creation.stop"
+	case "POST " + assistant + "/questions/cancel":
+		entry.Name = "creation.questions.cancel"
+	default:
+		return nil
+	}
+	if strings.Contains(tool.Path, "/:id") {
+		fields["conversationId"] = text
+		required := []string{"conversationId"}
+		if tool.Method == "PATCH" || tool.Method == "POST" && strings.HasPrefix(tool.Path, assistant+"/") {
+			body, _ := props["body"].(map[string]any)
+			bodyFields, _ := body["properties"].(map[string]any)
+			if len(bodyFields) == 0 {
+				return nil
+			}
+			for name, field := range bodyFields {
+				fields[name] = field
+			}
+			keys, _ := body["required"].([]any)
+			for _, key := range keys {
+				if name, ok := key.(string); ok {
+					required = append(required, name)
+				}
+			}
+		}
+		params["required"] = required
+	}
+	return entry
+}
+
 func (c *client) creationArgs(ctx context.Context, entry *mcp.Tool, raw json.RawMessage) (businessArgs, error) {
 	var args businessArgs
 	var values map[string]json.RawMessage
@@ -107,9 +174,38 @@ func (c *client) creationArgs(ctx context.Context, entry *mcp.Tool, raw json.Raw
 	}
 	required, _ := schema["required"].([]string)
 	for _, name := range required {
+		if name == "expectedRevision" {
+			if n, err := strconv.ParseInt(string(values[name]), 10, 64); err != nil || n < 1 {
+				return args, fmt.Errorf("expectedRevision 必须是正整数")
+			}
+			continue
+		}
 		if stringValue(name) == "" {
 			return args, fmt.Errorf("%s 必须是非空字符串", name)
 		}
+	}
+	if entry.Name == "creation.ui" {
+		args.Query = map[string]string{"screenshot": strconv.FormatBool(string(values["screenshot"]) == "true")}
+		if id := stringValue("conversationId"); id != "" {
+			args.Query["conversationId"] = id
+		}
+		return args, nil
+	}
+	if strings.HasPrefix(entry.Name, "creation.") {
+		if _, ok := values["conversationId"]; ok {
+			args.Path = map[string]string{"id": stringValue("conversationId")}
+			delete(values, "conversationId")
+		}
+		if entry.Name == "creation.history" {
+			if before := stringValue("beforeTurnId"); before != "" {
+				args.Query = map[string]string{"beforeTurnId": before}
+			}
+		} else if len(values) > 0 {
+			body, err := json.Marshal(values)
+			args.Body = body
+			return args, err
+		}
+		return args, nil
 	}
 	switch entry.Name {
 	case "task.list", "project.list", "task.find_by_operation":

@@ -11,7 +11,7 @@ func TestErrorCatalogMatchesGoCategories(t *testing.T) {
 		CategoryModerationInput, CategoryModerationReference, CategoryModerationOutput, CategoryInvalidParams,
 		CategoryLocalStorage, CategoryLocalDiskFull, CategoryLocalCredential, CategoryContextTooLong, CategoryInputInaccessible,
 		CategoryInputTooLarge, CategoryModelMissing, CategoryThrottled, CategoryConcurrency, CategoryProviderUnavailable,
-		CategoryNetwork, CategoryRequestNotSent, CategoryTimeout, CategorySubmissionUncertain, CategoryAsyncFailed,
+		CategoryNetwork, CategoryChannelAddress, CategoryRequestNotSent, CategoryTimeout, CategorySubmissionUncertain, CategoryAsyncFailed,
 		CategoryCancelled, CategoryPartialSuccess, CategoryDownloadFailed, CategoryDeliveryFailed, CategoryResultsMissing,
 		CategoryMalformedResponse, CategoryUnknown,
 	}

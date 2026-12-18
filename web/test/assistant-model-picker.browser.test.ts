@@ -76,11 +76,20 @@ test("picker keyboard selection persists, respects busy and fits both themes at 
     await page.waitForTimeout(100);
     expect(saved.assistantModel).toBe("custom::gpt-6-astra");
     await page.reload(); await page.getByRole("button", { name: "切换忙碌" }).click();
-    expect(await picker.isDisabled()).toBe(true);
     for (let i = 0; i < 2; i++) {
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
         await page.getByRole("button", { name: "切换主题" }).click();
     }
+    const savedWrites = writes;
+    await picker.click();
+    await page.locator('.ant-cascader-menu').last().getByText('gpt-6-astra', { exact: true }).click();
+    expect(await page.locator(".ant-message-warning").count()).toBe(0);
+    await picker.click();
+    await picker.fill("glm-5.3");
+    await page.locator(".ant-cascader-menu-item").filter({ hasText: "glm-5.3" }).click();
+    await page.getByText("助手正在执行任务，请等待本轮结束后再切换模型。", { exact: true }).waitFor();
+    expect(await page.locator(".canvas-assistant-model").textContent()).toContain("gpt-6-astra");
+    expect(writes).toBe(savedWrites);
     await page.close();
 }, 30000);
 
@@ -118,7 +127,7 @@ test("next turn waits for saved selection; failed save cannot dispatch", async (
     await page.locator('.ant-cascader-menu').last().getByText('glm-5.3', { exact: true }).click();
     await page.getByRole("button", { name: "发送测试消息" }).click();
     await page.waitForTimeout(100); expect(submitted).toEqual([]);
-    expect(await page.getByRole("combobox", { name: "助手模型" }).isDisabled()).toBe(true);
+    expect(await page.getByRole("combobox", { name: "助手模型" }).isEnabled()).toBe(true);
     holdSave = false; release?.();
     await page.waitForTimeout(500); expect({ submitted, error: await page.locator('output').textContent(), saved: saved.assistantModel }).toEqual({ submitted: ["custom::glm-5.3"], error: "", saved: "custom::glm-5.3" });
     failSave = true;
@@ -127,4 +136,36 @@ test("next turn waits for saved selection; failed save cannot dispatch", async (
     await page.getByRole("button", { name: "发送测试消息" }).click();
     await page.waitForFunction(() => document.querySelector('output')?.textContent?.includes('没保存成功'));
     expect(submitted).toHaveLength(1); await page.close();
+}, 30000);
+
+test("助手请求发出后仍保留原模型，本轮结束后可切换", async () => {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(5000);
+    let finish!: () => void;
+    const pending = new Promise<void>(resolve => { finish = resolve; });
+    try {
+        await page.route("**/assistant/chat", async route => {
+            await pending;
+            await route.continue();
+        });
+        await page.goto(server.url.toString());
+        const sent = page.waitForRequest("**/assistant/chat");
+        await page.getByRole("button", { name: "发送测试消息" }).click();
+        await sent;
+        await page.getByRole("button", { name: "切换主题" }).click();
+        const picker = page.getByRole("combobox", { name: "助手模型" });
+        const alternate = page.locator(".ant-cascader-menu").last().getByText("glm-5.3", { exact: true });
+        await picker.click();
+        await alternate.click();
+        await page.getByText("助手正在执行任务，请等待本轮结束后再切换模型。", { exact: true }).waitFor();
+        expect(writes).toBe(0);
+        expect(await page.locator(".canvas-assistant-model").textContent()).toContain("claude-opus-5-5");
+        finish();
+        await page.locator('output[data-busy="false"]').waitFor({ state: "attached" });
+        const savedConfig = page.waitForResponse(response => response.url().includes("model-config") && response.request().method() !== "GET");
+        await picker.click();
+        await alternate.click();
+        await savedConfig;
+        expect(saved.assistantModel).toBe("custom::glm-5.3");
+    } finally { finish(); await page.close(); }
 }, 30000);

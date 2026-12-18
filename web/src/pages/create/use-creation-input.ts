@@ -6,6 +6,8 @@ import { readAssistantInputDraft, saveAssistantInputDraft, uploadAssistantAttach
 import type { AssistantAttachment, AssistantSkillSelection } from "@/services/api/agent-assistant";
 import type { AssistantSkillMode } from "@/constants/assistant";
 import { creationChatReferences } from "./creation-chat-references";
+import { insertCreationMaterial, withVideoSelection, type CreationFrameTarget } from "./creation-upload";
+import { creationVideoSelection } from "@/lib/video-mode";
 import { canvasResourceMentionToken } from "@/lib/canvas/canvas-resource-references";
 import { getErrorMessage } from "@/lib/errors";
 
@@ -17,7 +19,7 @@ export function restorablePendingGeneration(pending?: AssistantInputDraft["pendi
     return preflight === false ? undefined : current;
 }
 
-export type CreationInputUpload = { id: string; file: File; progress: number | null; order: number; error?: string; attachment?: AssistantAttachment };
+export type CreationInputUpload = { id: string; file: File; progress: number | null; order: number; error?: string; attachment?: AssistantAttachment; target?: CreationFrameTarget };
 export class CreationDraftSaveError extends Error {
     constructor(cause: unknown) {
         super("输入草稿未能缓存，请在离开前重新保存", { cause });
@@ -131,14 +133,19 @@ export function useCreationInput(conversationId: string, accountId: string) {
             promotable.push(upload);
         }
         if (!promotable.length) return;
-        const promoted = promotable.map(upload => upload.attachment!);
         const promotedIds = new Set(promotable.map(upload => upload.id));
+        let { attachments: next, creation: settings } = saved.current;
         for (const upload of promotable) {
-            attachmentOrder.current.set(upload.attachment!.resourceId, upload.order);
+            const resourceId = upload.attachment!.resourceId;
+            if (!attachmentOrder.current.has(resourceId)) attachmentOrder.current.set(resourceId, upload.order);
+            const inserted = insertCreationMaterial(next, settings, upload.attachment!, upload.target);
+            next = orderAttachments(inserted.attachments);
+            settings = inserted.creation;
             pendingIds.current.delete(upload.id);
         }
-        saved.current.attachments = orderAttachments([...saved.current.attachments, ...promoted]);
-        setAttachments(value => [...value, ...promoted]);
+        if (settings !== saved.current.creation) setCreation(settings);
+        saved.current = { ...saved.current, attachments: next, creation: settings };
+        setAttachments(next);
         setUploads(value => value.filter(upload => !promotedIds.has(upload.id)));
     }, [uploads]);
     const pump = () => {
@@ -156,16 +163,18 @@ export function useCreationInput(conversationId: string, accountId: string) {
                 .finally(() => { if (epoch === generation.current) { controllers.current.delete(item.id); retrying.current.delete(item.id); active.current -= 1; pump(); } });
         }
     };
-    const addFiles = (files: File[], fileTypes = ASSISTANT_ATTACHMENT_FILE_TYPES, limit: number = ASSISTANT_ATTACHMENT_LIMIT) => {
+    const addFiles = (files: File[], fileTypes = ASSISTANT_ATTACHMENT_FILE_TYPES, limit: number = ASSISTANT_ATTACHMENT_LIMIT, target?: CreationFrameTarget) => {
         if (!files.length) return "";
+        if (target && files.length !== 1) return "每个帧位请选择一张图片";
+        if (target && uploads.some(upload => upload.target?.role === target.role)) return "该帧已有上传任务，请先等待完成或移除任务";
         const rejected = files.filter(file => !assistantAttachmentFileKind(file, fileTypes));
-        const capacity = Math.max(0, limit - saved.current.attachments.length - pendingIds.current.size);
+        const capacity = Math.max(0, limit - saved.current.attachments.length - pendingIds.current.size + (target?.replaceId ? 1 : 0));
         const feedback = [
             rejected.length ? `有 ${rejected.length} 个文件不支持：${rejected.slice(0, 3).map(file => file.name).join("、")}${rejected.length > 3 ? "等" : ""}` : "",
             files.length > capacity ? `本次选择 ${files.length} 个文件，超过当前可添加的 ${capacity} 个，不能导入（每条消息上限 ${limit} 个）` : "",
         ].filter(Boolean).join("；");
         if (feedback) return `${feedback}；本次选择的文件均未导入`;
-        const next = files.map(file => ({ id: nanoid(), file, progress: null, order: nextAttachmentOrder.current++ }));
+        const next = files.map(file => ({ id: nanoid(), file, progress: null, order: nextAttachmentOrder.current++, target }));
         next.forEach(item => pendingIds.current.add(item.id));
         setUploads(value => [...value, ...next]); queue.current.push(...next); pump();
         return feedback;
@@ -181,7 +190,15 @@ export function useCreationInput(conversationId: string, accountId: string) {
         requestId.current = nanoid();
         const nextSkills = current.skills.filter(skill => !submitted.skills?.some(sent => sent.skillId === skill.skillId && sent.versionId === skill.versionId && sent.contentHash === skill.contentHash));
         const nextMode: "default" | "disabled" | "explicit" = current.skillMode === (submitted.skillMode || (submitted.skills?.length ? "explicit" : "default")) ? "default" : current.skillMode;
-        saved.current = { ...current, text: nextText, attachments: nextAttachments, skills: nextSkills, skillMode: nextMode };
+        let nextCreation = current.creation;
+        if (nextCreation?.video.options.videoIntent && !nextAttachments.length && submitted.attachments.length) {
+            try {
+                const { videoMode } = creationVideoSelection(nextCreation.video.options.videoIntent);
+                nextCreation = withVideoSelection(nextCreation, { videoMode });
+                setCreation(nextCreation);
+            } catch { /* 无效草稿交给模式选择器提示重置。 */ }
+        }
+        saved.current = { ...current, text: nextText, attachments: nextAttachments, skills: nextSkills, skillMode: nextMode, creation: nextCreation };
         setSkillMode(nextMode);
         setText(nextText); setAttachments(nextAttachments); setSkills(nextSkills);
         await flushRef.current();

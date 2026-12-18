@@ -3,6 +3,8 @@ import { creationChatApi, type CreationDraft, type CreationGenerationIntent } fr
 import type { AssistantAttachment, AssistantGenerationTemplate, GenerationContext, GenerationReferenceRole } from "./api/agent-assistant";
 import type { AiConfig } from "@/stores/use-config-store";
 import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
+import { creationVideoSelection, videoBindings, type VideoSelection } from "@/lib/video-mode";
+import { isMetasoVideoUpgrade } from "@/lib/generation-parameters";
 import { generationContextOptions } from "@/lib/generation-context-options";
 import { MEDIA_KIND_LABELS } from "@/constants/labels";
 
@@ -10,6 +12,31 @@ const referencePurposes: Record<GenerationReferenceRole, AssistantAttachment["pu
     "edit-target": "analysis", identity: "character", style: "style", composition: "scene",
     "first-frame": "first-frame", "last-frame": "last-frame", motion: "motion", audio: "sound",
 };
+
+// Freeze the displayed frame order before preparation can reorder attachments.
+export function creationVideoIntent(config: AiConfig, attachments: AssistantAttachment[]): string | undefined {
+    if (isMetasoVideoUpgrade(config)) return undefined;
+    const profile = modelCapabilityConfigFor(config, config.model).video;
+    if (!profile) return undefined;
+    const selection = creationVideoSelection(config.videoIntent);
+    const images = attachments.filter(item => item.kind === "image");
+    const videos = attachments.filter(item => item.kind === "video");
+    const audioCount = attachments.filter(item => item.kind === "audio").length;
+    // With no current media, an automatic request may inherit earlier references from chat.
+    if (!selection.videoMode && !images.length && !videos.length && !audioCount) return undefined;
+    const bindings = videoBindings(profile, { imageCount: images.length, videoCount: videos.length, audioCount },
+        images.map(item => item.assetId || item.resourceId), selection);
+    const intent: VideoSelection = {
+        videoMode: bindings.videoMode,
+        videoStartFrameNodeId: bindings.videoStartFrameNodeId,
+        videoEndFrameNodeId: bindings.videoEndFrameNodeId,
+    };
+    if (profile.videoSoundtrack && bindings.videoMode === "reference_to_video") {
+        const muted = selection.videoMutedInputs?.filter(id => videos.some(v => (v.assetId || v.resourceId) === id));
+        if (muted?.length) intent.videoMutedInputs = muted;
+    }
+    return JSON.stringify(intent);
+}
 
 function validateCreationIntent(operation: CreationGenerationIntent["operation"], references: CreationGenerationIntent["references"], attachments: AssistantAttachment[]) {
     if (references.length > 70 || references.length !== attachments.length
@@ -86,7 +113,18 @@ export async function buildCreationGeneration(conversationId: string, kind: "ima
     const refs = (kind: AssistantAttachment["kind"]) => attachments.filter(item => item.kind === kind).map(item => ({ id: item.assetId || item.resourceId, name: item.name, type: item.mimeType, storageKey: `resource:${item.resourceId}`, dataUrl: "", url: "", bytes: item.bytes, durationMs: item.durationMs }));
     const frame = (purpose: AssistantAttachment["purpose"]) => attachments.find(item => item.purpose === purpose);
     const start = frame("first-frame"), end = frame("last-frame");
-    const request = await prepareBackendGenerationTask({ mode: kind, prompt: prompt.trim(), config, metadata: { source: "creation-chat", conversationId, ...(intent ? { generationIntent: intent } : {}), ...(kind === "video" ? { videoStartFrameNodeId: start && (start.assetId || start.resourceId), videoEndFrameNodeId: end && (end.assetId || end.resourceId) } : {}) }, referenceImages: refs("image"), referenceVideos: refs("video"), referenceAudios: refs("audio") });
+    const images = refs("image"), videos = refs("video"), audios = refs("audio");
+    const selection = creationVideoSelection(kind === "video" ? config.videoIntent : undefined);
+    const bindings = kind === "video" && capability.video && !isMetasoVideoUpgrade(config) ? videoBindings(capability.video,
+        { imageCount: images.length, videoCount: videos.length, audioCount: audios.length }, images.map(image => image.id), {
+            ...selection,
+            videoStartFrameNodeId: selection.videoStartFrameNodeId ?? (start && (start.assetId || start.resourceId)),
+            videoEndFrameNodeId: selection.videoEndFrameNodeId ?? (end && (end.assetId || end.resourceId)),
+        }) : undefined;
+    const request = await prepareBackendGenerationTask({ mode: kind, prompt: prompt.trim(), config, metadata: {
+        source: "creation-chat", conversationId, ...(intent ? { generationIntent: intent } : {}), ...bindings,
+        ...(bindings && selection.videoMutedInputs?.length ? { videoMutedInputs: selection.videoMutedInputs.filter(id => videos.some(v => v.id === id)) } : {}),
+    }, referenceImages: images, referenceVideos: videos, referenceAudios: audios });
     const requestConfig = request.input?.config as Record<string, unknown> | undefined;
     if (!requestConfig || typeof requestConfig !== "object" || Array.isArray(requestConfig)) throw new Error("生成请求参数无效，请重新选择模型");
     // 草稿与最终请求共用规范化后的值，避免 auto 等被协议省略的参数触发后端冲突。

@@ -17,7 +17,7 @@ import { modelLimits, providerRegistration, providerUnavailableReason,
   turnChange, turnContextPrefix, unflushedSessionHistory } from './canvas-turn.mjs';
 import { budgetError, spendModelRequest } from './request-budget.mjs';
 import { createDurableRequestBudget } from './durable-request-budget.mjs';
-import { createOperationBridge, isOpsServiceFailure } from './operation-bridge.mjs';
+import { createOperationBridge, isOpsServiceFailure, rememberInitialCanvas } from './operation-bridge.mjs';
 import { canvasDraftContext } from './canvas-read-view.mjs';
 import { createLegacyHistory } from './session-owner.mjs';
 import { adaptMediaRequest, trustedMediaSources } from './media-content.mjs';
@@ -254,8 +254,11 @@ const durable = createDurableSessionStore({
   toolParameterMode: TOOL_PARAMETER_MODE,
   onReport: (error, context) => writeRuntimeDiagnostic(DATA_DIR, error, context),
   sessionRoot: SESSION_ROOT, workspaceRoot: WORKSPACE_ROOT, buildTools: ops.buildTools,
-  readCanvas: async (canvasId, turnId, selectedNodeIds) => canvasDraftContext(
-    await ops.opsRequest('POST', '/ops/canvas.get', { params: { canvasId } }, undefined, turnId), selectedNodeIds),
+  readCanvas: async (canvasId, turnId, selectedNodeIds, turn, instruction) => {
+    const data = await ops.opsRequest('POST', '/ops/canvas.get', { params: { canvasId } }, undefined, turnId);
+    if (turn.turnId === turnId) rememberInitialCanvas(turn, data.result);
+    return canvasDraftContext(data, selectedNodeIds, instruction);
+  },
   getModels: entry => {
     const models = createModels(); const provider = modelRuntime.getProvider(PROVIDER_ID);
     // 生成准备只提供结果工具：强制调用它，省掉模型先用文字作答、宿主再提醒重答的那一轮。
@@ -485,6 +488,16 @@ const server = http.createServer(async (req, res) => {
       respond(res, 200, { sessionId });
       return;
     }
+    if (req.method === 'GET' && url.pathname === '/creation-receipt') {
+      const key = url.searchParams.get('runtimeKey');
+      const turnId = url.searchParams.get('turnId');
+      if (!key?.startsWith('creation:') || !turnId) { respond(res,400,{reason:'invalid_request'}); return; }
+      const sessionId = currentId(key) || await creationSessionId(key);
+      if (!sessionId) { respond(res,409,{reason:'turn_unconfirmed'}); return; }
+      const receipt = await durable.creationReceipt(await durable.ensureSession(key, sessionId), turnId);
+      respond(res,receipt.accepted ? 200 : 409,receipt);
+      return;
+    }
     if (req.method === 'GET' && url.pathname === '/history') {
       const canvasId = String(url.searchParams.get('runtimeKey') || url.searchParams.get('canvasId') || '').trim();
       const requested = String(url.searchParams.get('sessionId') || '').trim();
@@ -555,6 +568,9 @@ const server = http.createServer(async (req, res) => {
       const body = JSON.parse((await readBody(req)) || '{}');
       const entry = liveEntry(body.runtimeKey || body.canvasId);
       if (!entry) { respond(res, 404, { code: 404, reason: 'session_not_found' }); return; }
+      if (body.expectedTurnId && (!entry.busy || entry.completing || entry.turn.turnId !== body.expectedTurnId)) {
+        respond(res,409,{code:409,reason:'session_not_running'}); return;
+      }
       // Persist stop intent before the Go fence so a crash can still journal it.
       await durable.fenceStop(entry);
       await ops.opsRequest('POST',`/assistant/runtime/turns/${encodeURIComponent(entry.turn.turnId)}/complete`,{});
@@ -573,7 +589,7 @@ const server = http.createServer(async (req, res) => {
       if (!entry || entry.sessionId !== sessionId) {
         respond(res, 409, { code: 409, reason: 'session_not_current' }); return;
       }
-      if (!entry.busy || entry.completing || entry.generation.aborted) {
+      if (!entry.busy || entry.completing || entry.generation.aborted || (body.expectedTurnId && entry.turn.turnId !== body.expectedTurnId)) {
         respond(res,409,{code:409,reason:'session_not_running'}); return;
       }
       const pending = durable.beginPendingInput(entry);

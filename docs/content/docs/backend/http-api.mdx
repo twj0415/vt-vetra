@@ -54,9 +54,17 @@ Windows 桌面实验壳内部参考素材设置使用 `GET/PUT /api/desktop/refe
 
 生成任务的 `input.metadata.providerOptions` 按协议 ID 存放本次生效的参数。创作偏好用 `config.generationParameters` 保存经过渠道、模型、协议和参数启用条件筛选的 JSON 字符串，供准备、重试和准入核对。对声明了能力模板的协议，后端按匹配的模板校验素材、生成规格和扩展参数。兼容的新图像或视频型号缺少模板时，后端校验该型号的基础媒体能力，拒绝未声明的扩展参数。插件如需限定模型 ID，可在请求的 `validations` 中单独声明。
 
+创作将所选模式和素材角色序列化为 `config.videoIntent`。指定视频素材时，准备结果须完整匹配本轮附件，按附件顺序编号并按素材标识绑定首尾帧。创作和画布的 `input.metadata.videoMode` 可取 `text_to_video`、`reference_to_video`、`image_to_video`。`videoEditOperation` 为实际协议操作，纯音频参考映射为 `audio_to_video`。`videoStartFrameNodeId` 和 `videoEndFrameNodeId` 对应输入图片的 `id`，`videoMutedInputs` 列出关闭原声的参考视频 `id`。视频能力中的 `endFrame`、`lastFrameOnly`、`mixedFrameReferences`、`frameAudio`、`videoSoundtrack` 和 `maxReferenceFiles` 分别控制尾帧、单独尾帧、参考图混合关键帧、关键帧配音频、参考视频原声和参考文件总量。
+
+`comfyui-video` 的连接测试经 `/api/ai/custom` 中转到渠道根地址下的 `GET /object_info`，仅允许无查询参数的探测。渠道可配置 Bearer 密钥，私网地址沿用精确放行规则。生成时后端核对工作流节点和模型权重，按需向 `/upload/image` 上传素材，经 `POST /prompt` 获取 `prompt_id`。取回时使用该编号查询 `/history/{prompt_id}`，通过同一服务的 `/view` 下载 MP4。素材与结果保留在实例上。
+
+`autodl-video` 适配 MiniMax H3 Manhua Cloud 1.3。连接测试经 `/api/ai/custom` 中转无查询参数的 `GET /health` 和 `GET /v1/capabilities`。此探测检查引擎状态、模式和画质档位。用户确认使用条款后，宿主通过 `POST /v1/videos` 提交 JSON，参考素材使用内嵌 Data URL，幂等键随提交尝试生成。用原任务编号查询 `GET /v1/videos/{id}`，完成后从同源的 `/v1/videos/{id}/content` 下载视频。请求取消时仅对查询到的同一排队中或运行中任务发送 `DELETE /v1/videos/{id}`。网关启用鉴权时，视频接口使用渠道的 Bearer 密钥。
+
 秘塔视频使用 `metaso-video`。画布和创作页的 H3 普通生成关闭提示词增强，按模型提供尾帧和 2K 升级。协议层的可选回调地址须为无凭据、查询串和片段的公网 HTTPS 地址。任务结果可附带 `providerRequestId`、`resultPrompt`、`usage` 和 `tailFrame`。
 
 ## 模型请求日志
+
+助手宿主在响应报文的 `_vetraTiming` 中记录从实际出站到响应头的 `headersMs`、到首次文字或工具调用的 `firstOutputMs` 和到请求结束的 `elapsedMs`。上游返回输出用量时，`outputTokensPerSecond` 表示含等待时间的平均输出速度。未到达的阶段或缺少用量的指标省略。
 
 `GET /request-logs?page=1&pageSize=50` 返回当前用户最近 30 天的模型请求摘要，最多每页 100 条。列表含状态、模型、渠道 ID、路径、耗时和错误摘要，不返回请求或响应正文；内部轮询和结果下载不进入普通日志列表。`GET /request-logs/:id` 读取单条详情，仍按当前用户隔离，并返回服务端已脱敏的请求与响应报文。密钥及内嵌媒体在日志写入时已处理；正文用于排查，不应视为原始上游报文。
 
@@ -77,6 +85,8 @@ Windows 桌面实验壳内部参考素材设置使用 `GET/PUT /api/desktop/refe
 助手轮次的失败原因必须指向真实来源：模型请求前复核授权或读取会话时，Go 连不上或超时分别记为 `ops_unreachable`、`ops_timeout`，Go 返回通用 5xx（如 `internal`、`unavailable`）记为 `ops_failed`，其余 Go 原因（如 `turn_store_unavailable`）原样保留，其余本机异常记为 `turn_preparation_failed`，都不再落成上下文错误；读取附件时的同类失败同样按服务故障记录，不说成素材读取失败。宿主内部运行态接口 `GET /assistant/runtime/turns/:turnId` 对未知或不属于当前用户的轮次仍返回 403，本机存储故障返回 5xx 及对应原因。SDK 等待响应超时与流空闲超时都记为 `turn_timeout`；内容安全拦截记为 `model_content_filtered`；本轮计数写不进磁盘记为 `durable_budget_storage_unavailable`；Go 已先关闭、宿主恢复时才停下的轮次记为 `turn_interrupted`，不显示为用户停止。宿主模型运行时初始化失败在状态接口返回 `model_runtime_init_failed`，不再说成未配置模型；宿主上报无法识别的原因时返回 `host_start_failed`。
 
 `GET /model-call-health` 返回当前用户最近 30 天生成请求的最终结果，供模型选择器显示调用状态。只读取 `requestKind=create` 的记录，轮询和下载不计入。请求绑定生成任务、且模型与任务所选模型一致时按任务最终状态计：同一任务的多次尝试只算一次，任务成功计成功、失败计失败，排队、执行中和已取消的任务不计入；上游已接受但之后失败的图片或视频按失败计。后端任务日志不带本地渠道 ID，此时按任务模型值 `channelId::model` 归到对应渠道。其他请求（如助手文本调用）按自身成功或失败计入，执行中和结果未知的不计入。`models` 按渠道 ID 与上游模型名聚合，`channels` 按渠道 ID 聚合；每项含 `recentResults`（最多 10 项，由旧到新，`true` 为成功）、`sampleCount24h`、`successCount24h` 和 `lastCalledAt`。该结果只描述历史调用，不参与路由或可用性判断；删除请求日志会同步改变统计。
+
+最近一次调用失败且请求日志有分类时，模型和渠道的统计项会带上 `lastFailureCode`。选择器用本地字典显示简短原因。后续调用成功时清除该提示。
 
 `DELETE /request-logs/:id` 删除当前用户的单条日志；`POST /request-logs/batch-delete` 接收 `{ ids: string[] }`，一次 1 至 100 个编号，重复编号合并，成功返回 `{ deleted: number }`。整批在同一事务内核对归属、记录存在性与任务引用；任一编号无权访问或不存在返回 `404`，任务仍在执行或需要创建回执/上游任务编号恢复时返回 `409`，整批不删除，不更改生成任务和作品。前端保留单条查看/删除，支持本页勾选、全选、已选数量和批量删除确认；翻页、切换每页条数与搜索时清空选择，分页固定显示，删空末页后重新查询并回到有效页。
 
@@ -102,7 +112,7 @@ Windows 桌面实验壳内部参考素材设置使用 `GET/PUT /api/desktop/refe
 
 若缺少可用传输方式，提交返回 HTTP 400、`reason=reference_media_requires_url`，不创建任务。`msg` 包含受影响素材的类型和序号；`details.requiredReferences` 提供 `{ kind, index, mask? }`，`kind` 为 `image/video/audio`，`index` 从 0 开始，遮罩为 `mask: true`。客户端仅替换这些素材，补齐后可再次提交；其他网络或上游错误不适用此规则。执行阶段上传失败保留原任务的失败记录，不调用模型。声音、水印等开关接受布尔值及其字符串形式，已有任务的同类参数也按相同规则读取。
 
-`canvas.generation.propose` 是只读操作，返回的 `source` 包含 `canvasId`、`canvasRevision`、`modelConfigRevision`；模型键与配置版本来自同一次配置读取。提案不创建生成任务。
+`canvas.generation.propose` 是只读操作，一次可提议 1 到 32 个使用同一模型的节点。返回的 `source` 包含 `canvasId`、`canvasRevision`、`modelConfigRevision`。模型键与配置版本来自同一次配置读取。用户确认后界面每批最多提交 8 个节点，收到整批受理回执后再推进下一批。
 
 首次确认同时核对这两个持久版本、未保存的编辑和确认期间的变化。旧历史中没有 `source` 的提案需要重新提出。通过核对后，生成沿用已有模型解析规则，并使用确认时复制的提示词、节点、连线和全局参数。此版本合同不包含素材库独立更新、hydrate 时解析的动态角色版本或任意远端 URL 的内容字节变化。
 
@@ -139,6 +149,18 @@ Windows 桌面实验壳内部参考素材设置使用 `GET/PUT /api/desktop/refe
 创作页与画布复用同一官方 Pi Durable 宿主。助手请求可携带 `scope: { kind: "creation", id: conversationId }`，无需创建画布。Go 校验真实归属并推导宿主范围身份；前端不能通过自报范围取得工具权限。原画布请求继续有效。创作范围不开放画布修改、生成批准或直接任务创建工具。
 
 `POST /creation-conversations` 创建服务端 Durable 会话元数据；`PATCH /creation-conversations/:id` 接受 `expectedRevision`、`title`，只修改标题。旧 `PUT` 不可覆盖 Durable 对话稿。删除走原 CAS 墓碑，活动助手轮次或媒体任务尚未结束时拒绝。
+
+已登记的外部客户端通过 `/creation-conversations/:id/assistant` 使用创作文本模式。服务端根据路径校验会话归属，回复写进创作页使用的同一份历史。只读客户端可以读取历史。
+
+| 路径 | MCP 工具 | 行为 |
+| --- | --- | --- |
+| `GET /history` | `creation.history` | 返回 `sessionId`、最多 40 条 `turns` 和当前 `active`。有更多时用 `nextBefore` 作为下一次的 `beforeTurnId` |
+| `POST /messages` | `creation.send` | 发送 `message` 或 `attachments` 与唯一 `clientRequestId`。可以附 `questionAnswers` 回答澄清问题，或附 `retryOfTurnId` 和原始输入重试。返回 `turnId` 后读取历史确认进度 |
+| `POST /supplements` | `creation.supplement` | 以 `sessionId`、`turnId`、`requestId` 和正文或附件补充当前轮次 |
+| `POST /stop` | `creation.stop` | 停止指定 `turnId`。用历史确认终态 |
+| `POST /questions/cancel` | `creation.questions.cancel` | 用 `sessionId`、`turnId`、`groupId` 取消一组待回答问题 |
+
+同一消息复用原编号时，宿主确认后返回同一 `turnId` 和 `replayed: true`。同一编号配不同内容返回 `turn_id_conflict`。消息因 `session_busy` 明确被拒绝时，等对话空闲后使用新编号发送。如果暂时无法确认送达，先查询历史。停止或补充请求的目标轮次已结束时返回 `session_not_running`。桌面开发版的 `POST /creation-conversations/:id/open` 与 `GET /creation-view` 对应 `creation.open` 和 `creation.ui`。
 
 `GET /creation-conversations` 返回全部未删除会话（含已归档）；单条记录内容损坏时跳过该条并在日志记录会话 ID，其余会话照常返回。每条记录携带派生字段 `status`（`idle`/`running`/`uncertain`/`failed`/`completed`）、`unread`、`lastActiveAt`、`lastViewedAt`、`archivedAt`，并按 `lastActiveAt` 倒序排列。`running` 只表示已经发出、尚未结束的轮次或生成任务，空会话和草稿不算。`uncertain` 表示最近一次终态任务的 `stage` 为 `submission_unknown`，判定先于 `failed`。`unread` 与 `status` 同源：`completed`、`failed`、`uncertain` 且未被查看时为 `true`，取消和空闲不算，所以侧栏角标与列表状态点一致。`GET /creation-conversations/summary` 返回 `{ unread, running }`，供侧栏角标使用，不含已归档会话。`POST /creation-conversations/:id/read` 推进 `lastViewedAt`、清除未读，并把已完成/失败/待核对的状态回落为 `idle`（`running` 不清除），重复调用幂等；`POST /creation-conversations/:id/archive` 与 `/unarchive` 切换归档，三个写接口都不推进 `revision` 或 `updated_at`。归档是隐藏而非删除，运行中的会话拒绝归档，判定与列表 `running` 同口径（未撤销的 open 轮次，或排队/执行中的生成任务）。归档后若出现新轮次、未结束的任务或新的任务终态，列表返回的 `archivedAt` 为空，会话自动回到默认列表并重新参与状态与未读统计；再次归档会重新记录时间。活动时间按毫秒比较。
 
@@ -256,9 +278,11 @@ Windows 桌面实验壳内部参考素材设置使用 `GET/PUT /api/desktop/refe
 
 画布范围的 `POST /assistant/chat` 可传 `canvasView`，包含发送时排除浮层遮挡后的世界坐标 `left`、`top`、`right`、`bottom`。内置宿主在 `POST /ops/:op` 请求体顶层传递 `placement`，其中 `view`、`selected` 和 `previous` 分别来自该画布的视野、选区和本轮已创建节点。仅带回合身份的内置助手可使用此上下文。操作回放沿用首次写入的结果。
 
-`canvas.nodes.create` 可传 `anchorNodeIds` 指定关联对象。图片和视频可用 `nodes[].size` 指定目标比例，如 `9:16`。省略 `position` 时服务端根据实际尺寸就近避让，回执的 `created` 包含每个节点的 `position`、`width`、`height`。
+`canvas.nodes.create` 每次创建 1 到 32 个节点，整批校验通过后写入同一个画布版本。超过 32 个时，调用方分批提交并逐批确认回执。可传 `anchorNodeIds` 指定关联对象。图片和视频可用 `nodes[].size` 指定目标比例，如 `9:16`。省略 `position` 时服务端根据实际尺寸就近避让，回执的 `created` 包含每个节点的 `position`、`width`、`height`。
 字段落点由画布能力描述符声明（例如生成类节点的可编辑提示词落在 `metadata.composerContent`，也就是画布编辑器
 读取的字段），操作层不自行拼文档形状。
+
+新建时可用 `nodes[].sourceNodeId` 代替 `prompt` 复制同一画布的原文。整批都提供来源时可传顶层 `edit`。`nodes[].referenceNodeIds` 从已有节点连向该新节点，每项的来源须互异，整批最多 64 条。`layout` 取 `row` 或 `column` 时省略所有 `position`。节点、正文、参考线和排列一次保存，回执用 `createdEdgeIds` 标明新增连线。
 
 `canvas.storyboard_group.create` 接收 `canvasId`、`expectedRevision`、可选组名 `title` 和有序的 `images` 数组。每项提供图片的 `assetId` 和 `resourceId`。后端逐项校验引用权限、素材归属与资源就绪状态，将 2 到 16 个图片节点和一个 `workflowKind=storyboard` 的分镜组写入同一画布版本。`created` 依次返回图片节点和组，任一项失败时整批撤销。普通打组保存时由成员的 `parentId` 关联 `metadata.frame` 容器，独立创建逐帧拉片仍受限。
 
@@ -271,11 +295,13 @@ Windows 桌面实验壳内部参考素材设置使用 `GET/PUT /api/desktop/refe
 | 操作 | 写入范围 |
 | --- | --- |
 | `canvas.nodes.arrange` | 按 `nodeIds` 顺序对 2 到 200 个顶层节点执行 `row`、`column`、`grid` 或原地 `group`。移动组时成员跟随，删除组容器时保留成员。 |
-| `canvas.nodes.update` | 在同一 `expectedRevision` 下用 `updates` 一次保存 1 到 32 个不同节点的修改。每项含 `nodeId` 和至少一个字段，支持 `title`、`content` 和视频草稿的 `seconds`（数字字符串）。逐项检查后统一提交，返回 `updatedNodeIds`。任一项失败则整批取消。 |
+| `canvas.nodes.update` | 在同一 `expectedRevision` 下用 `updates` 一次保存 1 到 32 个不同节点的修改。每项含 `nodeId`，可传 `title`、`content` 和视频草稿的 `seconds`（数字字符串），也可用 `sourceNodeId` 或 `edit` 代替 `content`。逐项检查后统一提交，返回 `updatedNodeIds`。任一项失败则整批取消。 |
 | `canvas.nodes.configure` | 对 2 到 64 个同类型媒体节点应用同一份生成草稿 `patch`，逐个检查模型能力后统一保存。 |
 | `canvas.edges.create` | 一次连接 1 到 64 对节点，跳过已有连接，任一连接非法时整批退回。 |
 | `canvas.character.save` | 提供 `name` 新建手动角色卡，或通过 `nodeId` 更新名称、外貌、性格和已授权的参考图。 |
 | `canvas.batch.rows.append` | 向已有批量表追加 1 到 32 行，每行包含 `prompt` 与按参考图列排列的 `inputNodeIds`。 |
+
+`edit` 包含 `mode` 和 `text`。`prepend`、`append` 在首尾添加文字。`replaceAll` 按 `match` 字面量全部替换，`before`、`after` 在唯一匹配处前后插入。更新时每项的 `edit` 覆盖顶层 `edit`，省略来源则就地修改。所有来源都取自写入前的同一份文档。媒体的 `composerContent` 缺失或为 `null` 时才读取 `prompt`。空原稿复制、匹配缺失、位置不唯一分别返回 `empty_text_source`、`text_match_missing`、`text_match_ambiguous`。助手跨版本提交时同时核对复制来源和目标的相关字段，冲突时整批保留当前内容。
 
 以上操作均遵循本轮画布范围和写权限。删除节点时若分镜、批量表或时间线仍有引用，或删除的分镜行仍用于字幕，返回 `node_in_use`。锁定目标返回 `node_locked`。导入、批量操作和绑定素材发生本机请求超时时，宿主最多用同一 `opId` 和相同参数重试一次。
 
@@ -396,6 +422,8 @@ Durable 的 `turn_end.loadedSkills` 和历史轮次的 `loadedSkills` 记录本�
 
 ## 生成恢复与结果绑定
 
+任务详情和列表可返回 `execution` 实时观测。远端排队时，任务保留本地 `status=running`，显示状态为 `state=queued`，`execution.phase=queued`。`ahead` 表示前方任务数，零值省略。其余阶段包括 `syncing`、`running`、`sampling`、`decoding` 和 `combining`。`execution.startedAt` 从当前执行器首次观察到远端开始执行时计时，重连恢复后可能晚于实际启动。采样时 `step` 和 `steps` 表示已完成步数和总步数，`progress` 仅表示当前采样阶段的百分比。任务完成以任务终态和产物为准。
+
 图片收到完整的 HTTP 400/422 输入拒绝，且没有供应商任务标识、重放或已接受证据时，保留明确的输入错误分类。该判断不能覆盖之前已经发出且结果未知的尝试，不能据此自动重发。历史摘要缺少完整原始证据时，继续保留 `submission_unknown` 的重试保护。桌面任务超时读取当前 Service 的本地运行策略，不通过临时实例丢失运行模式。
 
 视频下载按原任务身份保留断流字节，后台重试和手动取回可复用同一断点。缓存身份不持久化签名 URL 的查询参数；续传仍校验文件位置和验证器，身份不符时重头下载。服务端忽略 Range 返回 200、拒绝 Range 返回 400/416 等情况会按合同重置；401/403 等认证失败保留已有数据。状态查询与签名地址刷新不使用视频文件的断点缓存，跨域重定向不携带供应商凭据。
@@ -424,7 +452,9 @@ Durable 的 `turn_end.loadedSkills` 和历史轮次的 `loadedSkills` 记录本�
 
 支持原请求幂等恢复的图片渠道，只在通过本地检查和渠道并发限制、即将发出 HTTP 请求时消耗恢复发送次数。熔断或等待并发配额不消耗发送次数，但仍受任务取消、截止时间和恢复窗口约束；请求交给传输后发生的未知网络错误仍计入次数。此规则不为普通自定义渠道新增自动重发能力。
 
-图片提交前的同源 `GET /models` 用于协商恢复协议，超时上限为 20 秒，避免早于底层 15 秒 TLS 握手上限结束。探测超时或网络失败会停止本次提交，归类为 `request_not_sent`，保留手动重试入口，不标记为 `submission_unknown`；探测失败不会绕过协商自动发送生成请求。实际图片 POST 已发出后返回的未知结果仍保留禁止重复提交的保护。历史缺少原始预检证据的失败记录不自动改写。
+图片提交前的同源 `GET /models` 用于协商恢复协议。探测和图片提交使用同一条已核验的渠道路由，命中代理规则的公网 HTTPS 域名由代理解析。未匹配渠道路由时执行常规出站校验。新任务在解析渠道配置或准备探测时遇到域名解析失败或地址策略拦截，归类为 `channel_address`，排查来源为 `local_validation`，路由记录 `request_not_sent`。已有上游任务 ID 的恢复请求保留原提交状态。
+
+每次探测的超时上限为 20 秒。任务仍有效时，探测网络错误最多尝试三次，随后按普通渠道单次提交。探测期间任务截止则归类为 `request_not_sent`。实际图片 POST 已发出后返回的未知结果仍保留禁止重复提交的保护。
 
 NewAPI Channel 2 视频的暂时下载断连会保留原任务 ID 并继续后台取回，自动恢复最长到任务开始后 24 小时；超出窗口后可在失败任务详情手动取回。任务日志接口提供脱敏的 `summary`，不返回原始 `message` / `payload` 内容；摘要不写回数据库。
 
@@ -468,6 +498,8 @@ Provider、Protocol 与自定义渠道独立于 Agent 运行；Agent 使用本�
 `GET /skills` 返回当前工作区的技能与内置技能，支持 `page`、`pageSize`、`search` 和 `tag`，固定按最近更新排序。`GET /skills/available` 返回同一范围的完整可用列表，供创作与画布选择器使用，不依赖加入或收藏状态。
 
 `POST /skills`、`PUT /skills/:id` 接收 `skillName`、`description`、`instruction`、`tag`；`POST /skills/install` 通过 multipart 接收 Markdown 或 ZIP 及可选名称、简介、分类。自有技能可编辑或通过 `DELETE /skills/:id` 删除，内置技能只读。详情、文件、原始文件、包和包内搜索继续使用 `/skills/:id` 下的既有读取接口，所有读取均校验归属。
+
+导入 Markdown、ZIP 或 GitHub 技能时，技能库从 `SKILL.md` 自动读取或推断的名称最多保留 80 个字符，简介最多保留 500 个字符。技能包完整保存原始 `SKILL.md`。手动填写的名称或简介超过对应上限时，接口返回参数错误。
 
 `POST /skills/install/github` 接收 `{ url, ref?, subdir?, tag? }`，从公开的 `https://github.com/owner/repository` 或 `tree` 目录地址获取技能。`ref` 支持分支、标签或提交，缺省解析仓库默认分支；`subdir` 指定包含 `SKILL.md` 的技能目录。服务端将来源与提交记录保存到本地，不保存访问令牌，不提供定时拉取。
 

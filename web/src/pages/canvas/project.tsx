@@ -57,7 +57,6 @@ import { InfiniteCanvas } from "@/components/canvas/infinite-canvas";
 import { Minimap } from "@/components/canvas/canvas-mini-map";
 import { CanvasNodePromptPanel } from "@/components/canvas/canvas-node-prompt-panel";
 import { CanvasToolbar } from "@/components/canvas/canvas-toolbar";
-import { CanvasZoomControls } from "@/components/canvas/canvas-zoom-controls";
 import { CanvasScriptNodeContent } from "@/components/canvas/canvas-script-node";
 import { CanvasBatchTableNodeContent } from "@/components/canvas/canvas-batch-table-node";
 import { storyboardMinNodeHeight } from "@/lib/canvas/canvas-storyboard-layout";
@@ -66,6 +65,10 @@ import { storyboardPromptTemplateMetadata } from "@/lib/canvas/canvas-project-do
 import { useFocusMode } from "@/hooks/use-focus-mode";
 import { connectCanvasTextMention } from "@/lib/canvas/canvas-text-mention";
 import { writeCanvasNodePrompt } from "@/lib/canvas/canvas-node-prompt";
+import { uploadNodeType } from "@/lib/canvas/canvas-file-upload";
+import { assignVideoFrame, videoFramePair, type VideoFrameRole } from "@/lib/video-mode";
+import type { VideoMaterialActions } from "@/components/video-mode-picker";
+import type { InsertAssetPayload } from "@/components/canvas/asset-picker-modal";
 import {
     applyCanvasConnectionPromptSync,
     buildCanvasAgentMentionReferences,
@@ -77,7 +80,7 @@ import {
     type CanvasResourceReference,
 } from "@/lib/canvas/canvas-resource-references";
 import { CanvasConnectionCreateMenu, CanvasNodePanelOverlay } from "@/components/canvas/canvas-workspace-overlays";
-import { CanvasOverlayLayerContainer, CanvasOverlayLayerProvider } from "@/components/canvas/canvas-overlay-layer";
+import { CanvasOverlayLayerProvider } from "@/components/canvas/canvas-overlay-layer";
 import { CanvasLeaferGraphicsLayer } from "@/components/canvas/canvas-leafer-graphics-layer";
 import { CanvasConnectionDrafts } from "@/components/canvas/canvas-connection-drafts";
 import { CanvasFreeformEmptyState, CanvasLinkedProjectEmptyState, CanvasStoryInputNodeContent, CanvasStylePlaceholderNodeContent } from "@/components/canvas/canvas-empty-state";
@@ -1993,6 +1996,76 @@ function InfiniteCanvasPage() {
         [closeConnectionCreateMenu],
     );
 
+    const [videoLibrary, setVideoLibrary] = useState<{
+        canvasId: string;
+        targetId: string;
+        role?: VideoFrameRole;
+        replaceId?: string;
+    }>();
+    const currentVideoReferences = useCallback((targetId: string) => {
+        const target = nodesRef.current.find(node => node.id === targetId);
+        const references = target ? buildCanvasNodeMentionReferenceMap(nodesRef.current, connectionsRef.current, [target]).get(targetId) || [] : [];
+        const images = references.filter(item => item.kind === "image");
+        return { target, images, pair: videoFramePair(target?.metadata || {}, images.map(item => item.nodeId)) };
+    }, []);
+    const connectVideoMaterial = useCallback((targetId: string, sourceId: string, role?: VideoFrameRole, replaceId?: string) => {
+        const { target, images, pair } = currentVideoReferences(targetId);
+        if (!target || !nodesRef.current.some(node => node.id === sourceId)) return;
+        if (!role) {
+            handleUploadedCanvasReference(sourceId, targetId);
+            return;
+        }
+        const mode = target.metadata?.videoMode;
+        if (pair[role] !== replaceId || (mode && mode !== "image_to_video")) {
+            message.info("帧位已更改，新图片已保留在画布中");
+            return;
+        }
+        const previous = images.find(image => image.nodeId === replaceId);
+        if (previous) handleReplaceNodeReference(targetId, previous, sourceId);
+        else handleUploadedCanvasReference(sourceId, targetId);
+        handleConfigNodeChange(targetId, { videoMode: "image_to_video", videoEditOperation: "image_to_video", ...assignVideoFrame(pair, role, sourceId) });
+    }, [currentVideoReferences, handleConfigNodeChange, handleReplaceNodeReference, handleUploadedCanvasReference, message]);
+    const videoActionsFor = useCallback((target: CanvasNodeData): VideoMaterialActions | undefined => {
+        if (readOnly || isCanvasNodeGenerating(target, runningNodeId)) return;
+        const targetId = target.id;
+        return {
+            accept: "image/*,video/*,audio/*",
+            onFiles: async (files, role) => {
+                const allowed = role ? [CanvasNodeType.Image] : [CanvasNodeType.Image, CanvasNodeType.Video, CanvasNodeType.Audio];
+                if ((role && files.length !== 1) || files.some(file => !allowed.includes(uploadNodeType(file) as CanvasNodeType))) {
+                    message.warning(role ? "请选择一张图片" : "请选择图片、视频或音频");
+                    return;
+                }
+                const expectedScope = captureUserScope();
+                const replaceId = role && currentVideoReferences(targetId).pair[role];
+                for (const file of files) {
+                    const id = await createFileNode(file, target.position, { keepSelection: true, referenceTargetId: targetId, expectedScope });
+                    if (!id || !userScopeMatches(expectedScope)) return;
+                    connectVideoMaterial(targetId, id, role, replaceId);
+                }
+            },
+            onLibrary: role => {
+                setVideoLibrary({ canvasId: projectId, targetId, role, replaceId: role && currentVideoReferences(targetId).pair[role] });
+                openAssetsAtPosition(target.position);
+            },
+            onRemoveFrame: id => {
+                const reference = currentVideoReferences(targetId).images.find(item => item.nodeId === id);
+                if (reference) handleRemoveNodeReference(targetId, reference);
+            },
+        };
+    }, [readOnly, runningNodeId, projectId, currentVideoReferences, connectVideoMaterial, createFileNode, openAssetsAtPosition, handleRemoveNodeReference, message]);
+    const insertVideoLibrary = async (payloads: InsertAssetPayload[], scope: CapturedUserScope) => {
+        assertUserScope(scope);
+        if (!videoLibrary || videoLibrary.canvasId !== projectId || readOnly) throw new Error("画布已切换，请重新选择素材");
+        const { targetId, role, replaceId } = videoLibrary;
+        const target = nodesRef.current.find(node => node.id === targetId);
+        if (!target) throw new Error("目标节点已移除");
+        if (role && (payloads.length !== 1 || payloads[0].kind !== "image")) throw new Error("请选择一张图片");
+        if (payloads.some(item => item.kind === "text" || item.kind === "character")) throw new Error("请选择图片、视频或音频");
+        const inserted = await insertAssetsAt(payloads, target.position, scope, targetId);
+        assertUserScope(scope);
+        for (const node of inserted) connectVideoMaterial(targetId, node.id, role, replaceId);
+    };
     const renderCanvasNodePanel = useCallback(
         (panelNode: CanvasNodeData, close?: () => void) => {
             if (panelNode.type === CanvasNodeType.Script || panelNode.type === CanvasNodeType.Drawing) return null;
@@ -2004,6 +2077,7 @@ function InfiniteCanvasPage() {
                     skillReferences={skillMentionReferences}
                     generationMode={panelNode.metadata?.generationMode}
                     metadata={panelNode.metadata}
+                    videoActions={videoActionsFor(panelNode)}
                     workspaceMode={workspaceMode}
                     onChange={(composerContent) => handleConfigNodeChange(panelNode.id, { composerContent })}
                     onMetadataChange={(patch) => handleConfigNodeChange(panelNode.id, patch)}
@@ -2041,6 +2115,7 @@ function InfiniteCanvasPage() {
                     onChooseStyle={readOnly || linkedProjectId ? undefined : chooseProjectStyle}
                     onUploadImage={readOnly ? undefined : (nodeId) => handleUploadRequest(nodeId, undefined, true)}
                     onUploadReference={readOnly ? undefined : handleReferenceUploadRequest}
+                    videoActions={videoActionsFor(panelNode)}
                     onRemoveReference={handleRemoveNodeReference}
                     onReorderReferences={handleReorderNodeReferences}
                     onReplaceReference={handleReplaceNodeReference}
@@ -2063,6 +2138,7 @@ function InfiniteCanvasPage() {
             handleGenerateNode,
             handleNodePromptChange,
             handleReferenceUploadRequest,
+            videoActionsFor,
             handleRemoveNodeReference,
             handleReorderNodeReferences,
             handleReplaceNodeReference,
@@ -2516,7 +2592,6 @@ function InfiniteCanvasPage() {
                                 mediaPerformanceMode={mediaPerformanceMode}
                                 onMediaPerformanceModeChange={setMediaPerformanceMode}
                                 onOpenSearch={() => setNodeSearchOpen(true)}
-                                onOpenVersions={openVersions}
                                 projectContext={
                                     shortDramaEnabled && currentProject?.projectId
                                         ? {
@@ -2669,6 +2744,7 @@ function InfiniteCanvasPage() {
                                 {sidePanelVisible ? (
                                     <CanvasSidePanels
                                         addSlotRef={setAddSlot}
+                                        shortcutRequestNonce={shortcutRequestNonce}
                                         onChooseStyle={linkedProjectId ? undefined : chooseProjectStyle}
                                         panel={sidePanel.panel}
                                         onPanelChange={(next) => { if (next) versions.close(); sidePanel.setPanel(next); }}
@@ -2707,9 +2783,23 @@ function InfiniteCanvasPage() {
 
                                 {!readOnly ? emptyCanvasState : null}
 
-                                {!readOnly && (!focusMode || focusDockRevealed) ? (
+                                {(!focusMode || (!readOnly && focusDockRevealed)) ? (
                                     <CanvasToolbar
                                         addSlot={sidePanelVisible ? addSlot : null}
+                                        readOnly={readOnly}
+                                        view={focusMode ? undefined : {
+                                            scale: viewport.k,
+                                            containerRef,
+                                            onScaleChange: setZoomScale,
+                                            onFitContent: fitCanvasContent,
+                                            onAutoArrange: readOnly ? undefined : autoArrangeCanvasNodes,
+                                            assistantNodeIds: lastCreatedIds,
+                                        }}
+                                        isMiniMapOpen={isMiniMapOpen}
+                                        onMiniMapChange={(open) => {
+                                            setIsMiniMapOpen(open);
+                                            scopedLocalStorage.setItem(STORAGE_KEYS.canvasMinimap, open ? "1" : "0");
+                                        }}
                                         selectedCount={selectedNodeIds.size}
                                         workspaceMode={workspaceMode}
                                         canvasTool={canvasTool}
@@ -2719,7 +2809,6 @@ function InfiniteCanvasPage() {
                                         canRedo={historyState.canRedo}
                                         appearance={canvasAppearance}
                                         backgroundMode={backgroundMode}
-                                        showImageInfo={showImageInfo}
                                         onAddImage={() => createNode(CanvasNodeType.Image)}
                                         onAddVideo={() => createNode(CanvasNodeType.Video)}
                                         onAddAudio={() => createNode(CanvasNodeType.Audio)}
@@ -2969,46 +3058,7 @@ function InfiniteCanvasPage() {
                             onDelete={(node) => deleteNodes(new Set([node.id]))}
                         />
 
-{isMiniMapOpen && !focusMode ? <Minimap nodes={nodes} viewport={viewport} viewportSize={size} canvasContainerRef={containerRef} onViewportPreviewChange={previewViewport} onViewportChange={handleViewportChange} /> : null}
-
-                        {!focusMode ? (
-                            <CanvasOverlayLayerContainer
-                                overlayId="view-controls"
-                                fallbackZIndex="var(--z-panel)"
-                                className="canvas-view-controls absolute left-[var(--canvas-inset-x)] flex items-end"
-                                onMouseDown={(event) => event.stopPropagation()}
-                                onPointerDown={(event) => event.stopPropagation()}
-                                onWheel={(event) => event.stopPropagation()}
-                            >
-                                <CanvasZoomControls
-                                    scale={viewport.k}
-                                    containerRef={containerRef}
-                                    onScaleChange={setZoomScale}
-                                    onFitContent={fitCanvasContent}
-                                    onAutoArrange={autoArrangeCanvasNodes}
-                                    hasSelection={selectedNodeIds.size > 0}
-                                    assistantNodeIds={lastCreatedIds}
-                                    snapToGrid={snapToGrid}
-                                    onSnapToGridChange={(enabled) => {
-                                        setSnapToGrid(enabled);
-                                        scopedLocalStorage.setItem(STORAGE_KEYS.canvasSnapToGrid, enabled ? "1" : "0");
-                                    }}
-                                    showConnections={showConnections}
-                                    onToggleConnections={() => setShowConnections((value) => {
-                                        const next = !value;
-                                        scopedLocalStorage.setItem(STORAGE_KEYS.canvasShowConnections, next ? "1" : "0");
-                                        return next;
-                                    })}
-                                    shortcutRequestNonce={shortcutRequestNonce}
-                                    isMiniMapOpen={isMiniMapOpen}
-                                    onToggleMiniMap={() => setIsMiniMapOpen((value) => {
-                                        const next = !value;
-                                        scopedLocalStorage.setItem(STORAGE_KEYS.canvasMinimap, next ? "1" : "0");
-                                        return next;
-                                    })}
-                                />
-                            </CanvasOverlayLayerContainer>
-                        ) : null}
+                        {isMiniMapOpen && !focusMode ? <Minimap nodes={nodes} viewport={viewport} viewportSize={size} canvasContainerRef={containerRef} onViewportPreviewChange={previewViewport} onViewportChange={handleViewportChange} /> : null}
 
                         {inlineTrimNode ? (
                             <CanvasVideoInlineTrimOverlay
@@ -3374,9 +3424,10 @@ function InfiniteCanvasPage() {
                             }}
                             assets={{
                                 pickerOpen: assetPickerOpen,
-                                multiple: assetInsertScope === "canvas",
-                                onInsertLibrary: handleLibraryAssetsInsert,
-                                onClosePicker: closeAssetPicker,
+                                multiple: videoLibrary ? !videoLibrary.role : assetInsertScope === "canvas",
+                                imagesOnly: !!videoLibrary?.role,
+                                onInsertLibrary: videoLibrary ? insertVideoLibrary : handleLibraryAssetsInsert,
+                                onClosePicker: () => { setVideoLibrary(undefined); closeAssetPicker(); },
                                 projectOpen: projectAssetOpen,
                                 detail: linkedProjectQuery.data,
                                 initialCategory: projectAssetInitialCategory,

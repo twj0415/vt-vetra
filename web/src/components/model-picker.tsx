@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { Check, ChevronDown } from "lucide-react";
-import { Input, Popover } from "antd";
+import { App, Input, Popover } from "antd";
 import "./model-select.css";
 
 import { canvasThemes, type CanvasTheme } from "@/lib/canvas-theme";
@@ -20,6 +20,7 @@ type ModelPickerProps = {
     config: AiConfig;
     value?: string;
     onChange: (model: string) => void;
+    generating?: boolean;
     capability?: ModelCapability;
     className?: string;
     popoverClassName?: string;
@@ -35,6 +36,7 @@ export function ModelPicker({
     config,
     value,
     onChange,
+    generating = false,
     capability,
     className,
     popoverClassName,
@@ -45,6 +47,7 @@ export function ModelPicker({
     requirements,
     showConfiguredModelName = false,
 }: ModelPickerProps) {
+    const { message } = App.useApp();
     const pickerId = useId();
     // 双保险：即使 store merge 写出非法 theme，这里也兜底到 dark，避免 "reading 'node'" 崩溃
     const rawTheme = useActiveTheme();
@@ -238,7 +241,11 @@ export function ModelPicker({
                                         onFocus={() => setPreviewedModel(displayModel)}
                                         onClick={() => {
                                             if (!model) return;
-                                            onChange(model);
+                                            if (generating) {
+                                                if (!selected) message.warning("当前正在生成，请等待任务结束后再切换模型。");
+                                            } else {
+                                                onChange(model);
+                                            }
                                             setOpen(false);
                                             window.requestAnimationFrame(() => triggerRef.current?.focus());
                                         }}

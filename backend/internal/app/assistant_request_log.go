@@ -36,7 +36,9 @@ func (s *Service) AssistantTurnFailureSummary(userID, turnID string) (*Assistant
 	if reason == "" || action == "" {
 		return nil, nil
 	}
-	return &AssistantFailureSummary{Reason: reason, Action: action, FailureCode: strings.TrimSpace(item.ErrorCode)}, nil
+	failure := generation.Failure{Category: generation.FailureCategory(strings.TrimSpace(item.ErrorCode)),
+		Reason: reason, Action: action, ProviderMessage: item.ProviderErrorMessage}.ForAssistant()
+	return &AssistantFailureSummary{Reason: failure.Reason, Action: failure.Action, FailureCode: string(failure.Category)}, nil
 }
 
 // AssistantRequestLogInput is host telemetry, not a model-discoverable operation.

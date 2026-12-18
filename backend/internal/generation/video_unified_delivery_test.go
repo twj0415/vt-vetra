@@ -125,7 +125,7 @@ func TestEveryInstalledVideoProviderUsesUnifiedPublicURLDownload(t *testing.T) {
 			})
 		}
 	}
-	if len(roster) != 4 {
+	if len(roster) != 6 {
 		t.Fatalf("video source catalog changed: %d %v", len(roster), roster)
 	}
 	t.Logf("downloadRoster=%v", roster)

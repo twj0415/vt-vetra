@@ -186,6 +186,32 @@ export const GENERATION_CONTEXT_RULES = [
 ].join('\n');
 
 const roles = new Set(['edit-target', 'identity', 'style', 'composition', 'first-frame', 'last-frame', 'motion', 'audio']);
+
+// Match the Go handoff so the displayed roles and material numbers agree with the submitted request.
+function bindVideoReferences(references, input) {
+  const invalid = new Error('generation_context_video_selection');
+  let selection;
+  try { selection = JSON.parse(input.videoIntent); } catch { throw invalid; }
+  if (selection?.videoMode === 'text_to_video') {
+    if (references.length) throw invalid;
+    return references;
+  }
+  if (!['image_to_video', 'reference_to_video'].includes(selection?.videoMode)) throw invalid;
+  const media = (input.attachments || []).filter(item => ['image', 'video', 'audio'].includes(item.kind));
+  const byId = new Map(references.map(ref => [ref.resourceId, ref]));
+  if (!media.length || media.length !== byId.size) throw invalid;
+  return media.map(item => {
+    const ref = byId.get(item.resourceId);
+    if (!ref || ref.attachment.kind !== item.kind) throw invalid;
+    if (item.kind !== 'image') return ref;
+    const id = item.assetId || item.resourceId;
+    if (id === selection.videoStartFrameNodeId) return { ...ref, role: 'first-frame' };
+    if (id === selection.videoEndFrameNodeId) return { ...ref, role: 'last-frame' };
+    if (selection.videoMode === 'image_to_video') throw invalid;
+    return ['first-frame', 'last-frame'].includes(ref.role) ? { ...ref, role: 'composition' } : ref;
+  });
+}
+
 export function parseGenerationContext(reply, candidates, kind, input) {
   let value;
   try { value = JSON.parse(reply); } catch { throw new Error('generation_context_invalid'); }
@@ -208,7 +234,7 @@ export function parseGenerationContext(reply, candidates, kind, input) {
   if (value.status !== 'ready' || (echoRequired && (typeof value.prompt !== 'string' || !value.prompt.trim() || Buffer.byteLength(value.prompt, 'utf8') > 24000)) || !Array.isArray(value.references) || value.references.length > referenceLimit) throw new Error('generation_context_invalid');
   const allowed = new Map(candidates.map(item => [item.resourceId, item]));
   const seen = new Set();
-  const references = value.references.map(item => {
+  const selectedReferences = value.references.map(item => {
     const resource = allowed.get(item?.resourceId);
     if (!resource || !roles.has(item.role) || seen.has(item.resourceId)) throw new Error('generation_context_invalid_reference');
     const expectedKind = item.role === 'audio' ? 'audio' : item.role === 'motion' ? 'video' : 'image';
@@ -218,6 +244,7 @@ export function parseGenerationContext(reply, candidates, kind, input) {
     const { source, ...attachment } = resource;
     return { resourceId: item.resourceId, role: item.role, attachment };
   });
+  const references = kind === 'video' && input?.videoIntent ? bindVideoReferences(selectedReferences, input) : selectedReferences;
   for (const role of ['edit-target', 'first-frame', 'last-frame']) {
     if (references.filter(item => item.role === role).length > 1) throw new Error('generation_context_ambiguous_reference');
   }

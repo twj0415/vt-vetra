@@ -102,7 +102,13 @@ func NormalizeCatalogVideoCapability(raw json.RawMessage) (map[string]any, bool)
 		}
 		video["durationSupported"] = supported
 	}
-	for _, flag := range []string{"mixedFrameReferences", "lastFrameOnly"} {
+	if count, present, valid := catalogIntField(object, "maxReferenceFiles"); present {
+		if !valid || count < 1 {
+			return nil, false
+		}
+		video["maxReferenceFiles"] = count
+	}
+	for _, flag := range []string{"mixedFrameReferences", "lastFrameOnly", "endFrame", "frameAudio", "videoSoundtrack"} {
 		if value, ok := object[flag].(bool); ok {
 			video[flag] = value
 		}

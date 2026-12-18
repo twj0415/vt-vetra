@@ -9,7 +9,7 @@ export const statusLabel: Record<TaskStatus, string> = {
     text_replay: "文本生成中",
 };
 
-type GenerationTaskDisplayTarget = Pick<GenerationTask, "status"> & Partial<Pick<GenerationTask, "stage" | "resultState" | "state" | "providerRequestId" | "canQueryProviderResult">>;
+type GenerationTaskDisplayTarget = Pick<GenerationTask, "status"> & Partial<Pick<GenerationTask, "stage" | "resultState" | "state" | "providerRequestId" | "canQueryProviderResult" | "execution">>;
 
 const lifecycleStateLabels: Record<GenerationTaskLifecycleState, string> = {
     preparing: "准备中",
@@ -85,10 +85,22 @@ export function generationTaskStatusLabel(task: GenerationTaskDisplayTarget) {
     return statusLabel[task.status];
 }
 
+export function generationExecutionLabel(execution: NonNullable<GenerationTask["execution"]>) {
+    switch (execution.phase) {
+        case "queued": return execution.ahead ? `前面还有 ${execution.ahead} 条` : "即将开始";
+        case "sampling": return `采样 ${execution.step ?? 0}/${execution.steps}`;
+        case "decoding": return "正在解码";
+        case "combining": return "正在合成视频";
+        case "syncing": return "正在同步远程状态";
+        case "running": return "正在生成视频";
+    }
+}
+
 export function generationTaskStageLabel(task: GenerationTaskDisplayTarget) {
     if (generationTaskNeedsDeliveryRecovery(task)) return "作品已生成，保存到素材库失败，可单独重试保存";
     if (canRetrieveProviderResult(task)) return "可以查询原任务并取回结果";
     if (task.stage === "provider_failed") return stageLabels.provider_failed;
+    if (task.status === "running" && task.execution) return generationExecutionLabel(task.execution);
     if (task.state === "permanent_failure" && task.status === "succeeded") return "已有生成结果，但无法保存到素材库";
     if (task.state) return lifecycleActivityLabels[task.state];
     if (isGenerationTaskSubmissionUncertain(task)) return "为避免重复创建上游任务，未自动重试";
@@ -104,6 +116,8 @@ export function generationTaskStageLabel(task: GenerationTaskDisplayTarget) {
 
 export function generationTaskShowsProgress(task: GenerationTaskDisplayTarget) {
     if (isGenerationTaskSubmissionUncertain(task)) return false;
+    if (task.state === "queued" || task.stage === "queued" || task.status === "queued") return false;
+    if (task.execution) return task.execution.phase === "sampling" && (task.execution.step ?? 0) < (task.execution.steps ?? 0);
     // 排队、后端接管和连接供应商都没有真实百分比。只有上游状态响应
     // 已经写回任务后才显示进度，避免所有图片/视频长期停在同一个假数值。
     if (task.resultState === "PENDING_MATERIALIZATION" || task.resultState === "MATERIALIZING" || generationTaskNeedsDeliveryRecovery(task) || task.resultState === "FAILED_PERMANENT") return false;

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import { canvasContentSnapshot, sameCanvasContent, sameCanvasDocument } from "@/lib/canvas/canvas-content";
+import { canvasDocumentChanges } from "@/lib/canvas/canvas-document-changes";
 import type { CanvasProject } from "@/stores/canvas/use-canvas-store";
 
 function project(patch: Record<string, unknown> = {}): CanvasProject {
@@ -37,6 +38,22 @@ const DOCUMENT_FIELD_CASES: Array<[string, Record<string, unknown>]> = [
 ];
 
 describe("sameCanvasDocument 的字段规则", () => {
+    test("轮询只更新本机展示，编辑、换任务和终态仍提交", () => {
+        const video = (patch = {}) => project({ nodes: [{ id: "v", metadata: { taskId: "a", taskStatus: "running", prompt: "原稿", ...patch } }] });
+        const tick = { taskProgress: 72, taskStage: "生成中", taskExecution: { ahead: 2 }, taskUpdatedAt: "later", taskState: { progress: 72 } };
+        expect(sameCanvasDocument(video(), video(tick))).toBe(true);
+        expect(canvasDocumentChanges(video(), video(tick))).toEqual([]);
+        expect(canvasDocumentChanges(video(), video({ ...tick, prompt: "新稿" }))).toEqual([
+            { path: ["nodes", "v", "metadata", "prompt"], before: "原稿", after: "新稿" },
+        ]);
+        expect(sameCanvasDocument(video(), video({ taskId: "b" }))).toBe(false);
+        expect(sameCanvasDocument(video(), video({ taskStatus: "failed" }))).toBe(false);
+        expect(canvasDocumentChanges(video(tick), video({ taskStatus: "succeeded", taskProgress: 100 }))).toContainEqual(
+            { path: ["nodes", "v", "metadata", "taskProgress"], before: 72, after: 100 },
+        );
+        expect(canvasDocumentChanges(video(tick), project({ nodes: [] }))[0].before).toMatchObject({ metadata: tick });
+    });
+
     for (const [field, patch] of DOCUMENT_FIELD_CASES) {
         test(`${field} 的本地差异必须被识别`, () => {
             expect(sameCanvasDocument(project(), project(patch))).toBe(false);

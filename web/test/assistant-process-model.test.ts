@@ -8,6 +8,20 @@ const read = { type: "tool" as const, id: "h0", toolCallId: "host:0", toolName: 
 const text = { type: "text" as const, id: "t", text: "图片里" };
 const batch = { total: 4, completed: 1, failed: 0, cancelled: 0, active: true, startedAt: "2026-10-20T00:00:10Z" };
 
+test("canvas keeps streamed batch sizes out of the heading and timeline until execution", () => {
+    const plan = [{ id: "write", title: "创建视频节点并连接分镜图", status: "in_progress" as const }];
+    const input = { canvas: true, running: true, plan };
+    const tool = { ...read, toolName: "canvas_nodes_update", subject: "9 个节点", state: "pending" as const };
+    const preparing = buildProcessView({ ...input, parts: [tool] });
+    expect(preparing.label).toBe("正在准备节点修改内容");
+    expect(preparing.rows[0].label).toBe(preparing.label);
+    const writing = buildProcessView({ ...input, parts: [{ ...tool, subject: "11 个节点", state: "running" }] });
+    expect(writing.label).toBe("正在修改 11 个节点");
+    const saved = buildProcessView({ ...input, parts: [{ ...tool, subject: "11 个节点", state: "completed" }] });
+    expect(saved.rows[0].label).toBe("修改 11 个节点");
+    expect(saved.label).toBe("正在创建视频节点并连接分镜图");
+});
+
 test("text, image and video turns share one phase sequence", () => {
     expect(buildProcessView({ parts: [{ ...read, state: "running" }], running: true })).toMatchObject({ phase: "working", label: "正在查看《a.png》" });
     expect(buildProcessView({ parts: [read], running: true })).toMatchObject({ phase: "working", label: "正在思考" });

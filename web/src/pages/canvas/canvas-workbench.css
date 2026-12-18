@@ -26,8 +26,6 @@
     --canvas-node-selected-shadow: 0 10px 24px rgb(15 23 42 / 12%);
     --canvas-control-radius: var(--dock-item-radius);
     --canvas-header-height: 32px;
-    /* 底部主工具条高度：32px 按钮 + 4px 内边距。 */
-    --canvas-rail-height: 40px;
     --canvas-inset-x: 12px;
     --canvas-inset-y: 12px;
     --canvas-placeholder-icon: #b1b1b1;
@@ -35,8 +33,10 @@
     --dock-border: var(--canvas-chrome-border);
     --canvas-topbar-shadow: var(--canvas-chrome-shadow);
     --canvas-topbar-radius: var(--canvas-control-radius);
-    --canvas-dock-height: var(--canvas-rail-height);
-    --canvas-dock-radius: var(--dock-radius);
+    --canvas-dock-height: 38px;
+    --canvas-dock-padding: var(--space-half);
+    --canvas-dock-radius: var(--r-lg);
+    --canvas-dock-popover-offset: calc(var(--canvas-dock-height) + var(--space-1-half));
     /* 左侧面板栏和面板：48px 图标+文字栏，与顶栏左上分组对齐，面板底部停在左下视图控制上方。 */
     --canvas-side-inset: 8px;
     --canvas-side-top: calc(var(--canvas-topbar-h) + 4px);
@@ -198,19 +198,15 @@
     .canvas-selection-commands > button > span { display: none; }
 }
 .canvas-workbench-theme [data-canvas-editor] {
-    --canvas-side-panel-bottom: calc(var(--canvas-inset-y) + 52px + var(--canvas-view-controls-lift, 0px));
+    --canvas-side-panel-bottom: calc(var(--canvas-inset-y) + var(--canvas-dock-height) + var(--space-2));
 }
 .canvas-workbench-theme .canvas-main-toolbar > .canvas-floating-dock {
-    min-height: var(--canvas-rail-height);
-    margin-left: var(--canvas-main-toolbar-shift, 0px);
+    --dock-precision-width: calc(var(--space-12) + var(--space-1));
+    align-items: center;
+    max-width: 100%;
 }
-.canvas-workbench-theme .canvas-view-controls {
-    bottom: calc(var(--canvas-inset-y) + var(--canvas-view-controls-lift, 0px));
-    max-width: calc(100% - 2 * var(--canvas-inset-x));
-}
-.canvas-workbench-theme .canvas-view-controls > [data-canvas-no-zoom] { min-width: 0; }
 .canvas-workbench-theme .canvas-minimap {
-    bottom: calc(var(--canvas-inset-y) + var(--canvas-rail-height) + var(--canvas-view-controls-lift, 0px) + var(--space-2));
+    bottom: var(--canvas-side-panel-bottom);
 }
 
 .canvas-empty-media {
@@ -344,8 +340,3 @@
         --canvas-inset-y: max(8px, env(safe-area-inset-bottom));
     }
 }
-
-/* 左下视图控制：28px 按钮 + 3px 内边距，按钮垂直居中，悬停底色完整落在工具条内。 */
-.canvas-workbench-theme .canvas-zoom-dock.aceternity-floating-dock { height: auto; align-items: center; gap: 2px; padding: 3px; border-radius: 12px; }
-.canvas-workbench-theme .canvas-zoom-dock .aceternity-dock-command { border-radius: 8px; }
-.canvas-workbench-theme .canvas-zoom-dock .aceternity-dock-separator { margin: 0 2px; align-self: center; }

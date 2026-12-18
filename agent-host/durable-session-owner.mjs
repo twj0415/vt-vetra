@@ -14,10 +14,10 @@ import { Harness, createRegistry, defineDoc, defineExtension, defineTool, watchE
   GenerationTask, hook, section } from '@earendil-works/pi-durable';
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node';
 import { canvasKey } from './session-owner.mjs';
-import { newTurnAccumulator, resetTurnAccumulator, turnChange, sessionTitle } from './canvas-turn.mjs';
-import { canvasCommand, commandReply } from './canvas-command.mjs';
+import { canvasReadSnapshot, newTurnAccumulator, resetTurnAccumulator, turnChange, sessionTitle } from './canvas-turn.mjs';
+import { batchReceiptReply, canvasCommand, commandReply } from './canvas-command.mjs';
 import { toolOutcome } from './tool-display.mjs';
-import { assembleContext, taskContext, usageDifference } from './context-assembly.mjs';
+import { assembleContext, projectCanvasHistory, taskContext, usageDifference } from './context-assembly.mjs';
 import { requireContextSource } from './context-policy.mjs';
 import { GENERATION_CONTEXT_NUDGE, generationCandidates, parseGenerationContext, projectPreparationHistory, resolveGenerationSubmission } from './conversation-context.mjs';
 import { failedInputTexts, projectFailedInputs } from './failed-inputs.mjs';
@@ -74,6 +74,7 @@ const GENERATION_CONTEXT_ATTEMPTS = 3;
 const GENERATION_CONTEXT_HINTS = {
   generation_context_invalid: 'status/prompt/references 等字段缺失或类型错误',
   generation_context_invalid_reference: 'references 中有不在资源清单内、角色无效或重复的 resourceId',
+  generation_context_video_selection: '视频参考须包含本轮选中的全部媒体素材，按附件顺序引用。文生视频请使用 create 并清空 references。',
   generation_context_incompatible_reference: '参考素材类型与角色或本轮媒介不匹配（图片模式只能用图片，且不能用首尾帧）',
   generation_context_ambiguous_reference: 'edit-target、first-frame、last-frame 各最多一个',
   generation_context_invalid_operation: 'operation 与 references 不一致：create 不带参考；edit 恰好一个 edit-target 且仅限图片；reference 至少一个参考且不能有 edit-target',
@@ -82,7 +83,11 @@ const GENERATION_CONTEXT_HINTS = {
   generation_context_confirmed: '用户已确认这条消息就是生成要求，不能返回 not_generation，请按 ready 或 needs_clarification 提交',
 };
 function preparationInput(active) {
-  return { rawPrompt: String(active.userText || '').replace(/@\[skill:[^\]]+\]/g, ''), sources: active.generationSources || [], historyRevision: active.generationContextRevision, promptStyle: promptStyleOf(active), confirmed: Boolean(active.generationConfirmation) };
+  return {
+    rawPrompt: String(active.userText || '').replace(/@\[skill:[^\]]+\]/g, ''), sources: active.generationSources || [],
+    historyRevision: active.generationContextRevision, promptStyle: promptStyleOf(active), confirmed: Boolean(active.generationConfirmation),
+    videoIntent: active.generationPreferences?.options?.videoIntent, attachments: active.attachments,
+  };
 }
 // The root agent's reasoning level; budgets follow pi-ai's DEFAULT_THINKING_BUDGETS.
 export function agentThinkingLevel(env = process.env) {
@@ -165,8 +170,7 @@ export function publicDurableTurn(active, running = false) {
 // 只按 SDK 和宿主自己写定的前缀归类，不解析上游返回的原文。
 const MODEL_FAILURE_PATTERNS = [
   [/^Tool arguments stopped making progress:/, 'model_output_stalled'],
-  // 宿主的流空闲超时与 SDK 等待响应超时（"Request timed out."）都是上游迟迟没有结果，不是笼统的模型错误。
-  [/^(?:Model stream idle timeout:|Request timed out\.)/, 'turn_timeout'],
+  [/^(?:Model (?:response|stream idle) timeout:|Request timed out\.)/, 'turn_timeout'],
   // 安全策略拦截不是服务故障：OpenAI 兼容协议的 content_filter，Anthropic 的 refusal 与 sensitive。
   [/^(?:Provider finish_reason: content_filter\b|Provider stopped with: sensitive\b|The model refused to complete the request)/, 'model_content_filtered'],
   // 官方阻塞压缩失败时，这一轮不发请求直接结束；下一次压缩会改用确定性摘要。
@@ -389,7 +393,7 @@ export function createDurableSessionStore({ sessionRoot, workspaceRoot, getModel
     }
     return true;
   }
-  function hostTools(entry) {
+  function hostTools(entry, operations) {
     const questions = [{
       name: 'creation_question', label: 'creation.question', readOnly: true, replay: 'safe',
       description: '向当前用户展示必要的澄清问题。使用 questions 一次最多三个独立问题，有依赖逐个问。每题 options 可留空让用户自由回答，有选项时给 2 到 5 个，无需凑选项。用 reason 说明阻塞原因。有明确建议时，将对应选项的 recommended 设为 true，每题最多一个。label 只写选项名称，推荐理由可以写在该选项的 description。提问成功后结束本轮并等待用户提交。执行生成需要另行获得授权。',
@@ -410,6 +414,26 @@ export function createDurableSessionStore({ sessionRoot, workspaceRoot, getModel
         return { content: [{ type: 'text', text: '执行计划已更新。' }] };
       },
     }];
+    if (entry.profile === 'canvas') {
+      const batch = operations.find(tool => tool.name === 'canvas_nodes_update' && tool.replay === 'safe' && !tool.readOnly);
+      if (batch) questions.push({
+        name: 'canvas_nodes_update_resume', label: batch.label, readOnly: false, replay: 'safe',
+        description: '仅当追加要求与刚才被拦截的整批节点修改完全相容时，传入回执中的 draftId 复用原参数。用户取消或调整原要求时放弃该草稿。',
+        parameters: { type: 'object', additionalProperties: false, properties: { draftId: { type: 'string', minLength: 1 } }, required: ['draftId'] },
+        execute: async (executionId, args, signal, callId) => {
+          const draft = entry.turn.deferredUpdate;
+          if (!draft || draft.id !== args.draftId || draft.turnId !== entry.turn.turnId || draft.canvasId !== entry.canvasId ||
+              entry.generation.intentEpoch !== draft.epoch || entry.generation.modelEpoch !== draft.epoch) throw fail('canvas_draft_expired');
+          // Only an official replay may reuse the same wire request after it has started.
+          if (draft.executionId) {
+            if (draft.executionId !== executionId) throw fail('canvas_draft_expired');
+          } else if (draft.writeCount !== (entry.turn.writeRequests?.length || 0) ||
+              draft.revision !== entry.turn.canvasBaselineRevisions?.[entry.canvasId]) throw fail('canvas_draft_expired');
+          draft.executionId = executionId;
+          return batch.execute(executionId, draft.args, signal, callId);
+        },
+      });
+    }
     // Text mode cannot generate. A proposal is shown as a card that loads the
     // composer; the user still picks the mode and presses 生成.
     const propose = entry.profile === 'creation' ? [{
@@ -530,7 +554,11 @@ export function createDurableSessionStore({ sessionRoot, workspaceRoot, getModel
     entry.generation.persistEffects = () => persistEffects(entry);
     entry.generation.permissionMode='full-access';
     entry.generation.profile=entry.profile;
-    const tools = [...buildTools(entry.canvasId, entry.log, entry.generation, entry.turn, sessionId), ...hostTools(entry), generationContextTool(entry)].map((tool) => defineTool({
+    const availableTools = () => {
+      const operations = buildTools(entry.canvasId, entry.log, entry.generation, entry.turn, sessionId);
+      return [...operations, ...hostTools(entry, operations)];
+    };
+    const tools = [...availableTools(), generationContextTool(entry)].map((tool) => defineTool({
       name: tool.name, description: tool.description, parameters: tool.parameters,
       ...(tool.constrainedSampling ? { constrainedSampling: tool.constrainedSampling } : {}),
       ...(tool.prepareArguments ? { prepareArguments: tool.prepareArguments } : {}),
@@ -548,8 +576,25 @@ export function createDurableSessionStore({ sessionRoot, workspaceRoot, getModel
         await authorization(entry, entry.turn.turnId);
         if ((entry.input.projectRules?.hash || '') !== (entry.generation.projectRules?.hash || '')) throw fail('context_project_rules_changed');
         try {
+          if (tool.name === 'canvas_nodes_update' && entry.profile === 'canvas' && entry.generation.intentEpoch > 0 &&
+              entry.generation.modelEpoch !== entry.generation.intentEpoch && (!args.canvasId || args.canvasId === entry.canvasId) &&
+              !entry.generation.aborted && !entry.generation.pendingInputError && !entry.turn.deferredUpdate) {
+            const id = String(api.taskId);
+            entry.turn.deferredUpdate = { id, args, canvasId: entry.canvasId, turnId: entry.turn.turnId, epoch: entry.generation.intentEpoch,
+              writeCount: entry.turn.writeRequests?.length || 0, revision: entry.turn.canvasBaselineRevisions?.[entry.canvasId] };
+            return { isError: true, output: [{ type: 'text', text: `turn_intent_changed: 本批未写入。先核对追加要求，仍需全部原修改时可用 canvas_nodes_update_resume，draftId=${id}。` }] };
+          }
           // Bridge tools return {content}; Durable's ToolExecutionResult names it output.
           const { content, ...result } = await runWithBudget(entry, () => tool.execute(String(api.taskId), args, context.abortSignal, api.callId));
+          if (args.finishTurn === true && entry.turn.singleToolCall && entry.profile === 'canvas' && !result.isError && !entry.turn.plan?.length &&
+              !entry.generation.aborted && !entry.generation.pendingInput && entry.generation.modelEpoch === entry.generation.intentEpoch &&
+              !entry.log.some(call => call.isError || (call.readOnly === false && call.toolCallId !== api.callId))) {
+            const reply = batchReceiptReply(tool.name, args, content, entry.canvasId);
+            if (reply) {
+              entry.turn.receiptReply = { id: api.callId, reply, epoch: entry.generation.intentEpoch };
+              return { ...result, output: content, control: { terminate: true } };
+            }
+          }
           return { ...result, output: content };
         } catch (error) {
           if (error.reason !== 'turn_tool_step_budget_exhausted') throw error;
@@ -560,6 +605,8 @@ export function createDurableSessionStore({ sessionRoot, workspaceRoot, getModel
     entry.toolNames = tools.map((tool) => tool.name);
     const operationExtension=defineExtension({ name: 'vetra.operations.v1', tools, hooks: [hook(GenerationTask, {
       afterResponse: async message => {
+        delete entry.turn.receiptReply;
+        entry.turn.singleToolCall = message.content.filter(block => block.type === 'toolCall').length === 1;
         entry.turn.questionRound = message.content.some(block => block.type === 'toolCall' && block.name === 'creation_question');
         await persistEffects(entry);
       },
@@ -609,8 +656,9 @@ export function createDurableSessionStore({ sessionRoot, workspaceRoot, getModel
           if (entry.generation.pendingInput?.state === 'pending') continue;
           if (entry.generation.pendingInputError) throw fail(entry.generation.pendingInputError.reason);
           let messages = projectPreparationHistory(request.messages, entry.nativeHistory.preparations);
-          messages = projectFailedInputs(messages, { failedTexts: failedInputTexts(nativeDoc.turns),
-            activeText: sourceText(active?.submittedContent ?? active?.content).trim() });
+          const activeText = sourceText(active?.submittedContent ?? active?.content).trim();
+          messages = projectFailedInputs(messages, { failedTexts: failedInputTexts(nativeDoc.turns), activeText });
+          if (entry.profile === 'canvas') messages = projectCanvasHistory(messages, activeText);
           // A recovered generation may already have checkpointed its prepared
           // request before steering was queued. Overlay only missing durable user
           // inputs through the official request hook; the queue still owns their
@@ -642,7 +690,7 @@ export function createDurableSessionStore({ sessionRoot, workspaceRoot, getModel
     registry.install(defineExtension({ name: 'vetra.task-context.v1', sections: [section('vetra_task_context', async () => {
       const doc = await state(entry);
       const currentCanvas = doc.active && entry.profile === 'canvas' && readCanvas
-        ? await readCanvas(entry.canvasId, doc.active.turnId, doc.active.selectedNodeIds) : undefined;
+        ? await readCanvas(entry.canvasId, doc.active.turnId, doc.active.selectedNodeIds, entry.turn, entry.generation.placementText) : undefined;
       const context = taskContext({ plugins: entry.generation.plugins, active: doc.active, loadedSkills: doc.loadedSkills, currentCanvas, budget: entry.budget });
       if (doc.active) await update(entry, current => {
         if (current.active?.turnId === doc.active.turnId) current.active.contextReport = { stage: 'planned', manifest: entry.contextManifest, sources: [...(entry.contextSources || []), ...context.sources] };
@@ -651,7 +699,7 @@ export function createDurableSessionStore({ sessionRoot, workspaceRoot, getModel
     })] }));
     entry.configurePermission=async mode=>{
       entry.generation.permissionMode=mode;
-      const projected=[...buildTools(entry.canvasId,entry.log,entry.generation,entry.turn,sessionId),...hostTools(entry)].filter(t=>toolUsable(entry,t.name));
+      const projected=availableTools().filter(t=>toolUsable(entry,t.name));
       const byName=new Map(projected.map(t=>[t.name,t]));
       const selected=entry.input?.generationPreparation
         ? tools.filter(t=>t.name===GENERATION_CONTEXT_TOOL).map(t=>({...t,
@@ -677,7 +725,8 @@ export function createDurableSessionStore({ sessionRoot, workspaceRoot, getModel
       onReport: error => onReport(error, { sessionId, runtimeKey: canvasId, phase: 'harness' }),
       models, registry,
       // SDK 超时只作兜底：等待响应头的 95 秒上限由 model-stream-idle 先触发，日志才能记成超时而不是停止。
-      settings: compactionSettings({ stream: { timeoutMs: MODEL_SDK_TIMEOUT_MS, maxRetries: 0 }, retry: { maxRetries: 2 },
+      settings: compactionSettings({ stream: { timeoutMs: MODEL_SDK_TIMEOUT_MS, maxRetries: 0 },
+        retry: { maxRetries: entry.profile === 'canvas' ? 1 : 2 },
         toolExecution: entry.profile === 'canvas' ? 'parallel' : 'sequential', steeringMode: 'all', ...settings }, configuredModel?.maxTokens, configuredModel?.contextWindow),
     }, CTX);
     try {
@@ -807,6 +856,12 @@ export function createDurableSessionStore({ sessionRoot, workspaceRoot, getModel
   async function preparationFailure(entry, requestId) {
     const doc = await state(entry);
     return doc.turns.find(turn => turn.requestId === requestId && turn.status === 'failed' && !turn.submissionId)?.errorReason;
+  }
+  async function creationReceipt(entry, turnId) {
+    const doc = await state(entry);
+    if (doc.active?.turnId === turnId || doc.turns.some(turn => turn.turnId === turnId)) return { accepted: true };
+    const rejected = doc.rejectedRequests?.find(item => item.turnId === turnId);
+    return { accepted: false, reason: rejected?.errorReason || 'turn_unconfirmed' };
   }
   async function submit(entry, input) {
     // 观察回调不是轮次数据：先拿出来，后面持久化和比对的 input 只含纯 JSON。
@@ -988,7 +1043,7 @@ export function createDurableSessionStore({ sessionRoot, workspaceRoot, getModel
     return lock(entry.runtimeKey, async () => {
       if (entry.completing || entry.generation.aborted) throw fail('session_not_running');
       const active = (await state(entry)).active;
-      if (!active || active.stopped || !requestId || !content) throw fail('session_not_running');
+      if (!active || active.stopped || !requestId || !content || (input.expectedTurnId && input.expectedTurnId !== active.turnId)) throw fail('session_not_running');
       if (active.generationPreparation) throw fail('generation_preparation_busy');
       await authorization(entry, active.turnId);
       if (entry.generation.aborted) throw fail('session_not_running');
@@ -1250,6 +1305,12 @@ export function createDurableSessionStore({ sessionRoot, workspaceRoot, getModel
     const loadedSkills = publicLoadedSkills(latest.loadedSkills).filter(skill => skill.turnId === active.turnId);
     const contextReport = latest.active?.turnId === active.turnId ? latest.active.contextReport : active.contextReport;
     const content = await turnContent(entry, latest, [active], true);
+    const receipt = entry.turn.receiptReply;
+    if (receipt && !completion.cancelled && !completion.error && receipt.epoch === active.intentEpoch &&
+        assistant?.content?.some(block => block.type === 'toolCall' && block.id === receipt.id)) {
+      completion.reply = receipt.reply;
+      content.set(active.turnId, [...(content.get(active.turnId) || []), { type: 'text', id: `receipt-${receipt.id}`, text: receipt.reply }]);
+    }
     const blocks = value => typeof value === 'string' ? [{type: 'text', text: value}] : value || [];
     const supplementBlocks = (active.supplementContents || []).flatMap(item => blocks(item.content));
     const workItemId = latest.active?.workItemId || active.workItemId;
@@ -1289,6 +1350,7 @@ export function createDurableSessionStore({ sessionRoot, workspaceRoot, getModel
     await update(entry, (doc) => {
       if (doc.active?.requestId === active.requestId) { doc.turns.push(record); doc.active = null; }
     });
+    delete entry.turn[canvasReadSnapshot];
     entry.busy = false;
   }
   async function fenceStop(entry) {
@@ -1325,6 +1387,11 @@ export function createDurableSessionStore({ sessionRoot, workspaceRoot, getModel
     });
   }
   async function history(canvasId, sessionId, page) {
+    // A directory scan can see a new manifest before its Harness is installed.
+    // Opening a second writer then would allocate duplicate SQLite record IDs.
+    return lock(canvasId, () => readHistory(canvasId, sessionId, page));
+  }
+  async function readHistory(canvasId, sessionId, page) {
     const cached = sessions.get(canvasId);
     const entry = cached?.sessionId === sessionId ? cached : await open(canvasId, sessionId);
     try {
@@ -1516,6 +1583,6 @@ export function createDurableSessionStore({ sessionRoot, workspaceRoot, getModel
       }
     });
   }
-  return { sessions, createSession, handoffSession, activateSession, ensureSession, submit, planCommand, preparationFailure, failPreparation, generationSnapshot, generationInput, retryInput, recover, supplement, beginPendingInput, fenceStop, wait,
+  return { sessions, createSession, handoffSession, activateSession, ensureSession, submit, planCommand, creationReceipt, preparationFailure, failPreparation, generationSnapshot, generationInput, retryInput, recover, supplement, beginPendingInput, fenceStop, wait,
     stop, cancelQuestions, history, thinking, status, listCanvasSessions, disposeAll, purgeCreationConversation, checkpointClosedSession };
 }

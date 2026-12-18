@@ -6,13 +6,15 @@ import type { Asset } from "@/stores/use-asset-store";
 import type { AiConfig } from "@/stores/use-config-store";
 import type { CanvasConnection, CanvasNodeData } from "@/types/canvas";
 import { normalizeCanvasMediaNodeSemanticsList } from "@/lib/canvas/canvas-node-semantics";
+import { documentNode } from "@/lib/canvas/canvas-content";
 import { resetInterruptedGeneration } from "@/lib/canvas/canvas-project-generation";
 import { ownedResourceIdFromMediaRef } from "@/services/api/resources";
 
 /** Use the editor's load normalization on both documents. Never discard prompts or unknown metadata. */
 export function proposalCanvasContent(nodes: CanvasNodeData[], connections: CanvasConnection[]) {
     return canonicalize({
-        nodes: normalizeCanvasMediaNodeSemanticsList(resetInterruptedGeneration(nodes)).map(({ createdAt: _created, updatedAt: _updated, ...node }) => {
+        nodes: normalizeCanvasMediaNodeSemanticsList(resetInterruptedGeneration(nodes)).map(raw => {
+            const node = documentNode(raw);
             const metadata = { ...node.metadata };
             // A trusted resource URL and its storage key identify the same immutable resource.
             // Do not collapse arbitrary URLs or data/blob URLs: those may contain different input.
@@ -120,11 +122,12 @@ export async function prepareAssistantProposalSnapshot(
     checkRevisions(persisted);
     const snapshotContent = proposalCanvasContent(snapshot.nodes, snapshot.connections);
     if (snapshotContent !== proposalCanvasContent(persisted.nodes, persisted.connections)) throw new AssistantProposalBlockedError("content_mismatch");
-    const latest = readCurrent();
-    if (canonicalize(snapshot) !== canonicalize(latest)) {
-        const canvasMoved = snapshot.canvasId !== latest.canvasId || snapshot.canvasRevision !== latest.canvasRevision ||
-            latest.canvasHasUnconfirmedEdits || snapshotContent !== proposalCanvasContent(latest.nodes, latest.connections);
-        throw new AssistantProposalBlockedError(canvasMoved ? "canvas_changed" : "settings_changed");
+    const { nodes, connections, ...settings } = snapshot;
+    const { nodes: latestNodes, connections: latestConnections, ...latest } = readCurrent();
+    checkRevisions(latest);
+    if (latest.canvasHasUnconfirmedEdits || snapshotContent !== proposalCanvasContent(latestNodes, latestConnections)) {
+        throw new AssistantProposalBlockedError("canvas_changed");
     }
-    return { nodes: snapshot.nodes, connections: snapshot.connections, config: snapshot.config, assets: snapshot.assets, skills: snapshot.skills };
+    if (canonicalize(settings) !== canonicalize(latest)) throw new AssistantProposalBlockedError("settings_changed");
+    return { nodes, connections, config: snapshot.config, assets: snapshot.assets, skills: snapshot.skills };
 }

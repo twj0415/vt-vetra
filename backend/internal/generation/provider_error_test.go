@@ -33,7 +33,7 @@ func TestOutboundPolicyErrorsHaveActionableCopyAndDiagnostics(t *testing.T) {
 		for _, failure := range []generation.Failure{
 			generation.ClassifyText(raw), generation.ClassifyAppError(400, 400, "invalid_argument", raw),
 		} {
-			if failure.Category != generation.CategoryNetwork || failure.HTTPStatus != 400 || failure.RequestID != "req-outbound" || failure.TaskID != "job-outbound" {
+			if failure.Category != generation.CategoryChannelAddress || failure.HTTPStatus != 400 || failure.RequestID != "req-outbound" || failure.TaskID != "job-outbound" {
 				t.Fatalf("lost classification or diagnostics for %q: %+v", message, failure)
 			}
 			if strings.Contains(failure.Action, "CANVAS_ALLOW_PRIVATE_UPSTREAMS") {
@@ -359,16 +359,21 @@ func TestGatewayErrorCodeInventory(t *testing.T) {
 	if err := json.Unmarshal(data, &inventory); err != nil {
 		t.Fatal(err)
 	}
-	if len(inventory) != 51 {
-		t.Fatalf("gateway error code inventory has %d entries, want 51", len(inventory))
+	if len(inventory) != 53 {
+		t.Fatalf("gateway error code inventory has %d entries, want 53", len(inventory))
 	}
 	for code, category := range inventory {
 		t.Run(code, func(t *testing.T) {
+			wrapper := code == "bad_response_status_code" || code == "upstream_rejected" || code == "upstream_error"
 			for _, status := range []int{200, 400, 402, 429, 503} {
 				body := fmt.Sprintf(`{"error":{"code":%q,"message":"opaque failure"}}`, code)
 				failure := generation.ClassifyHTTP(status, "", body)
-				if failure.Category != category || !failure.FromCode || failure.ProviderCode != code {
-					t.Errorf("HTTP %d code %s: got category=%s fromCode=%v code=%q; want %s", status, code, failure.Category, failure.FromCode, failure.ProviderCode, category)
+				want := category
+				if wrapper {
+					want = generation.ClassifyHTTP(status, "", `{"error":{"message":"opaque failure"}}`).Category
+				}
+				if failure.Category != want || failure.FromCode == wrapper || failure.ProviderCode != code {
+					t.Errorf("HTTP %d code %s: got category=%s fromCode=%v code=%q; want %s", status, code, failure.Category, failure.FromCode, failure.ProviderCode, want)
 				}
 			}
 		})
@@ -383,7 +388,7 @@ func TestCanonicalCategoriesRoundTripAndRetryPolicy(t *testing.T) {
 		generation.CategoryInvalidParams, generation.CategoryContextTooLong,
 		generation.CategoryInputInaccessible, generation.CategoryInputTooLarge, generation.CategoryModelMissing,
 		generation.CategoryThrottled, generation.CategoryConcurrency, generation.CategoryProviderUnavailable,
-		generation.CategoryNetwork, generation.CategoryRequestNotSent, generation.CategoryTimeout, generation.CategorySubmissionUncertain,
+		generation.CategoryNetwork, generation.CategoryChannelAddress, generation.CategoryRequestNotSent, generation.CategoryTimeout, generation.CategorySubmissionUncertain,
 		generation.CategoryAsyncFailed, generation.CategoryCancelled, generation.CategoryPartialSuccess,
 		generation.CategoryDownloadFailed, generation.CategoryResultsMissing,
 		generation.CategoryMalformedResponse, generation.CategoryUnknown,

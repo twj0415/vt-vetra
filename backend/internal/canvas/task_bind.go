@@ -548,6 +548,7 @@ func applyGenerationBindMetadata(metadata map[string]any, patch TaskOutputBind) 
 	}
 	metadata["taskStatus"] = "succeeded"
 	metadata["taskProgress"] = 100
+	delete(metadata, "taskExecution")
 	metadata["errorDetails"] = nil
 	metadata["generationErrorCode"] = nil
 	metadata["resourceReloadAvailable"] = nil

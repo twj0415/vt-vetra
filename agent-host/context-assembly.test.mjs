@@ -1,10 +1,29 @@
 import { test, expect } from 'bun:test';
-import { assembleContext, taskContext, usageDifference } from './context-assembly.mjs';
+import { assembleContext, projectCanvasHistory, taskContext, usageDifference } from './context-assembly.mjs';
 import { compileContext, contextDigest } from './context-compile.mjs';
 import { SYSTEM_PROMPT } from './system-prompt.mjs';
 import { CREATION_SYSTEM_PROMPT } from './creation-system-prompt.mjs';
 import { GENERATION_CONTEXT_RULES, GENERATION_POLISH_RULES, GENERATION_POLISH_SKILL_RULE } from './conversation-context.mjs';
 import { runDurableNodeCases } from './durable-node-test-runner.mjs';
+
+test('the canvas request keeps latest dynamic sections and current reads without rewriting history', () => {
+  const read = { role: 'toolResult', toolName: 'canvas_get', toolCallId: 'read', content: [{ type: 'text',
+    text: JSON.stringify({ result: { canvasId: 'board', revision: 9, value: '原稿'.repeat(9000) } }) }] };
+  const messages = [
+    { role: 'system', content: '', sections: { instructions: '固定规则', vetra_task_context: '过期摘要', vetra_continuity: '约束' }, toolsAdded: [{ name: 'canvas_get' }] },
+    { role: 'user', content: '上一轮' }, read,
+    { role: 'user', content: '本轮' }, { role: 'system', content: '', sections: { vetra_task_context: '新版' } },
+    { ...read, toolCallId: 'fresh' }, { role: 'user', content: '追加' },
+  ];
+  const result = projectCanvasHistory(messages, '本轮');
+  expect(result[0].sections).toEqual({ instructions: '固定规则' });
+  expect(result[0].toolsAdded).toEqual(messages[0].toolsAdded);
+  expect(result.at(-1)).toBe(messages.at(-1));
+  expect(result[result.indexOf(messages[3]) - 1].sections).toEqual({ vetra_continuity: '约束', vetra_task_context: '新版' });
+  expect(result.find(item => item.toolCallId === 'read').content[0].text.length).toBeLessThan(150);
+  expect(result.find(item => item.toolCallId === 'fresh').content).toBe(read.content);
+  expect(messages[0].sections.vetra_task_context).toBe('过期摘要');
+});
 
 test('canvas progress carries targets and step budget without draft or error bodies', () => {
   const active = { effects: { canvasId: 'a', createdNodeIds: ['first'] }, log: [

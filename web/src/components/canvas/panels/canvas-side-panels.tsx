@@ -5,6 +5,7 @@ import { BrandLogoFrame } from "@/components/brand/brand-logo";
 import { memo, useDeferredValue, useMemo, useRef, type KeyboardEvent } from "react";
 
 import { useCanvasOverlayLayer } from "@/components/canvas/canvas-overlay-layer";
+import { CanvasShortcutsPopover } from "@/components/canvas/canvas-shortcuts-popover";
 import { AppDrawer } from "@/components/ui/product/app-drawer/app-drawer";
 import { darkCanvasWorkbenchColors } from "@/lib/canvas-theme";
 import { CANVAS_OCCLUDER_ATTRIBUTE } from "@/lib/canvas/canvas-occlusion";
@@ -53,6 +54,7 @@ export type CanvasSidePanelsProps = {
     /** 左侧栏“版本”切换画布版本记录（原在顶栏，与助手历史对话同图标，容易混淆）。 */
     versionsOpen?: boolean;
     onToggleVersions?: () => void;
+    shortcutRequestNonce?: number;
 };
 
 /**
@@ -60,7 +62,7 @@ export type CanvasSidePanelsProps = {
  * 定位节点、适合屏幕和空状态居中都会避开它。
  */
 // 画布平移、缩放时画布页每帧都会重渲染；面板的输入没变就不跟着渲染。
-export const CanvasSidePanels = memo(function CanvasSidePanels({ panel, onPanelChange, compact, theme, projectId, linkedProject, nodes, selectedNodeIds, activeTasks, personalAssets, readOnly, actions, addSlotRef, onChooseStyle, onOpenGenerationHistory, versionsOpen = false, onToggleVersions }: CanvasSidePanelsProps) {
+export const CanvasSidePanels = memo(function CanvasSidePanels({ panel, onPanelChange, compact, theme, projectId, linkedProject, nodes, selectedNodeIds, activeTasks, personalAssets, readOnly, actions, addSlotRef, onChooseStyle, onOpenGenerationHistory, versionsOpen = false, onToggleVersions, shortcutRequestNonce }: CanvasSidePanelsProps) {
     const { bringToFront, zIndex } = useCanvasOverlayLayer("side-panels", "calc(var(--z-modal-overlay) + 10)");
     const railRefs = useRef(new Map<CanvasSidePanelId, HTMLButtonElement>());
     const deferredNodes = useDeferredValue(nodes);
@@ -129,8 +131,8 @@ export const CanvasSidePanels = memo(function CanvasSidePanels({ panel, onPanelC
                     const status = isTasks ? [runningCount ? `${runningCount} 个进行中` : "", attentionCount ? `${attentionCount} 个需处理` : ""].filter(Boolean).join("，") : "";
                     return (
                         <div key={item.id} className="contents">
-                            {item.id !== "project" && index > 0 && items[index - 1]?.id === "project" ? <span className="canvas-side-rail-separator" aria-hidden /> : null}
-                            <Tooltip title={status ? `${item.label} · ${status}` : undefined} placement="right">
+                            {index > 0 && items[index - 1]?.id === "project" ? <span className="canvas-side-rail-separator" aria-hidden /> : null}
+                            <Tooltip title={item.id === "project" ? `作品 · ${linkedProject?.name || ""}` : status ? `${item.label} · ${status}` : item.label} placement="right">
                                 <button
                                     ref={(element) => {
                                         if (element) railRefs.current.set(item.id, element);
@@ -161,23 +163,31 @@ export const CanvasSidePanels = memo(function CanvasSidePanels({ panel, onPanelC
                     );
                 })}
                 {onChooseStyle && !readOnly ? (
+                    <Tooltip title="作品画风" placement="right">
                     <button type="button" className="canvas-side-rail-button" aria-label="作品画风" onClick={onChooseStyle}>
                         <span className="canvas-side-rail-icon"><Palette aria-hidden /></span>
                         <span className="canvas-side-rail-label">画风</span>
                     </button>
+                    </Tooltip>
                 ) : null}
                 {onOpenGenerationHistory ? (
+                    <Tooltip title="生成日志" placement="right">
                     <button type="button" className="canvas-side-rail-button" aria-label="生成日志" onClick={onOpenGenerationHistory}>
                         <span className="canvas-side-rail-icon"><ScrollText aria-hidden /></span>
                         <span className="canvas-side-rail-label" aria-hidden>日志</span>
                     </button>
+                    </Tooltip>
                 ) : null}
                 {onToggleVersions ? (
+                    <Tooltip title="版本记录" placement="right">
                     <button type="button" className="canvas-side-rail-button" aria-label="版本记录" aria-pressed={versionsOpen} onClick={onToggleVersions}>
                         <span className="canvas-side-rail-icon"><GitCommitVertical aria-hidden /></span>
                         <span className="canvas-side-rail-label" aria-hidden>版本</span>
                     </button>
+                    </Tooltip>
                 ) : null}
+                <span className="canvas-side-rail-separator" aria-hidden />
+                <CanvasShortcutsPopover requestNonce={shortcutRequestNonce} />
             </div>
 
             {content && !compact ? (

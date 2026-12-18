@@ -19,7 +19,14 @@ func TestDurableActualHostRestartsAgainstRealGoTurnAndUndo(t *testing.T) {
 	env := newAssistantTestEnv(t, nil)
 	const turnID = "112233aabbccdd44"
 	env.beginTurn(t, turnID, assistantTurnInput(nil, nil))
-	runCanvasHostProbe(t, env, turnID, nil, 3, 2)
+	runCanvasHostProbe(t, env, turnID, "restart", nil, 3, 2)
+}
+
+func TestDurableActualHostCreatesElevenLinkedDraftsAndUndoesBatch(t *testing.T) {
+	env := newAssistantTestEnv(t, nil)
+	const turnID = "112233aabbccdd66"
+	env.beginTurn(t, turnID, assistantTurnInput(nil, nil))
+	runCanvasHostProbe(t, env, turnID, "linked-drafts", nil, 12, 11)
 }
 
 func TestDurableActualHostImportsSixImagesInOneWrite(t *testing.T) {
@@ -52,10 +59,10 @@ func TestDurableActualHostImportsSixImagesInOneWrite(t *testing.T) {
 		attachments = append(attachments, map[string]string{"assetId": assetID, "resourceId": resource.ID, "kind": "image", "name": name})
 	}
 	env.beginTurn(t, turnID, assistantTurnInput(nil, references))
-	runCanvasHostProbe(t, env, turnID, attachments, 7, 0)
+	runCanvasHostProbe(t, env, turnID, "import", attachments, 7, 0)
 }
 
-func runCanvasHostProbe(t *testing.T, env *assistantTestEnv, turnID string, attachments []map[string]string, nodeCount, edgeCount int) {
+func runCanvasHostProbe(t *testing.T, env *assistantTestEnv, turnID, scenario string, attachments []map[string]string, nodeCount, edgeCount int) {
 	t.Helper()
 	backend := httptest.NewServer(env.router)
 	defer backend.Close()
@@ -64,7 +71,7 @@ func runCanvasHostProbe(t *testing.T, env *assistantTestEnv, turnID string, atta
 		t.Fatal(err)
 	}
 	directory := t.TempDir()
-	config, err := json.Marshal(map[string]any{"root": root, "directory": directory, "backend": backend.URL + "/api", "canvasId": env.canvasID, "turnId": turnID, "hostToken": assistantTestHostToken, "attachments": attachments})
+	config, err := json.Marshal(map[string]any{"root": root, "directory": directory, "backend": backend.URL + "/api", "canvasId": env.canvasID, "turnId": turnID, "hostToken": assistantTestHostToken, "attachments": attachments, "scenario": scenario})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +96,10 @@ func runCanvasHostProbe(t *testing.T, env *assistantTestEnv, turnID string, atta
 		t.Fatal(err)
 	}
 	var doc struct {
-		Nodes       []any `json:"nodes"`
+		Nodes []struct {
+			Position struct{ X, Y float64 }
+			Metadata struct{ ComposerContent string }
+		} `json:"nodes"`
 		Connections []any `json:"connections"`
 	}
 	if err := json.Unmarshal(raw, &doc); err != nil {
@@ -97,6 +107,14 @@ func runCanvasHostProbe(t *testing.T, env *assistantTestEnv, turnID string, atta
 	}
 	if len(doc.Nodes) != nodeCount || len(doc.Connections) != edgeCount {
 		t.Fatalf("duplicate/missing effects: %s", raw)
+	}
+	if scenario == "linked-drafts" {
+		for index, node := range doc.Nodes[1:] {
+			if node.Metadata.ComposerContent != fmt.Sprintf("scene-%d", index) || node.Position.X != doc.Nodes[1].Position.X ||
+				index > 0 && node.Position.Y <= doc.Nodes[index].Position.Y {
+				t.Fatalf("missing draft or wrong layout for %d: %+v", index, node)
+			}
+		}
 	}
 	if _, err := env.service.UndoAssistantTurn(owner.ID, env.canvasID, turnID); err != nil {
 		t.Fatal(err)

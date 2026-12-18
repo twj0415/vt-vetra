@@ -1,6 +1,7 @@
 package creation
 
 import (
+	"encoding/json"
 	"strings"
 
 	"infinite-canvas/backend/internal/contextcontract"
@@ -88,7 +89,25 @@ func (s *Service) AutoGeneration(userID, conversationID, turnID string, envelope
 	input["metadata"] = metadata
 	operation := template.Operation
 	if draft.Kind == "video" {
-		operation = videoOperation(len(groups["referenceImages"]), len(groups["referenceVideos"]), len(groups["referenceAudios"]), stringValue(metadata["videoEditOperation"]))
+		var selection contextcontract.VideoSelection
+		if raw := draft.Options["videoIntent"]; raw != "" {
+			if json.Unmarshal([]byte(raw), &selection) != nil {
+				return ChatGeneration{}, kernel.BadAuthRequest("视频模式无效")
+			}
+		}
+		images, videos, audios := len(groups["referenceImages"]), len(groups["referenceVideos"]), len(groups["referenceAudios"])
+		operation = videoOperation(images, videos, audios, stringValue(metadata["videoEditOperation"]))
+		if selection.Mode != "" {
+			operation = selection.Mode
+			metadata["videoMode"] = selection.Mode
+			if operation == "reference_to_video" && images+videos == 0 && audios > 0 {
+				operation = "audio_to_video"
+			}
+		}
+		metadata["videoEditOperation"] = operation
+		if len(selection.Muted) > 0 {
+			metadata["videoMutedInputs"] = selection.Muted
+		}
 	}
 	return ChatGeneration{ClientRequestID: envelope.Input.Preferences.RequestID, OriginTurnID: turnID, Draft: draft,
 		Request: TaskRequest{Type: template.Type, Operation: operation, Prompt: draft.Prompt, Provider: template.Provider,

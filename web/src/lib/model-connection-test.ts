@@ -3,9 +3,21 @@ import { defaultModelCapabilityConfig, imageLayerDecompositionEnabled } from "@/
 import { channelHasGenerationCredential, defaultConfig, encodeChannelModel, type ModelCapability, type ModelChannel } from "@/stores/use-config-store";
 import type { ModelProtocol } from "@/lib/model-protocols";
 import { MEDIA_KIND_LABELS } from "@/constants/labels";
+import { probeComfyVideo } from "@/services/api/comfy-video";
+import { probeAutoDLVideo } from "@/services/api/autodl-video";
 
 export async function testChannelModelConnection(channel: ModelChannel, model: string, capability: ModelCapability, protocol: ModelProtocol, runTask = runBackendGenerationTask) {
     if (!channel.baseUrl.trim()) throw new Error("请先填写 Base URL");
+    if (protocol === "autodl-video") {
+        if (model !== "minimax-h3-cloud") throw new Error("请添加视频模型 minimax-h3-cloud");
+        await probeAutoDLVideo(channel);
+        return "AutoDL H3 网关已就绪，支持文生视频、首尾帧和全能参考。生成鉴权在提交时验证。";
+    }
+    if (protocol === "comfyui-video") {
+        if (model !== "minimax-h3-int8") throw new Error("请添加工作流 minimax-h3-int8");
+        await probeComfyVideo(channel);
+        return "优云智算 ComfyUI 已连接，H3 首尾帧与全能参考节点可用，未提交生成任务";
+    }
     if (!channelHasGenerationCredential(channel, model)) {
         throw new Error("请先填写 API Key");
     }

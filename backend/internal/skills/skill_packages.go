@@ -165,10 +165,10 @@ func (s *Service) createSkillFromArchiveWithOrigin(userID string, archive skillP
 	if description == "" {
 		description = archive.Metadata.Description
 	}
-	if utf8.RuneCountInString(name) == 0 || utf8.RuneCountInString(name) > 80 {
+	if name == "" || utf8.RuneCountInString(name) > maxSkillNameRunes {
 		return nil, kernel.BadAuthRequest("技能名称必须为 1-80 个字符")
 	}
-	if utf8.RuneCountInString(description) == 0 || utf8.RuneCountInString(description) > 500 {
+	if description == "" || utf8.RuneCountInString(description) > maxSkillDescriptionRunes {
 		return nil, kernel.BadAuthRequest("技能简介必须为 1-500 个字符")
 	}
 	tag := strings.TrimSpace(req.Tag)
@@ -595,7 +595,7 @@ func finalizeSkillArchive(files map[string][]byte, metadata skillPackageMetadata
 	if metadata.Description == "" {
 		return skillPackageArchive{}, kernel.BadAuthRequest("SKILL.md 缺少 description，且无法从正文推断")
 	}
-	if utf8.RuneCountInString(metadata.Name) > 80 || utf8.RuneCountInString(metadata.Description) > 500 {
+	if utf8.RuneCountInString(metadata.Name) > maxSkillNameRunes || utf8.RuneCountInString(metadata.Description) > maxSkillDescriptionRunes {
 		return skillPackageArchive{}, kernel.BadAuthRequest("技能名称或简介超过长度限制")
 	}
 	hash := sha256.New()
@@ -692,12 +692,24 @@ func parseSkillPackageMetadata(data []byte) skillPackageMetadata {
 			}
 			paragraph = append(paragraph, trimmed)
 		}
-		metadata.Description = kernel.TruncateRunes(strings.Join(paragraph, " "), 500)
+		metadata.Description = strings.Join(paragraph, " ")
 	}
-	metadata.Name = kernel.TruncateRunes(strings.TrimSpace(metadata.Name), 80)
-	metadata.Description = kernel.TruncateRunes(strings.TrimSpace(metadata.Description), 500)
-	metadata.Version = kernel.TruncateRunes(strings.TrimSpace(metadata.Version), 64)
+	metadata.Name = limitSkillMetadata(metadata.Name, maxSkillNameRunes)
+	metadata.Description = limitSkillMetadata(metadata.Description, maxSkillDescriptionRunes)
+	metadata.Version = limitSkillMetadata(metadata.Version, 64)
 	return metadata
+}
+
+// 技能库字段有硬性长度上限，截取时不能像预览文本一样额外追加省略号。
+func limitSkillMetadata(value string, limit int) string {
+	value = strings.TrimSpace(value)
+	for offset := range value {
+		if limit == 0 {
+			return strings.TrimSpace(value[:offset])
+		}
+		limit--
+	}
+	return value
 }
 
 func yamlScalar(value string) string {

@@ -87,6 +87,7 @@ type Service struct {
 	deliveryMu               sync.Mutex
 	deliveryProgress         *deliveryProgressRegistry
 	deliveryProgressOnce     sync.Once
+	taskExecutions           sync.Map // taskExecutionKey -> model.TaskExecutionProgress
 	deliveryControlMu        sync.Mutex
 	deliveryCancels          map[string]context.CancelFunc
 	deliveryDeadlines        map[string]time.Time

@@ -165,13 +165,15 @@ func (r *Repository) filteredAPICallLogQuery(filter APICallLogFilter) *gorm.DB {
 // TaskModel and TaskStatus are empty when the attempt has no task or the task
 // was deleted.
 type ModelCallOutcome struct {
-	TaskID     string
-	ChannelID  string
-	Model      string
-	Status     model.ApiCallStatus
-	CreatedAt  time.Time
-	TaskModel  string
-	TaskStatus model.TaskStatus
+	ErrorCode               string
+	AssistantParameterError string
+	TaskID                  string
+	ChannelID               string
+	Model                   string
+	Status                  model.ApiCallStatus
+	CreatedAt               time.Time
+	TaskModel               string
+	TaskStatus              model.TaskStatus
 }
 
 // ModelCallOutcomes returns create attempts in ascending time order. Polling
@@ -184,7 +186,10 @@ func (r *Repository) ModelCallOutcomes(userID string, from, to time.Time) ([]Mod
 		return rows, nil
 	}
 	query := r.db.Table("api_call_logs").
-		Select("api_call_logs.task_id, api_call_logs.channel_id, api_call_logs.model, api_call_logs.status, api_call_logs.created_at, COALESCE(tasks.model, '') AS task_model, COALESCE(tasks.status, '') AS task_status").
+		Select(`api_call_logs.task_id, api_call_logs.channel_id, api_call_logs.model, api_call_logs.status, api_call_logs.created_at,
+			api_call_logs.error_code, CASE WHEN api_call_logs.source = 'assistant-runtime' AND api_call_logs.error_code = 'invalid_params'
+			THEN api_call_logs.provider_error_message ELSE '' END AS assistant_parameter_error,
+			COALESCE(tasks.model, '') AS task_model, COALESCE(tasks.status, '') AS task_status`).
 		Joins("LEFT JOIN tasks ON tasks.id = api_call_logs.task_id AND tasks.user_id = api_call_logs.user_id").
 		Where("api_call_logs.user_id = ?", userID).
 		Where("api_call_logs.request_kind = ?", "create").

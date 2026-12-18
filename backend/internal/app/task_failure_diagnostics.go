@@ -46,6 +46,8 @@ func captureTaskFailureDiagnostics(task *model.Task, err error, source string) {
 			last := d.Requests[len(d.Requests)-1]
 			d.RequestID, d.HTTPStatus = firstNonEmpty(d.RequestID, last.RequestID), last.HTTPStatus
 		}
+	case failure.Category == generation.CategoryChannelAddress && source != "local_result":
+		d.Source, d.Stage = "local_validation", "校验模型服务地址"
 	case errors.As(err, &appErr) && appErr.Status == 400 && source != "local_result":
 		d.Source, d.Summary = "local_validation", appErr.Message
 	}

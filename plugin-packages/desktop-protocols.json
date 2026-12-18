@@ -7,6 +7,8 @@
   "google-gemini-image": "gemini-image",
   "volcengine-ark-seedream": "volcengine-ark-image",
   "openai-videos": "openai-video",
+  "autodl-video": "autodl-video",
+  "comfyui-video": "comfyui-video",
   "google-gemini-veo": "gemini-veo",
   "volcengine-ark-seedance": "volcengine-ark-video",
   "metaso": "metaso-video",

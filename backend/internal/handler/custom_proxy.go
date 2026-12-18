@@ -87,7 +87,8 @@ func proxyCustomRelayRequestWithService(c *gin.Context, policy app.RuntimeReques
 			apiKey = parsed
 		}
 	}
-	if apiKey == "" && !(route.Local() && apiFormat == "openai") {
+	instanceProbe := isInstanceVideoProbe(c.Request.Method, apiFormat, target.Path, target.RawQuery)
+	if apiKey == "" && !instanceProbe && !(route.Local() && apiFormat == "openai") {
 		fail(c, http.StatusUnauthorized, errors.New("自定义渠道 API Key 无效"))
 		return
 	}

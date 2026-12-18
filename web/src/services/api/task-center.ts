@@ -60,6 +60,13 @@ export type GenerationTask = {
     status: TaskStatus;
     /** Server-derived lifecycle projection. Durable status/stage remain available for diagnostics. */
     state?: GenerationTaskLifecycleState;
+    execution?: {
+        phase: "syncing" | "queued" | "running" | "sampling" | "decoding" | "combining";
+        ahead?: number;
+        step?: number;
+        steps?: number;
+        startedAt?: string;
+    };
     progress?: number;
     stage?: string;
     prompt: string;

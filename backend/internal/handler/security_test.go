@@ -34,6 +34,9 @@ func TestAuthorizeCustomRelayAllowsModelsAndAgentEndpoints(t *testing.T) {
 		contentType string
 	}{
 		{method: http.MethodGet, target: "https://api.example.com/v1/models", apiFormat: "openai"},
+		{method: http.MethodGet, target: "https://api.example.com/proxy/object_info", apiFormat: "openai"},
+		{method: http.MethodGet, target: "https://api.example.com/proxy/health", apiFormat: "openai"},
+		{method: http.MethodGet, target: "https://api.example.com/proxy/v1/capabilities", apiFormat: "openai"},
 		{method: http.MethodPost, target: "https://api.example.com/v1/responses", apiFormat: "openai", contentType: "application/json"},
 		{method: http.MethodPost, target: "https://api.example.com/v1/chat/completions", apiFormat: "openai", contentType: "application/json; charset=utf-8"},
 		{method: http.MethodPost, target: "https://api.anthropic.com/v1/messages", apiFormat: "claude", contentType: "application/json"},
@@ -97,6 +100,11 @@ func TestAuthorizeCustomRelayRejectsArbitraryRequestsAndCredentialQueries(t *tes
 		contentType string
 	}{
 		{method: http.MethodDelete, target: "https://api.example.com/v1/models", apiFormat: "openai"},
+		{method: http.MethodGet, target: "https://api.example.com/proxy/object_info?file=x", apiFormat: "openai"},
+		{method: http.MethodGet, target: "https://api.example.com/proxy/health?file=x", apiFormat: "openai"},
+		{method: http.MethodGet, target: "https://api.example.com/v1/capabilities?verbose=1", apiFormat: "openai"},
+		{method: http.MethodPost, target: "https://api.example.com/health", apiFormat: "openai", contentType: "application/json"},
+		{method: http.MethodPost, target: "https://api.example.com/proxy/prompt", apiFormat: "openai", contentType: "application/json"},
 		{method: http.MethodGet, target: "https://api.example.com/account", apiFormat: "openai"},
 		{method: http.MethodGet, target: "https://api.example.com/v1/models?api_key=secret", apiFormat: "openai"},
 		{method: http.MethodPost, target: "https://api.example.com/v1/responses", apiFormat: "openai", contentType: "text/plain"},

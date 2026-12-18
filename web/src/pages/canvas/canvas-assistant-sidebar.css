@@ -152,56 +152,9 @@
 }
 .canvas-assistant-turn .creation-question-history p { margin: 0; }
 .canvas-assistant-turn .creation-question-history p:first-child { color: var(--muted-foreground); }
-.canvas-assistant-turn .creation-question-history-group summary {
-    display: flex;
-    align-items: center;
-    gap: var(--space-1-half);
-    min-height: 26px;
-    width: fit-content;
-    cursor: pointer;
-    color: var(--muted-foreground);
-}
-.canvas-assistant-turn .creation-question-history-group summary:hover { color: var(--foreground); }
-.canvas-assistant-turn .creation-question-history-group summary:focus-visible { outline: 2px solid var(--user-focus-ring); }
-.canvas-assistant-turn .creation-question-history-group[open] summary svg { transform: rotate(90deg); }
-.canvas-assistant-turn .creation-question-history-group ol {
-    margin-top: var(--space-2);
-    border-left: 1px solid var(--user-border-strong);
-    padding-left: var(--space-3);
-    list-style: none;
-    gap: var(--space-2);
-}
-.canvas-assistant-turn .assistant-process:not([data-state="running"]) { color: var(--muted-foreground); }
-.canvas-assistant-turn .assistant-process .assistant-process-collapse { color: inherit; }
-.canvas-assistant-turn .assistant-process-heading { color: var(--muted-foreground); }
-.canvas-assistant-turn .assistant-process[data-state="running"] .assistant-process-heading,
-.canvas-assistant-turn .assistant-process-head:hover .assistant-process-heading { color: var(--foreground); }
-.canvas-assistant-turn .assistant-process .assistant-process-collapse .ant-collapse-panel > .assistant-process-body { padding: 0; }
-.canvas-assistant-turn .assistant-process-head[data-static],
-.canvas-assistant-turn .assistant-process .ant-collapse-header.assistant-process-head {
-    min-height: 26px;
-    padding: 3px 0;
-}
-.canvas-assistant-turn .assistant-process-label { font-size: var(--canvas-agent-fs); font-weight: 500; }
-.canvas-assistant-turn .assistant-process-heading { gap: var(--space-1-half); }
-.canvas-assistant-turn .assistant-process-steps { gap: var(--space-1-half); }
-.canvas-assistant-turn .assistant-process-steps::before { background: var(--user-border); }
-.canvas-assistant-turn .assistant-process-mark::before {
-    content: "";
-    display: block;
-    position: relative;
-    width: 5px;
-    height: 5px;
-    margin: 8px 0 0 4px;
-    border-radius: var(--r-full);
-    background: var(--user-ink-soft);
-}
-.canvas-assistant-turn .assistant-process-steps + .assistant-process-steps { margin-top: var(--space-3); }
-.canvas-assistant-turn .assistant-process-body-inner { padding: var(--space-1) 0; }
-.canvas-assistant-turn .assistant-process-row { font-size: var(--fs-caption); }
-.canvas-assistant-turn .assistant-process-foot { margin: var(--space-1) 0 0 calc(14px + var(--space-2)); }
+.canvas-assistant-turn .assistant-process + .canvas-assistant-reply { margin-top: var(--space-1); }
 .canvas-assistant-reply {
-    line-height: var(--canvas-agent-lh);
+    line-height: var(--space-6);
     font-size: var(--canvas-agent-fs);
     overflow-wrap: anywhere;
 }

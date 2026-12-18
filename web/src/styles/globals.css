@@ -7800,9 +7800,8 @@ html:not(.dark) .creation-studio-control:hover,
         animation: canvas-panel-in var(--motion-dur-fast-calc) var(--motion-ease-out) both;
     }
 
-    /* 底部主工具条和视图控制处于同一层级，始终在展开的节点面板之上。 */
-    .canvas-main-toolbar,
-    .canvas-view-controls {
+    /* 底部工具条位于展开的节点面板之上。 */
+    .canvas-main-toolbar {
         z-index: calc(var(--z-canvas-overlay-active) + 10) !important;
     }
 
@@ -7853,7 +7852,7 @@ html:not(.dark) .creation-studio-control:hover,
     .canvas-command-bar {
         height: var(--canvas-dock-height, 44px) !important;
         gap: 2px !important;
-        padding: 4px !important;
+        padding: var(--canvas-dock-padding, var(--space-1)) !important;
         border: 1px solid var(--canvas-chrome-border, var(--border)) !important;
         border-radius: var(--canvas-dock-radius, 15px) !important;
         background: var(--dock-surface, var(--popover)) !important;
@@ -7878,37 +7877,26 @@ html:not(.dark) .creation-studio-control:hover,
     .canvas-command-bar .aceternity-dock-separator {
         height: 18px !important;
         margin-inline: 2px !important;
-        background: rgb(75 75 75);
+        background: var(--canvas-chrome-border, var(--border));
     }
 
     .canvas-mode-menu {
-        border-color: rgb(65 65 65);
-        background: rgb(38 38 38);
-        color: rgb(242 242 242);
-        box-shadow: 0 18px 48px rgba(0, 0, 0, 0.42), inset 0 1px rgba(255, 255, 255, 0.04);
+        border-color: var(--canvas-chrome-border);
+        background: var(--canvas-chrome-surface);
+        color: var(--canvas-chrome-ink);
+        box-shadow: var(--canvas-chrome-shadow);
     }
     .canvas-mode-menu-item {
-        color: rgb(235 235 235);
+        color: inherit;
         transition: background-color var(--motion-instant) ease-out;
     }
     .canvas-mode-menu-item:hover,
     .canvas-mode-menu-item[aria-checked="true"] {
-        background: rgb(73 73 73);
+        background: var(--canvas-chrome-hover);
     }
     .canvas-mode-menu-item kbd {
-        color: rgb(145 145 145);
+        color: var(--muted-foreground);
         font-family: inherit;
-    }
-    .canvas-mode-menu-caret {
-        position: absolute;
-        top: 100%;
-        left: 50%;
-        width: 12px;
-        height: 12px;
-        border-right: 1px solid rgb(65 65 65);
-        border-bottom: 1px solid rgb(65 65 65);
-        background: rgb(38 38 38);
-        transform: translate(-50%, -7px) rotate(45deg);
     }
 
     .canvas-zoom-menu {
@@ -8002,7 +7990,7 @@ html:not(.dark) .creation-studio-control:hover,
         justify-content: flex-end;
         gap: 5px;
         color: color-mix(in srgb, var(--foreground) 45%, transparent) !important;
-        font-size: 8px !important;
+        font-size: var(--fs-label) !important;
         font-weight: 500;
     }
 

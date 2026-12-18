@@ -38,10 +38,14 @@ func Execute(ctx context.Context, input Input) (map[string]any, error) {
 		return nil, errors.New("prompt is required")
 	}
 
+	resumed := ResumedProviderRequestID(ctx) != ""
 	if runtime.Config != nil {
 		config, err := runtime.Config.Resolve(input.Config)
 		if err != nil {
-			return nil, err
+			if resumed {
+				return nil, err
+			}
+			return nil, RequestPreparationError{Cause: err, ChannelConfig: true}
 		}
 		input.Config = config
 	} else if strings.TrimSpace(input.Config.ChannelID) != "" {
@@ -79,7 +83,6 @@ func Execute(ctx context.Context, input Input) (map[string]any, error) {
 		}
 	}
 
-	resumed := ResumedProviderRequestID(ctx) != ""
 	preparing := !resumed && hasReferenceMedia(input)
 	if !resumed {
 		if err := ValidateMediaTransport(ctx, input); err != nil {
@@ -231,6 +234,9 @@ func validatePreparedInput(ctx context.Context, input Input) error {
 		}
 	}
 	keyOptional := input.Config.ChannelRoute.Local() && input.Config.APIFormat == "openai"
+	if input.Mode == "video" && (input.Config.InterfaceType == "comfyui-video" || input.Config.InterfaceType == "autodl-video") {
+		keyOptional = true
+	}
 	if strings.TrimSpace(input.Config.BaseURL) == "" || (!keyOptional && strings.TrimSpace(input.Config.APIKey) == "") || strings.TrimSpace(input.Config.Model) == "" {
 		return errors.New("后端生成任务缺少 Base URL、API Key 或模型名")
 	}

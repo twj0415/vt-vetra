@@ -61,6 +61,10 @@ func (s *Service) BeginAssistantTurn(userID, canvasID, turnID string, input Assi
 	return s.assistantTurnsOrInit().Begin(userID, canvasID, turnID, input)
 }
 
+func (s *Service) AdmitAssistantTurn(userID, canvasID, turnID string, input AssistantTurnInput) (assistantturns.Admission, error) {
+	return s.assistantTurnsOrInit().Admit(userID, canvasID, turnID, input)
+}
+
 func (s *Service) AssistantTurnScopeForHost(userID, turnID string) (AssistantTurnScope, bool, error) {
 	return s.assistantTurnsOrInit().ScopeForHost(userID, turnID)
 }

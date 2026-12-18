@@ -14,11 +14,48 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"infinite-canvas/backend/internal/outbound"
 )
 
 type videoTestCache string
 
 func (p videoTestCache) PartialPath() string { return string(p) }
+
+func TestVideoDownloadLocalChannelScope(t *testing.T) {
+	t.Setenv("CANVAS_ALLOW_PRIVATE_UPSTREAMS", "false")
+	t.Setenv("CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS", "")
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("download reached another local port")
+	}))
+	defer other.Close()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/redirect" {
+			t.Errorf("unexpected local request: %s", r.URL.Path)
+		}
+		http.Redirect(w, r, other.URL, http.StatusFound)
+	}))
+	defer server.Close()
+	route, err := outbound.DesktopChannelRoute(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := route.Bind(context.Background())
+	policy := fastPolicy(1, SleepContext)
+	for _, target := range []struct {
+		ctx context.Context
+		url string
+	}{{context.Background(), server.URL}, {ctx, other.URL}} {
+		if _, _, err := RunVideoDownload(target.ctx, "original", policy, downloadFrom(target.url)); err == nil {
+			t.Fatal("accepted local download without a matching channel")
+		}
+	}
+	_, _, err = RunVideoDownload(ctx, "original", policy, downloadFrom(server.URL+"/redirect"))
+	var status HTTPError
+	if !errors.As(err, &status) || status.StatusCode != http.StatusFound {
+		t.Fatalf("channel must stop at the redirect: %v", err)
+	}
+}
 
 func TestVideoStatusQueryDoesNotConsumeDownloadPartial(t *testing.T) {
 	t.Setenv("CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS", "127.0.0.1")

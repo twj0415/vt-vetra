@@ -428,7 +428,7 @@ export function CanvasScriptNodeContent({
                                 value={generationConfig.model}
                                 capability="text"
                                 placeholder="选择文本模型"
-
+                                generating={node.metadata?.status === "loading"}
                                 onChange={onModelChange}
                                 onMissingConfig={() => navigateToSettings({ continueCreation: true })}
                             />

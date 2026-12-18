@@ -1,12 +1,53 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
 
 	"infinite-canvas/backend/internal/model"
 )
+
+func TestTaskFailureDiagnosticsChannelAddress(t *testing.T) {
+	t.Setenv("CANVAS_ALLOW_PRIVATE_UPSTREAMS", "false")
+	t.Setenv("CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS", "")
+	s, db := newTimelineTaskTestService(t)
+	s.mode = serviceModeLocal
+	task := model.Task{
+		ID: "blocked-channel", UserID: "user", Type: "canvas_image", Status: model.TaskStatusRunning,
+		Attempts: 1, Stage: "正在连接上游",
+		InputJSON: `{"mode":"image","prompt":"test","config":{"baseUrl":"https://127.0.1.1/v1","interfaceType":"agnes-image","model":"agnes-image-2.0-flash"}}`,
+	}
+	if err := db.Create(&task).Error; err != nil {
+		t.Fatal(err)
+	}
+	attempt, err := s.beginTaskRouteAttempt(&task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := s.routeExecutor().execute(context.Background(), &task, attempt)
+	if err != nil || result.err == nil {
+		t.Fatalf("route error = %v, task error = %v", err, result.err)
+	}
+	if attempt.DispatchState != "rejected_no_job" || attempt.FailureCode != "request_not_sent" {
+		t.Errorf("blocked address produced %s/%s: %v", attempt.DispatchState, attempt.FailureCode, result.err)
+	}
+	if err := s.terminalCoordinator().handleExecutionFailure(&task, result.err, false, false); err != result.err {
+		t.Fatalf("terminal error: %v", err)
+	}
+	stored, err := s.repo.Task(task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	summary := taskSummaryForOutput(*stored)
+	if summary.ErrorCode != "channel_address" || !strings.Contains(summary.Error, "未发送到模型服务") || stored.Stage == "submission_unknown" || stored.Failure == nil || stored.Failure.HTTPStatus != 0 {
+		t.Fatalf("unexpected channel failure: %s / %s / %s", stored.Stage, summary.ErrorCode, summary.Error)
+	}
+	if d := summary.FailureDiagnostics; d == nil || d.Source != "local_validation" || d.Stage != "校验模型服务地址" || d.HTTPStatus != 0 || len(d.Requests) != 0 {
+		t.Fatalf("unexpected channel diagnostics: %+v", d)
+	}
+}
 
 func TestTaskFailureDiagnosticsPreserveLocalConstraint(t *testing.T) {
 	task := &model.Task{ID: "task-local", Stage: "校验参考图"}

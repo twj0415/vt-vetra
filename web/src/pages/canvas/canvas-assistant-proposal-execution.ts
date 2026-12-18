@@ -6,6 +6,7 @@ import { ASSISTANT_PROPOSAL_BLOCKED_TEXT, AssistantProposalBlockedError, type Co
 import { creativeCopy } from "@/constants/creative-copy";
 
 const ASSISTANT = creativeCopy.assistantName;
+const SUBMISSION_BATCH_SIZE = 8;
 
 export const CANVAS_OWNER_CHANGED_PROPOSAL_MESSAGE = "画布或账号已切换，未提交生成。请重新确认提案。";
 
@@ -48,8 +49,8 @@ export async function executeAssistantProposal({ proposal, turnId, nodes, claims
         notify("这项提案已提交或正在提交，请在任务列表查看进度。");
         return;
     }
-    const targets = [...new Set(proposal.nodeIds)].map((id) => nodes.find((node) => node.id === id));
-    if (!targets.length || targets.some((node) => !node)) {
+    const targets = [...new Set(proposal.nodeIds)];
+    if (!targets.length || targets.some(id => !nodes.some(node => node.id === id))) {
         notify(`提案中的节点已发生变化，请让${ASSISTANT}重新提出生成方案后再确认。`);
         return;
     }
@@ -83,32 +84,37 @@ export async function executeAssistantProposal({ proposal, turnId, nodes, claims
             notify(CANVAS_OWNER_CHANGED_PROPOSAL_MESSAGE);
             return;
         }
-        const confirmedTargets = [...new Set(proposal.nodeIds)].map((id) => confirmedInputs.nodes.find((node) => node.id === id));
-        if (confirmedTargets.some((node) => !node)) {
+        const confirmedTargets = targets.map(id => confirmedInputs.nodes.find(node => node.id === id));
+        if (!confirmedTargets.every(node => node !== undefined)) {
             notify(ASSISTANT_PROPOSAL_BLOCKED_TEXT.canvas_changed);
             return;
         }
-        const outcomes = await Promise.allSettled(confirmedTargets.map(async (node) => {
-            if (!node) return;
-            await generate(node.id, proposal.kind, node.metadata?.composerContent ?? node.metadata?.prompt ?? "", {
+        // generate 持续到生成结束。下一批只等本批受理，校验提前返回也要结束等待。
+        const submit = (node: CanvasNodeData) => new Promise<void>(resolve => {
+            generate(node.id, proposal.kind, node.metadata?.composerContent ?? node.metadata?.prompt ?? "", {
                 confirmedModelKey: modelKey,
                 confirmedInputs,
                 assistantTurnId: turnId,
                 clientOperationId: `proposal:${proposal.proposalId}:${node.id}`,
                 onTaskUpdate: (task) => {
-                    if (!task.id) return;
+                    if (!task.id || started.has(node.id)) return;
                     receivedTask = true;
-                    if (task.status !== "queued" && task.status !== "running" && task.status !== "succeeded") return;
-                    started.add(node.id);
+                    if (task.status === "queued" || task.status === "running" || task.status === "succeeded") {
+                        started.add(node.id);
+                        if (started.size === targets.length && (!stillOwns || stillOwns())) markHandled(proposal.proposalId);
+                    }
+                    resolve();
                 },
-            });
-        }));
-        if (started.size === targets.length) {
-            markHandled(proposal.proposalId);
+            }).then(() => resolve(), () => resolve());
+        });
+        for (let start = 0; start < confirmedTargets.length; start += SUBMISSION_BATCH_SIZE) {
+            if (started.size < start || (stillOwns && !stillOwns())) break;
+            const batch = confirmedTargets.slice(start, start + SUBMISSION_BATCH_SIZE);
+            await Promise.allSettled(batch.map(submit));
         }
         if (!started.size) {
             notify(`未确认有生成任务开始。请检查节点提示和任务列表，再让${ASSISTANT}重新提出生成方案。`);
-        } else if (started.size < targets.length || outcomes.some((outcome) => outcome.status === "rejected")) {
+        } else if (started.size < targets.length) {
             notify(`仅 ${started.size}/${targets.length} 个节点确认开始生成。请检查其余节点的提示和任务列表，不要重复提交整项提案。`);
         }
     } finally {

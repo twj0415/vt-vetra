@@ -23,10 +23,12 @@ import { CanvasPromptFontControl } from "./canvas-prompt-font-control";
 import { DEFAULT_PROMPT_FONT_SIZE, useCreationPreferencesStore } from "@/stores/use-creation-preferences-store";
 import { CanvasVideoSettingsPopover } from "./canvas-video-settings-popover";
 import { videoSettingsConstraints } from "@/lib/video-settings-constraints";
-import { CanvasVideoPromptTools } from "./canvas-video-prompt-tools";
+import { VideoMaterialTools, VideoModePicker, VideoSoundtrackButton, type VideoMaterialActions, type VideoModeProps } from "@/components/video-mode-picker";
+import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
+import { activeVideoMode, supportsEndFrame, videoFramePair, type VideoSelection } from "@/lib/video-mode";
 import { CanvasH3Controls, CanvasH3UnsupportedFrames } from "./canvas-h3-controls";
 import { CanvasH3ReferenceOrder } from "./canvas-h3-reference-order";
-import { h3VideoOperation, isH3Model, isH3Style } from "@/lib/h3-video";
+import { isH3Model } from "@/lib/h3-video";
 import { MetasoVideoUpgrade } from "@/components/metaso-video-tools";
 import { isMetasoVideoUpgrade } from "@/lib/generation-parameters";
 import { CanvasPortraitTexturePopover } from "./canvas-portrait-texture-popover";
@@ -52,6 +54,7 @@ type CanvasNodePromptPanelProps = {
     onImagePreset?: (node: CanvasNodeData, presetId: ImagePresetToolId) => void;
     onUploadImage?: (nodeId: string) => void;
     onUploadReference?: (nodeId: string) => void;
+    videoActions?: VideoMaterialActions;
     mentionReferences?: CanvasResourceReference[];
     onAddReference?: (nodeId: string, reference: CanvasResourceReference) => CanvasResourceReference | undefined;
     onRemoveReference?: (nodeId: string, reference: CanvasResourceReference) => void;
@@ -76,7 +79,7 @@ const PROMPT_EDITOR_MAX_LINES = 8;
 const PROMPT_EDITOR_MODAL_DEFAULT_WIDTH = 800;
 const PROMPT_EDITOR_MODAL_DEFAULT_HEIGHT = 600;
 
-export function CanvasNodePromptPanel({ projectId, node, isRunning, onPromptChange, onConfigChange, onGenerate, onOpenTextEditor, onChooseStyle, onImagePreset, onUploadImage, onUploadReference, mentionReferences = [], onAddReference, onRemoveReference, onReorderReferences, onReplaceReference, onReplaceReferenceFiles, onClose, onNodeMouseDown, onImageSettingsOpenChange, workspaceMode = "professional" }: CanvasNodePromptPanelProps) {
+export function CanvasNodePromptPanel({ projectId, node, isRunning, onPromptChange, onConfigChange, onGenerate, onOpenTextEditor, onChooseStyle, onImagePreset, onUploadImage, onUploadReference, videoActions, mentionReferences = [], onAddReference, onRemoveReference, onReorderReferences, onReplaceReference, onReplaceReferenceFiles, onClose, onNodeMouseDown, onImageSettingsOpenChange, workspaceMode = "professional" }: CanvasNodePromptPanelProps) {
     const globalConfig = useEffectiveConfig();
     const themeName = useActiveTheme();
     const theme = canvasThemes[themeName];
@@ -101,7 +104,6 @@ export function CanvasNodePromptPanel({ projectId, node, isRunning, onPromptChan
     const expandedReferenceInput = useRef<ReferenceInputHandle>(null);
     const [promptContentHeight, setPromptContentHeight] = useState(() => estimatePromptContentHeight(savedPrompt));
     const [manualPromptHeight, setManualPromptHeight] = useState<number | null>(null);
-    const [paramsExpanded, setParamsExpanded] = useState(false); // #98 决策2：B区参数区折叠状态（手风琴）
     const [promptOptimizerOpen, setPromptOptimizerOpen] = useState(false);
     const [autoLinkEnabled, setAutoLinkEnabled] = useState(true);
     const resolvedMentionReferences = useResolvedCanvasResourceReferences(mentionReferences, { projectId });
@@ -126,22 +128,25 @@ export function CanvasNodePromptPanel({ projectId, node, isRunning, onPromptChan
     }, [globalConfig, promptOptimizerEnabled, promptOptimizerInstallation]);
     const priceChannel = resolveModelChannel(config, config.model);
     const activeReferenceCount = activeReferences.length;
-    const videoFrameOptions = resolvedMentionReferences.filter((item) => item.active && item.kind === "image").map((item) => ({ nodeId: item.nodeId, label: item.label, title: item.title, previewUrl: item.previewUrl }));
+    const videoFrameOptions = activeReferences.filter(item => item.kind === "image").map(item => ({ id: item.nodeId, name: item.title, previewUrl: item.previewUrl }));
     const h3Model = isH3Model(config.model);
     const metasoVideo = mode === "video" && resolveModelRequestConfig(config, config.model).interfaceType === "metaso-video";
     const videoReferenceInputs = activeReferences.flatMap((reference) => reference.kind === "skill" ? [] : [{ nodeId: reference.nodeId, type: reference.kind, title: reference.title }]);
-    const hasVideoPromptTools = mode === "video" && !simpleMode && (videoFrameOptions.length > 0 || (h3Model && videoReferenceInputs.some((input) => input.type !== "text")));
+    const videoProfile = mode === "video" && !isMetasoVideoUpgrade(config) ? modelCapabilityConfigFor(config, config.model).video : undefined;
+    const videoProps = videoProfile && requirements.input && {
+        profile: videoProfile, selection: node.metadata || {}, input: requirements.input, disabled: isRunning,
+        onChange: (patch: Partial<VideoSelection>) => onConfigChange(node.id, { ...patch, ...("videoMode" in patch ? { videoEditOperation: patch.videoMode } : {}) }),
+    };
+    const modePicker = videoProps && <VideoModePicker {...videoProps} />;
+    const videoMode = videoProps && activeVideoMode(videoProps.profile, videoProps.input, videoProps.selection);
+    const frames = videoProps && videoMode === "image_to_video"
+        ? videoFramePair(videoProps.selection, videoFrameOptions.map(item => item.id), supportsEndFrame(videoProps.profile)) : undefined;
+    const shelfReferences = frames ? activeReferences.filter(item => item.nodeId !== frames.first && item.nodeId !== frames.last) : activeReferences;
+    const materials = videoProps && <VideoMaterialTools {...videoProps} {...videoActions} images={videoFrameOptions} />;
+    const referenceTools = videoMode === "reference_to_video" && videoActions ? materials : undefined;
     const renderVideoPromptTools = () => (
         <>
-            <CanvasVideoPromptTools
-                metadata={node.metadata}
-                frameOptions={videoFrameOptions}
-                endFrameSupported={!isH3Style(config.model)}
-                referenceLabel={h3Model ? "参考生成" : undefined}
-                referenceMode={modelOptionName(config.model) === "minimax-h3" && h3VideoOperation(config.model, requirements.input!, node.metadata?.videoEditOperation) === "reference_to_video" ? "all" : "frames"}
-                referenceSummary={requirements.input}
-                onMetadataChange={(patch) => onConfigChange(node.id, patch)}
-            />
+            {!referenceTools && materials}
             <CanvasH3ReferenceOrder model={config.model} inputs={videoReferenceInputs} metadata={node.metadata} onChange={(patch) => onConfigChange(node.id, patch)} />
         </>
     );
@@ -161,7 +166,7 @@ export function CanvasNodePromptPanel({ projectId, node, isRunning, onPromptChan
         color: theme.node.text,
         boxShadow: theme.node.shadow,
     } as CSSProperties;
-    const hasReferenceShelf = mode === "image" || activeReferenceCount > 0;
+    const hasReferenceShelf = mode === "image" || shelfReferences.length > 0 || Boolean(referenceTools);
     const referenceShelfHeight = hasReferenceShelf ? PROMPT_REFERENCE_SHELF_HEIGHT : 0;
     const promptBounds = promptEditorBounds(referenceShelfHeight, promptFontSize);
     const composerHeight = clampPromptHeight(manualPromptHeight ?? promptContentHeight + referenceShelfHeight, promptBounds);
@@ -369,6 +374,7 @@ export function CanvasNodePromptPanel({ projectId, node, isRunning, onPromptChan
                 <span className="min-w-0 truncate px-2 text-[var(--fs-tiny)]" style={{ color: theme.node.muted }}>
                     {activeReferenceCount ? `已连接 ${activeReferenceCount} 个素材` : "将使用默认模型与参数"}
                 </span>
+                {modePicker}
                 {renderReferenceTools(true)}
                 {renderSubmitButton(expanded)}
             </div>
@@ -381,6 +387,7 @@ export function CanvasNodePromptPanel({ projectId, node, isRunning, onPromptChan
                             fullWidth
                             config={config}
                             value={config.model}
+                            generating={isRunning}
                             onChange={(model) => {
                                 // 切换模型沿用当前比例与档位，目标模型不支持时才回到它的默认值。
                                 const patch = mode === "image" ? { model, ...imageParamsForModelSwitch(config, config.model, model, { size: config.size, quality: config.quality, transparentBackground: config.transparentBackground }) } : { model };
@@ -409,6 +416,7 @@ export function CanvasNodePromptPanel({ projectId, node, isRunning, onPromptChan
                         </button>
                     )}
                 </div>
+                {modePicker}
                 <div className="canvas-node-composer-controls">
                     {mode !== "image" ? renderReferenceTools(!expanded) : null}
                     {mode === "text" ? (
@@ -446,7 +454,7 @@ export function CanvasNodePromptPanel({ projectId, node, isRunning, onPromptChan
                                     characterCount: requirements.input?.characterCount,
                                     videoCount: requirements.input?.videoCount,
                                     audioCount: requirements.input?.audioCount,
-                                }, node.metadata)}
+                                }, { ...node.metadata, videoEditOperation: requirements.videoOperation as CanvasNodeMetadata["videoEditOperation"] })}
                                 buttonClassName="canvas-node-composer-settings-trigger [&>span]:min-w-0 [&_.lucide]:!size-3"
                                 onConfigChange={(key, value) => {
                                     rememberVideoSettings(videoPreferencePatch(key, value));
@@ -478,11 +486,17 @@ export function CanvasNodePromptPanel({ projectId, node, isRunning, onPromptChan
                 <div className={expanded ? "canvas-node-composer-editor flex-1" : "canvas-node-composer-editor"} style={expanded ? { minHeight: PROMPT_EDITOR_EXPANDED_MIN_HEIGHT + referenceShelfHeight } : { height: composerHeight }}>
                     <ConnectedReferenceShelf
                         targetNodeId={node.id}
-                        references={resolvedMentionReferences}
+                        references={shelfReferences}
+                        videoTools={referenceTools}
+                        sound={videoMode === "reference_to_video" && videoProps?.profile.videoSoundtrack ? videoProps : undefined}
                         theme={theme}
                         onAdd={mode === "image" ? () => referenceInput.current?.openMenu() : undefined}
                         onInsert={insertPromptReference}
-                        onRemove={(reference) => onRemoveReference?.(node.id, reference)}
+                        onRemove={(reference) => {
+                            onRemoveReference?.(node.id, reference);
+                            if (videoProps?.selection.videoStartFrameNodeId === reference.nodeId) videoProps.onChange({ videoStartFrameNodeId: undefined });
+                            if (videoProps?.selection.videoEndFrameNodeId === reference.nodeId) videoProps.onChange({ videoEndFrameNodeId: undefined });
+                        }}
                         onReorder={onReorderReferences ? (orderedNodeIds) => onReorderReferences(node.id, orderedNodeIds) : undefined}
                         onReplaceReference={onReplaceReference ? (oldReference, sourceNodeId) => onReplaceReference(node.id, oldReference, sourceNodeId) : undefined}
                         onReplaceReferenceFiles={onReplaceReferenceFiles ? (oldReference, files) => onReplaceReferenceFiles(node.id, oldReference, files) : undefined}
@@ -573,30 +587,8 @@ export function CanvasNodePromptPanel({ projectId, node, isRunning, onPromptChan
             <div className="canvas-composer-body thin-scrollbar" data-canvas-wheel-scroll>
             {renderVideoToolStrip()}
 
+            {videoProps && renderVideoPromptTools()}
             {renderPromptEditor(false)}
-
-            {/* B区 参数区（对应 #98 决策2：默认折叠，手风琴展开）*/}
-            {hasVideoPromptTools ? (
-                <div className="canvas-node-composer-parameters overflow-hidden">
-                    <button
-                        type="button"
-                        className="canvas-node-composer-parameters-toggle flex w-full items-center gap-1.5 rounded-[var(--r-md)] px-2 py-1 text-[var(--fs-micro)] font-medium transition-colors"
-                        style={{ color: theme.node.muted }}
-                        onClick={() => setParamsExpanded(!paramsExpanded)}
-                        aria-expanded={paramsExpanded}
-                        aria-label={paramsExpanded ? "收起参数" : "展开参数"}
-                    >
-                        <SlidersHorizontal className="size-3" strokeWidth={1.8} />
-                        <span className="flex-1 text-left">参数</span>
-                        <ChevronDown className={`size-3 transition-transform duration-200 ${paramsExpanded ? "rotate-180" : ""}`} strokeWidth={1.8} />
-                    </button>
-                    {paramsExpanded ? (
-                        <div className="pt-1">
-                            {renderVideoPromptTools()}
-                        </div>
-                    ) : null}
-                </div>
-            ) : null}
 
             </div>
             {renderComposerControls(false)}
@@ -622,12 +614,12 @@ export function CanvasNodePromptPanel({ projectId, node, isRunning, onPromptChan
                 <div ref={expandedModalRef} className="relative flex min-h-0 flex-col" style={{ ...composerTokens, color: theme.node.text, maxHeight: `calc(100dvh - ${PROMPT_EDITOR_VIEWPORT_MARGIN}px)`, height: expandedModalSize?.height ?? PROMPT_EDITOR_MODAL_DEFAULT_HEIGHT }}>
                     <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto p-3">
                         <div className="shrink-0 pr-8">{renderComposerHeader(true)}</div>
-                        {renderPromptEditor(true)}
-                        {hasVideoPromptTools ? (
+                        {videoProps ? (
                             <div className="canvas-node-composer-parameters shrink-0">
                                 {renderVideoPromptTools()}
                             </div>
                         ) : null}
+                        {renderPromptEditor(true)}
                     </div>
                     <div className="shrink-0 px-3 pb-3">{renderComposerControls(true)}</div>
                     <PromptModalResizeHandle size={expandedModalSize} measure={measureExpandedModalSize} onResize={setExpandedModalSize} accent={theme.node.muted} />
@@ -715,6 +707,8 @@ function referenceShelfHeading(references: CanvasResourceReference[]) {
 function ConnectedReferenceShelf({
     targetNodeId,
     references,
+    videoTools,
+    sound,
     theme,
     onAdd,
     onInsert,
@@ -725,6 +719,8 @@ function ConnectedReferenceShelf({
 }: {
     targetNodeId?: string;
     references: CanvasResourceReference[];
+    videoTools?: React.ReactNode;
+    sound?: VideoModeProps;
     theme: CanvasTheme;
     onAdd?: () => void;
     onInsert: (reference: CanvasResourceReference) => void;
@@ -737,7 +733,7 @@ function ConnectedReferenceShelf({
     const [imagePreview, setImagePreview] = useState<CanvasResourceReference | null>(null);
     const [draggedReferenceId, setDraggedReferenceId] = useState<string | null>(null);
     const [dropTargetReferenceId, setDropTargetReferenceId] = useState<string | null>(null);
-    if (!activeReferences.length && !onAdd) return null;
+    if (!activeReferences.length && !onAdd && !videoTools) return null;
 
     const moveReference = (sourceId: string, targetId: string) => {
         if (!onReorder || sourceId === targetId) return;
@@ -761,6 +757,7 @@ function ConnectedReferenceShelf({
         <>
             <div className="canvas-node-composer-references" role="group" aria-label="已连接素材">
                 <div className="canvas-node-composer-references-track thin-scrollbar">
+                    {videoTools}
                     {onAdd ? (
                         <button type="button" className="canvas-node-composer-reference-add" aria-label="添加参考素材" title="添加参考素材" onClick={onAdd}>
                             <Plus className="size-4" />
@@ -887,6 +884,9 @@ function ConnectedReferenceShelf({
                                     <span className="opacity-55">@</span>
                                     <span className="truncate">{displayName}</span>
                                 </button>
+                                {sound && reference.kind === "video" && <VideoSoundtrackButton {...sound} compact
+                                    index={activeReferences.slice(0, index).filter(item => item.kind === "video").length}
+                                    video={{ id: reference.nodeId, name: reference.title }} />}
                                 {onRemove ? (
                                     <button
                                         type="button"

@@ -56,6 +56,10 @@ func EnsureOfficialProtocolAdapter(ctx context.Context, interfaceType string) co
 
 func OfficialDeclarativeVideoInterface(interfaceType string) (string, bool) {
 	switch model.CanonicalChannelInterface(interfaceType) {
+	case "autodl-video":
+		return "AutoDL", true
+	case "comfyui-video":
+		return "优云智算 ComfyUI", true
 	case "metaso-video":
 		return "秘塔视频", true
 	case model.ChannelInterfaceAgnesVideo:

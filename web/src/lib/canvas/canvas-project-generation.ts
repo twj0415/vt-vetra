@@ -6,7 +6,9 @@ import { resolveImageUrl, uploadImage } from "@/services/image-storage";
 import { resolveMediaUrl } from "@/services/file-storage";
 import { resourceIdFromStorageKey } from "@/services/api/resources";
 import { NODE_DEFAULT_SIZE } from "@/constants/canvas-nodes";
-import { isH3Model, h3VideoOperation, h3ResolvedReferenceOrder } from "@/lib/h3-video";
+import { isH3Model, h3ResolvedReferenceOrder } from "@/lib/h3-video";
+import { videoBindings, videoModes } from "@/lib/video-mode";
+import { isMetasoVideoUpgrade } from "@/lib/generation-parameters";
 import { isSeedanceVideoConfig } from "@/lib/seedance-video";
 import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
 import { resolveVideoOperation } from "@/lib/model-selection";
@@ -77,7 +79,7 @@ export async function runBackendCanvasGenerationTask(
             referenceAudios,
             mask,
             signal,
-            metadata: { nodeId, ...(mode === "video" && !metadata?.videoEditOperation ? { videoEditOperation: "image_to_video" } : {}), ...metadata },
+            metadata: { nodeId, ...metadata },
             onTaskUpdate: onTaskCreated,
             clientOperationId,
             retryOf,
@@ -239,6 +241,7 @@ export function generationTaskMetadata(task: GenerationTask): CanvasNodeMetadata
         attemptGroupId: task.attemptGroupId,
         taskStatus: task.status,
         taskProgress: progress,
+        taskExecution: task.execution,
         taskStage: task.stage,
         taskState: task.state,
         taskResultState: task.resultState,
@@ -283,6 +286,7 @@ export function resetGenerationTaskMetadata(metadata: CanvasNodeMetadata | undef
     delete next.attemptGroupId;
     delete next.taskStatus;
     delete next.taskProgress;
+    delete next.taskExecution;
     delete next.taskStage;
     delete next.taskState;
     delete next.taskResultState;
@@ -474,21 +478,27 @@ export function buildVideoGenerationMetadata(
     const metadata = node?.metadata;
     const referenceImageIds = new Set((context?.referenceImages || []).map((image) => image.id));
     // 工作流视频把已连接媒体交给字段映射处理，不再把历史首尾帧选择当成硬约束。
-    // 工作流视频把已连接媒体交给字段映射处理，不再把历史首尾帧选择当成硬约束。
-    const workflowVideo = node?.type === CanvasNodeType.Config && (config?.taskWorkflowProvider === "runninghub" || isCanvasWorkflowProvider(metadata));
+    const workflowVideo = (node?.type === CanvasNodeType.Config && (config?.taskWorkflowProvider === "runninghub" || isCanvasWorkflowProvider(metadata))) || (config && isMetasoVideoUpgrade(config));
     const startFrame = workflowVideo ? undefined : requireConnectedVideoFrame(metadata?.videoStartFrameNodeId, "首帧", referenceImageIds);
     const endFrame = workflowVideo ? undefined : requireConnectedVideoFrame(metadata?.videoEndFrameNodeId, "尾帧", referenceImageIds);
+    const profile = config && !workflowVideo ? modelCapabilityConfigFor(config, config.model).video : undefined;
+    const stored = metadata?.videoEditOperation;
+    const standard = !stored || metadata?.videoMode || videoModes.some(item => item === stored);
+    // A saved reference operation can retain inactive frame choices for switching back.
+    const inactiveFrames = !metadata?.videoMode && stored === "reference_to_video" && !profile?.mixedFrameReferences && (startFrame || endFrame);
+    const bindings = profile && context && standard && !inactiveFrames && !metadata?.videoMiddleFrameNodeId
+        ? videoBindings(profile, { imageCount: context.referenceImages.length, videoCount: context.referenceVideos.length, audioCount: context.referenceAudios.length },
+            context.referenceImages.map(ref => ref.id), metadata || {}) : undefined;
     return {
         ...(config ? generationWorkflowMetadata(config) : {}),
         generationParameters: config?.generationParameters,
-        videoEditOperation:
-            config && isH3Model(config.model)
-                ? h3VideoOperation(config.model, { imageCount: context?.referenceImages.length || 0, videoCount: context?.referenceVideos.length || 0, audioCount: context?.referenceAudios.length || 0 }, metadata?.videoEditOperation)
-                : resolveVideoEditOperation(node, context),
+        videoEditOperation: bindings?.videoEditOperation ?? resolveVideoEditOperation(node, context),
+        videoMode: bindings?.videoMode,
+        videoMutedInputs: profile?.videoSoundtrack ? metadata?.videoMutedInputs?.filter(id => context?.referenceVideos.some(video => video.id === id)) : undefined,
         videoCameraMoveId: metadata?.videoCameraMoveId,
         videoCameraMovePrompt: metadata?.videoCameraMovePrompt,
-        videoStartFrameNodeId: startFrame,
-        videoEndFrameNodeId: endFrame,
+        videoStartFrameNodeId: bindings?.videoStartFrameNodeId ?? startFrame,
+        videoEndFrameNodeId: bindings?.videoEndFrameNodeId ?? endFrame,
         videoMiddleFrameNodeId: metadata?.videoMiddleFrameNodeId ? requireConnectedVideoFrame(metadata.videoMiddleFrameNodeId, "中间帧", referenceImageIds) : undefined,
         videoMiddleFrameTime: metadata?.videoMiddleFrameTime,
         videoH3Options: metadata?.videoH3Options,

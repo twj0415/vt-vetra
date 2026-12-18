@@ -1,7 +1,9 @@
 import { configuredModelMatchesCapability, defaultConfig, normalizeModelOptionValue, normalizeRunningHubCapability, type AiConfig, type WorkflowFieldMapping } from "@/stores/use-config-store";
 import { resolveAudioSpeechSettings } from "@/lib/audio-generation";
 import { normalizeVideoDuration, normalizeVideoResolution } from "@/lib/video-generation-options";
-import { isH3Model, h3VideoOperation } from "@/lib/h3-video";
+import { isH3Model } from "@/lib/h3-video";
+import { activeVideoMode, videoWireOperation } from "@/lib/video-mode";
+import { isMetasoVideoUpgrade } from "@/lib/generation-parameters";
 import { seedancePortraitModel } from "@/lib/seedance-portrait";
 import { modelCapabilityConfigFor, workflowFieldCurrentValue, workflowFieldHasStoredValue, workflowFieldRandomKey, workflowFieldSubmissionValue, workflowOutputSizeValue, workflowVideoFieldsFromJson } from "@/lib/model-capabilities";
 import { normalizeImageAnimation } from "@/lib/image-animation";
@@ -34,10 +36,19 @@ export function buildCanvasGenerationRequirements(config: AiConfig, node: Canvas
 }
 
 export function resolvedCanvasGenerationRequirements(config: AiConfig, node: CanvasNodeData | undefined, mode: CanvasGenerationMode, input: ModelInputSummary): ModelRequirements {
+    const metadata = node?.metadata;
+    let videoOperation = metadata?.videoEditOperation;
+    if (mode === "video" && config.taskWorkflowProvider !== "runninghub" && !isMetasoVideoUpgrade(config)) {
+        const model = metadata?.model || config.videoModel || config.model;
+        const profile = modelCapabilityConfigFor(config, model).video;
+        if (profile && (metadata?.videoMode || !videoOperation || videoOperation === "text_to_video")) {
+            videoOperation = videoWireOperation(activeVideoMode(profile, input, metadata || {}), input);
+        }
+    }
     return {
         capability: mode,
         input,
-        videoOperation: node?.metadata?.videoEditOperation,
+        videoOperation,
         videoSeconds: mode === "video" ? config.videoSeconds : undefined,
         options: config.taskWorkflowProvider === "runninghub" ? undefined : modelRequestOptions(config, mode),
     };
@@ -104,7 +115,6 @@ export function buildGenerationConfig(config: AiConfig, node: CanvasNodeData | u
     // 避免旧 metadata.model 不支持当前尺寸导致生成时被 normalize 回退。
     const liveOptions = modelRequestOptions(requestedConfig, mode);
     const baseRequirements = requirements?.capability ? { ...requirements, options: { ...liveOptions, ...(requirements.options || {}) } } : { capability: mode, options: liveOptions };
-    if (mode === "video" && isH3Model(preferredModel) && requirements?.input) baseRequirements.videoOperation = h3VideoOperation(preferredModel, requirements.input, node?.metadata?.videoEditOperation);
     const model = workflowProvider === "model" ? resolveCompatibleModel(requestedConfig, preferredModel, imageSize ? { ...baseRequirements, imageSize } : baseRequirements) || preferredModel : preferredModel;
     const generationDefaults: Partial<ModelGenerationDefaults> =
         workflowProvider === "model"

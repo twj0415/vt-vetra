@@ -75,7 +75,7 @@ export function toolOutcome(name, message) {
     const text = message.content?.find?.(part => part?.type === 'text')?.text;
     if (typeof text !== 'string') return '';
     if ((tool === 'skillload' || tool === 'skillget') && /\bskill_(unavailable|not_common)\b/.test(text)) return '当前可用技能中没有找到这个技能';
-    const reason = /^(?:\[error\] )?([a-z_]+):/m.exec(text)?.[1];
+    const reason = /^(?:\[error\] )?([a-z_]+)(?::|$)/m.exec(text)?.[1];
     if (tool.startsWith('canvas')) {
       if ((tool === 'canvasnodecreate' || tool === 'canvasnodescreate') &&
           /^(?:\[error\] )?Validation failed for tool "canvas_nodes?_create":/m.test(text)) {
@@ -87,6 +87,12 @@ export function toolOutcome(name, message) {
       }
       if (reason === 'revision_conflict' || reason === 'stale_revision') return '画布已有其他修改，已保留当前内容';
       if (reason === 'canvas_read_node_missing') return '当前画布里找不到该节点';
+      if (reason === 'canvas_read_field_missing') return '找不到指定的字段';
+      if (reason === 'text_match_missing') return '有节点找不到指定原文，整批未修改';
+      if (reason === 'text_match_ambiguous') return '插入位置不唯一，请提供更长的原文';
+      if (reason === 'empty_text_source') return '原文为空，已停止复制';
+      if (reason === 'turn_intent_changed') return '已收到补充要求，本次修改暂缓';
+      if (reason === 'canvas_draft_expired') return '修改草稿已过期，请核对当前画布';
       if (reason === 'node_kind_mismatch') return '节点类型与操作不匹配';
       if (reason === 'duplicate_node_title') return '节点名称已使用，请换一个名称';
       if (reason === 'node_locked') return '目标或组内节点已锁定';
@@ -106,6 +112,8 @@ export function toolOutcome(name, message) {
   }
   const result = envelope(message);
   if (!result || typeof result !== 'object') return '';
+  if (tool === 'canvasnodesupdate' || tool === 'canvasnodesupdateresume' || tool === 'canvasnodesconfigure') return count(result.updatedNodeIds, '个节点已更新');
+  if (tool === 'canvasnodescreate') return [count(result.created, '个节点已创建'), count(result.createdEdgeIds, '条连线已添加')].filter(Boolean).join('，');
   if (['canvasassetsimport', 'canvasstoryboardgroupcreate', 'canvasscriptcreate'].includes(tool)) {
     return [count(result.created, '个节点已创建'), count(result.reusedNodeIds, '个节点已复用')].filter(Boolean).join('，');
   }

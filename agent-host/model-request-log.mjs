@@ -36,7 +36,7 @@ function boundedPayload(value) {
   return JSON.stringify(safe).length > 90000 ? {omitted: '报文过大，已省略'} : safe;
 }
 
-function responseObserver() {
+function responseObserver(onOutput) {
   let line = '', data = [], previousCR = false, oversized = false, ended = false, failed = false;
   let output = '', usage = null, responseId = '', error = null, parsed = false, finishReason = '', hasToolCalls = false, hasTextDeltas = false;
   const inspect = payload => {
@@ -84,6 +84,7 @@ function responseObserver() {
         if (part.functionCall) hasToolCalls = true;
       }
     }
+    if (output.length || hasToolCalls) onOutput();
     output = output.slice(0, MAX_TEXT);
   };
   const finishLine = () => {
@@ -140,6 +141,8 @@ export async function fetchWithRequestLog(input, options, {fetch: transport, rep
   const logged = value => protocolAttempt ? {...value, _vetraProtocol: {...protocolAttempt, ...(upstreamRequestId ? {upstreamRequestId} : {})}} : value;
   const requestBody = protocolAttempt ? {model, tools: payload.tools?.map(tool => ({name: tool.function?.name || tool.name, strict: tool.function?.strict ?? tool.strict ?? false}))} : payload;
   await report({...event, phase: 'start', requestBody: boundedPayload(logged(requestBody))}, context);
+  const dispatched = performance.now();
+  const timing = {};
   let completed = false, statusCode = 0;
   const complete = async (outcome, responseBody) => {
     if (completed) return; completed = true;
@@ -148,12 +151,19 @@ export async function fetchWithRequestLog(input, options, {fetch: transport, rep
       responseBody = {id: identifier(responseBody.id), usage: responseBody.usage, finishReason: responseBody.finishReason, hasToolCalls: responseBody.hasToolCalls,
         ...(responseBody.error ? {error: {code: sampling?.errorReason || identifier(responseBody.error.code), type: identifier(responseBody.error.type), message: sampling?.error || '生成准备模型请求未完成，请结合本轮失败原因与降级证据排查。'}} : {})};
     }
-    try { await report({...event, phase: 'finish', outcome, statusCode, durationMs: Date.now() - started, responseBody: logged(responseBody)}, context); }
+    timing.elapsedMs = Math.round(performance.now() - dispatched);
+    const tokens = responseBody.usage?.output_tokens ?? responseBody.usage?.completion_tokens;
+    if (Number.isSafeInteger(tokens) && tokens > 0 && timing.elapsedMs > 0) {
+      timing.outputTokensPerSecond = Math.round(tokens * 10000 / timing.elapsedMs) / 10;
+    }
+    try { await report({...event, phase: 'finish', outcome, statusCode, durationMs: Date.now() - started,
+      responseBody: logged({ ...responseBody, _vetraTiming: timing })}, context); }
     catch (error) { onReportError(error, {requestId: event.requestId, turnId: context?.turnId}); }
     await onComplete?.({outcome, statusCode});
   };
   let response;
   try { response = await transport(input, options); statusCode = response.status;
+    timing.headersMs = Math.round(performance.now() - dispatched);
     upstreamRequestId = identifier(response.headers.get('x-request-id') || response.headers.get('request-id'));
   }
   catch (error) {
@@ -161,7 +171,7 @@ export async function fetchWithRequestLog(input, options, {fetch: transport, rep
     await complete(failure.outcome, {error: failure.error});
     throw error;
   }
-  const observer = responseObserver();
+  const observer = responseObserver(() => { timing.firstOutputMs ??= Math.round(performance.now() - dispatched); });
   const streaming = /text\/event-stream/i.test(response.headers.get('content-type') || '');
   if (!response.body) { await complete('failed', {error: {code: response.ok ? 'model_empty_response' : 'empty_response', message: '本次未返回内容'}}); return response; }
   const reader = response.body.getReader(), decoder = new TextDecoder();

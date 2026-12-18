@@ -98,7 +98,7 @@ export function buildCanvasTaskBoard(input: {
             kind: formatTaskKind(task),
             stage: generationTaskStageLabel(task),
             progress: generationTaskShowsProgress(task) ? clampProgress(task.progress) : null,
-            queued: task.status === "queued",
+            queued: view.kind === "queued",
             startedAt: task.startedAt || task.createdAt,
             canCancel: task.status === "queued" || task.status === "running" || task.status === "succeeded",
         });
@@ -109,7 +109,7 @@ export function buildCanvasTaskBoard(input: {
         const view = nodeViews.get(node.id);
         if (view && view.group !== "running") continue;
         const status = (node.metadata?.taskStatus || "running") as GenerationTask["status"];
-        const displayTask = { status, stage: node.metadata?.taskStage };
+        const displayTask = { status, stage: node.metadata?.taskStage, execution: node.metadata?.taskExecution };
         running.push({
             key: `node:${node.id}`,
             node,
@@ -117,12 +117,15 @@ export function buildCanvasTaskBoard(input: {
             kind: getNodeListLabel(node.type),
             stage: node.metadata?.processingLabel || (node.metadata?.taskId ? generationTaskStageLabel(displayTask) : "处理中"),
             progress: node.metadata?.taskId && generationTaskShowsProgress(displayTask) ? clampProgress(node.metadata?.taskProgress) : null,
-            queued: status === "queued",
+            queued: view?.kind === "queued" || status === "queued",
             startedAt: node.metadata?.taskStartedAt || node.metadata?.taskCreatedAt,
             canCancel: Boolean(node.metadata?.taskId) && (status === "queued" || status === "running" || status === "succeeded"),
         });
     }
-    running.sort((left, right) => Number(left.queued) - Number(right.queued) || timeValue(right.startedAt) - timeValue(left.startedAt));
+    const ahead = (entry: CanvasTaskBoardRunning) => (entry.task?.execution || entry.node?.metadata?.taskExecution)?.ahead ?? 0;
+    running.sort((left, right) => Number(left.queued) - Number(right.queued)
+        || (left.queued ? ahead(left) - ahead(right) : 0)
+        || timeValue(right.startedAt) - timeValue(left.startedAt));
 
     const failedNodes = input.nodes.filter((node) => !runningNodeIds.has(node.id) && nodeViews.get(node.id)?.group !== "running" && Boolean(nodeViews.get(node.id)));
     const failedIds = new Set(failedNodes.map((node) => node.id));

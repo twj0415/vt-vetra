@@ -9,6 +9,22 @@ import (
 	"infinite-canvas/backend/internal/protocol"
 )
 
+type rejectedChannelConfig struct{ ConfigPort }
+
+func (rejectedChannelConfig) Resolve(Config) (Config, error) {
+	return Config{}, errors.New("系统渠道不存在或已停用")
+}
+
+func TestConfigPreparationOnlyProvesNewRequestUnsent(t *testing.T) {
+	for _, requestID := range []string{"", "existing"} {
+		ctx := WithRuntime(context.Background(), Runtime{Config: rejectedChannelConfig{}, Call: CallMeta{ProviderRequestID: requestID}})
+		_, err := Execute(ctx, Input{Mode: "image", Prompt: "test"})
+		if err == nil || SafeRouteRejection(err) != (requestID == "") || ClassifyError(err).Category == CategoryInputInaccessible {
+			t.Fatalf("channel error with request ID %q: %v, %+v", requestID, err, ClassifyError(err))
+		}
+	}
+}
+
 func TestProtocolValidationIsConfirmedBeforeDispatch(t *testing.T) {
 	adapter, ok := LoadOfficialFallbackRegistry().Resolve("agnes-image")
 	if !ok {
@@ -78,5 +94,17 @@ func TestMultipartPreparationCannotBeAnUncertainPaidSubmission(t *testing.T) {
 	classified := ClassifyError(UncertainVideoSubmission(context.Background(), err))
 	if classified.Uncertain || classified.Category == CategorySubmissionUncertain {
 		t.Fatalf("unsent POST classified as paid uncertainty: %#v", classified)
+	}
+}
+
+func TestBlockedMultipartReferenceIsNotAChannelAddressFailure(t *testing.T) {
+	t.Setenv("CANVAS_ALLOW_PRIVATE_UPSTREAMS", "false")
+	t.Setenv("CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS", "")
+	_, _, err := ExecuteProtocolBinaryRequest(context.Background(), Config{}, protocol.RequestSpec{
+		Method: "POST", Path: "/videos", ContentType: "multipart/form-data",
+		Files: []protocol.RequestFilePart{{Name: "input_reference", Reference: protocol.MediaReference{URL: "https://127.0.1.1/reference.png"}}},
+	})
+	if failure := ClassifyError(err); failure.Category != CategoryInputInaccessible || !strings.Contains(err.Error(), "不允许访问") {
+		t.Fatalf("blocked reference should identify the input: %v (%+v)", err, failure)
 	}
 }

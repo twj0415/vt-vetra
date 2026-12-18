@@ -38,7 +38,7 @@ export function canvasNodeStateView(node: CanvasNodeData, options: { now?: numbe
         const taskId = metadata.taskId;
         if (!taskId && metadata.processingLabel) return generationStateView("processing", { title: metadata.processingLabel, bar: "indeterminate" });
         const hasTask = Boolean(taskId);
-        const displayTask = { status: (metadata.taskStatus || "running") as GenerationTask["status"], stage: metadata.taskStage, state: metadata.taskState };
+        const displayTask = { status: (metadata.taskStatus || "running") as GenerationTask["status"], stage: metadata.taskStage, state: metadata.taskState, execution: metadata.taskExecution };
         if (taskId && isGenerationTaskSubmissionUncertain(displayTask)) return generationStateView("uncertain", { title: "提交待确认", action: "verify" });
         const progress = taskId && generationTaskShowsProgress(displayTask) && typeof metadata.taskProgress === "number" ? metadata.taskProgress : null;
         const startedAt = Date.parse(metadata.taskStartedAt || metadata.taskCreatedAt || "");
@@ -49,6 +49,8 @@ export function canvasNodeStateView(node: CanvasNodeData, options: { now?: numbe
             status: displayTask.status,
             stage: metadata.taskStage,
             lifecycleState: metadata.taskState,
+            execution: metadata.taskExecution,
+            now,
             providerRequestId: metadata.taskProviderRequestId,
             progress,
             progressStalled: options.progressStalled,

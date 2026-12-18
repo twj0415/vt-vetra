@@ -119,6 +119,49 @@ func (p appTaskStagePort) SetStage(ctx context.Context, stage string) error {
 	return p.service.repo.WithContext(ctx).UpdateTaskStageForLease(p.task.ID, p.task.LeaseOwner, stage)
 }
 
+type taskExecutionKey struct {
+	id      string
+	attempt int
+}
+
+func (p appTaskStagePort) SetExecution(ctx context.Context, progress model.TaskExecutionProgress) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	repo := p.service.repo.WithContext(ctx)
+	var err error
+	switch {
+	case progress.Phase == "queued":
+		err = repo.UpdateTaskProgressForLease(p.task.ID, p.task.LeaseOwner, "queued", 0)
+	case progress.Phase == "sampling" && progress.Step >= 0 && progress.Step < progress.Steps:
+		err = repo.UpdateTaskProgressForLease(p.task.ID, p.task.LeaseOwner, "upstream_processing", progress.Step*100/progress.Steps)
+	default:
+		// Only the terminal write owns 100%. Preserve the last measured step
+		// through decoding, combining and temporary loss of the progress stream.
+		err = repo.UpdateTaskStageForLease(p.task.ID, p.task.LeaseOwner, "upstream_processing")
+	}
+	if err != nil {
+		return err
+	}
+	p.service.taskExecutions.Store(taskExecutionKey{p.task.ID, p.task.Attempts}, progress)
+	return nil
+}
+
+func (s *Service) taskExecutionProgress(task model.Task) *model.TaskExecutionProgress {
+	if task.Status != model.TaskStatusRunning || (task.Stage != "queued" && task.Stage != "upstream_processing") {
+		return nil
+	}
+	value, ok := s.taskExecutions.Load(taskExecutionKey{task.ID, task.Attempts})
+	if !ok {
+		return nil
+	}
+	progress := value.(model.TaskExecutionProgress)
+	if (progress.Phase == "queued") != (task.Stage == "queued") {
+		return nil
+	}
+	return &progress
+}
+
 // appTaskDeliveryPort mirrors in-generation result downloads into the same
 // task delivery projection that post-success artifact delivery uses.
 type appTaskDeliveryPort struct {

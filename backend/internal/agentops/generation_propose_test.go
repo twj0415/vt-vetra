@@ -2,6 +2,7 @@ package agentops_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -164,6 +165,33 @@ func TestGenerationProposeBindsCurrentCanvasRevision(t *testing.T) {
 	newSource := after.Result.(map[string]any)["source"].(map[string]any)
 	if oldSource["canvasRevision"] != float64(h.revision) || newSource["canvasRevision"] != float64(h.revision+1) || newSource["modelConfigRevision"] != oldSource["modelConfigRevision"] {
 		t.Fatalf("提案来源版本错误: before=%#v after=%#v", oldSource, newSource)
+	}
+}
+
+func TestGenerationProposeCoversOneCreationBatch(t *testing.T) {
+	h := newHarness(t)
+	writeGenerationModels(t, h.dataDir)
+	doc := h.canvas(t)
+	var nodes []any
+	var ids []string
+	for i := 0; i < 33; i++ {
+		id := fmt.Sprintf("n%d", i+1)
+		ids = append(ids, id)
+		nodes = append(nodes, map[string]any{"id": id, "type": "image", "title": id, "metadata": map[string]any{"prompt": id}})
+	}
+	doc["nodes"] = nodes
+	if _, err := h.service.UpsertUserCanvasProject(h.userID, mustRaw(t, doc)); err != nil {
+		t.Fatal(err)
+	}
+	for _, size := range []int{11, 32, 33} {
+		result, err := h.run(t, "canvas.generation.propose", "", map[string]any{"canvasId": h.canvasID, "nodeIds": ids[:size], "kind": "image"}, false)
+		if size == 33 {
+			if err == nil || opCode(t, err) != agentops.CodeInvalidArgument {
+				t.Fatalf("oversized proposal: %v", err)
+			}
+		} else if err != nil || len(result.Result.(map[string]any)["nodeIds"].([]any)) != size {
+			t.Fatalf("proposal size %d: %v", size, err)
+		}
 	}
 }
 

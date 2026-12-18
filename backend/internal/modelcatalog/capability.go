@@ -863,6 +863,11 @@ func validateVideoTaskParameters(profile *VideoCapabilityConfig, input TaskInput
 		return kernel.BadAuthRequest("输出分辨率不在当前模型支持范围内")
 	}
 	operation := metadataString(input.Metadata, "videoEditOperation")
+	if mode := metadataString(input.Metadata, "videoMode"); mode != "" {
+		if err := validateVideoMode(profile, input, mode, operation); err != nil {
+			return err
+		}
+	}
 	if operation == "" {
 		if len(input.ReferenceImages) > 0 {
 			operation = "image_to_video"
@@ -872,6 +877,60 @@ func validateVideoTaskParameters(profile *VideoCapabilityConfig, input TaskInput
 	}
 	if !containsCapabilityString(profile.Operations, operation) {
 		return kernel.BadAuthRequest("当前视频模型不支持该生成模式")
+	}
+	return nil
+}
+
+func validateVideoMode(profile *VideoCapabilityConfig, input TaskInput, mode, operation string) error {
+	images, videos, audios := len(input.ReferenceImages), len(input.ReferenceVideos), len(input.ReferenceAudios)
+	total := images + videos + audios
+	first := metadataString(input.Metadata, "videoStartFrameNodeId")
+	last := metadataString(input.Metadata, "videoEndFrameNodeId")
+	if metadataString(input.Metadata, "videoMiddleFrameNodeId") != "" {
+		return kernel.BadAuthRequest("当前视频生成模式不支持中间帧")
+	}
+	if first != "" || last != "" {
+		imageIDs := make(map[string]bool, images)
+		for _, image := range input.ReferenceImages {
+			if image.ID == "" || imageIDs[image.ID] {
+				return kernel.BadAuthRequest("关键帧图片标识为空或重复，请重新选择")
+			}
+			imageIDs[image.ID] = true
+		}
+		if first != "" && !imageIDs[first] || last != "" && !imageIDs[last] {
+			return kernel.BadAuthRequest("已指定的首帧或尾帧图片不可用，请重新选择")
+		}
+	}
+	frames := 0
+	if first != "" {
+		frames++
+	}
+	if last != "" {
+		frames++
+		endSupported := profile.LastFrameOnly || profile.References.MaxImages >= 2
+		if profile.EndFrame != nil {
+			endSupported = *profile.EndFrame
+		}
+		if first == last || first == "" && !profile.LastFrameOnly || !endSupported {
+			return kernel.BadAuthRequest("当前模型不支持此首尾帧组合")
+		}
+	}
+	valid := mode == operation
+	switch mode {
+	case "text_to_video":
+		valid = valid && total == 0 && frames == 0
+	case "image_to_video":
+		valid = valid && frames > 0 && frames == images && videos == 0 && (audios == 0 || profile.FrameAudio)
+	case "reference_to_video":
+		if images+videos == 0 {
+			valid = operation == "audio_to_video"
+		}
+		valid = valid && total > 0 && frames <= images && (frames == 0 || profile.MixedFrameReferences) && (profile.MaxReferenceFiles == 0 || total <= profile.MaxReferenceFiles)
+	default:
+		valid = false
+	}
+	if !valid {
+		return kernel.BadAuthRequest("视频生成模式与素材数量或角色不匹配，请重新选择")
 	}
 	return nil
 }

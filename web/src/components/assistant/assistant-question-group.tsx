@@ -49,13 +49,14 @@ export function CreationQuestionGroup({ questions, turnId, answers, disabled, ex
     const groupId = open[0]?.groupId;
     const cancelGroup = groupId && onCancel && open.every(question => question.groupId === groupId) ? () => onCancel(groupId) : undefined;
 
-    // 一组问题都答完：回执放在一起，不再拆成多张卡。
+    // 一组问题都答完后收进同一个回执，单题也使用相同的入口。
     const answered = questions.flatMap((question, index) => answers[index] ? [{ question, answer: answers[index]! }] : []);
-    if (answered.length > 1 && answered.length === questions.length) {
-        const title = `已回答 ${answered.length} 个问题`;
+    if (answered.length && answered.length === questions.length && (collapseAnswers || answered.length > 1)) {
+        const single = answered.length === 1;
+        const title = single ? "已回答追问" : `已回答 ${answered.length} 个问题`;
         const record = <>
             <ol>{answered.map(({ question, answer }) => <li key={question.id}><span>{question.question}</span>{answer.text}</li>)}</ol>
-            {answered.some(({ question }) => question.decision?.constraintIds.length) ? <p className="assistant-question-hint">已按这些回答更新当前任务的要求。</p> : null}
+            {answered.some(({ question }) => question.decision?.constraintIds.length) ? <p className="assistant-question-hint">{single ? "已按此回答更新当前任务的要求。" : "已按这些回答更新当前任务的要求。"}</p> : null}
         </>;
         if (collapseAnswers) return <details className="creation-question-history-group">
             <summary>{title}<ChevronRight size={14} aria-hidden /></summary>

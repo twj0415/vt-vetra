@@ -22,10 +22,3 @@ export function avoidCanvasNodePanels(anchor: { left: number; top: number }, siz
     }
     return { left, top };
 }
-
-export function canvasBottomRowLayout(controls: { left: number; right: number }, row: { left: number; right: number }, toolbarWidth: number, gap: number) {
-    const besideControls = controls.right + gap;
-    const stacked = besideControls + toolbarWidth > row.right;
-    const start = stacked ? controls.left : besideControls;
-    return { shift: Math.max(0, start - row.left), stacked };
-}

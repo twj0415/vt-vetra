@@ -29,10 +29,12 @@ describe("处理未完成仍保留可检查的结果", () => {
         });
         expect(html).not.toContain("@[node:");
         expect(html.match(/class="canvas-ref-chip"/g)).toHaveLength(3);
-        for (const text of ["原图", "参考图", "角色组", "9 个成员", "查看了 2 张图片", "将素材放入节点", "调整节点位置", "复制回复", "用时 8 秒"]) expect(html).toContain(text);
+        for (const text of ["原图", "参考图", "角色组", "9 个成员", "查看了 2 张图片", "将素材放入节点", "调整节点位置", "复制回复", "耗时 8 秒"]) expect(html).toContain(text);
         expect(html).not.toContain("内部草稿");
         expect(html.indexOf("我先核对位置")).toBeLessThan(html.indexOf("将素材放入节点"));
-        expect(html.indexOf("思考过程")).toBeLessThan(html.indexOf("已排好。"));
+        expect(html.match(/class="assistant-process-head-icon"/g)).toHaveLength(1);
+        expect(html.indexOf("耗时 8 秒")).toBeLessThan(html.indexOf("已排好。"));
+        expect(html).not.toContain("思考过程");
         expect(html).not.toContain("canvas-assistant-change-heading");
     });
     test("超时保留回复、实际改动与撤销，并提供中性状态和继续入口", () => {
@@ -84,6 +86,19 @@ describe("处理未完成仍保留可检查的结果", () => {
         const html = render({ ...interrupted, supplements: ["结尾改成蛋糕"] });
         expect(html).toContain("只创建草案");
         expect(html).toContain("结尾改成蛋糕");
+    });
+    test("批量冲突显示原文、插入位置和可复制的建议，空替换仅删除匹配文字", () => {
+        const html = render({ ...interrupted, change: null, error: null, errorReason: null, toolCalls: [
+            { tool: "canvas.nodes.update", args: { canvasId: "canvas", updates: [
+                { nodeId: "a", edit: { mode: "after", match: "原句", text: "插入的新句" } },
+                { nodeId: "b", edit: { mode: "replaceAll", match: "旧片段", text: "" } },
+            ] }, isError: true, errorReason: "revision_conflict" },
+            { tool: "canvas.nodes.configure", args: { canvasId: "canvas", nodeIds: ["a", "b"], patch: { seconds: "6", size: "9:16" } }, isError: true, errorReason: "revision_conflict" },
+        ] });
+        expect(html).toContain("建议时长（秒）");
+        expect(html).toContain("9:16");
+        for (const text of ["原句", "建议在原文后插入", "插入的新句", "旧片段", "建议删除全部匹配的原文"]) expect(html).toContain(text);
+        expect(html).not.toContain("清空该字段");
     });
     test("保留冲突建议，并可分别定位已经更新和待处理的分镜行", () => {
         const html = render({ ...interrupted, error: null, errorReason: null, toolCalls: [

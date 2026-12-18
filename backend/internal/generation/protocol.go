@@ -60,6 +60,13 @@ func DeclarativeProtocolPollPolicy(mode string) VideoPollPolicy {
 }
 
 func RunProtocolAdapterTaskWithPolicy(ctx context.Context, input Input, adapter protocol.Adapter, policy VideoPollPolicy) (map[string]interface{}, error) {
+	if adapter.Metadata().ID == "comfyui-video" {
+		return runComfyVideo(ctx, input, adapter.Metadata(), policy)
+	}
+	autoDL := adapter.Metadata().ID == "autodl-video"
+	if autoDL && policy.Interval == DefaultVideoPollInterval {
+		policy.InitialDelay, policy.Interval = 2*time.Second, 3*time.Second
+	}
 	// create、poll、download 是同一个外部任务的三个阶段：任一阶段失败都向上返回真实错误，
 	// 不把“已提交但结果未知”伪装成成功，也不把下载失败降级成空结果。
 	request := ProtocolRequestFromInput(input)
@@ -108,6 +115,9 @@ func RunProtocolAdapterTaskWithPolicy(ctx context.Context, input Input, adapter 
 		if created.Status == protocol.StatusFailed || created.Status == protocol.StatusCancelled {
 			return nil, ProtocolResultError(created.Message, taskID, body)
 		}
+		if autoDL && !autoDLJobID.MatchString(taskID) {
+			return nil, SubmissionUnknownError{Cause: errors.New("AutoDL 未返回有效任务编号，请核对云端队列")}
+		}
 		if created.Status == protocol.StatusSucceeded {
 			return FinishProtocolAdapterResult(ctx, input, adapter, request, taskID, created.Result, policy)
 		}
@@ -116,6 +126,9 @@ func RunProtocolAdapterTaskWithPolicy(ctx context.Context, input Input, adapter 
 		}
 	}
 
+	if autoDL && !autoDLJobID.MatchString(taskID) {
+		return nil, errors.New("AutoDL 任务编号无效")
+	}
 	return RunVideoPollLoop(ctx, taskID, policy, func(ctx context.Context) (VideoPollOutcome, error) {
 		spec, err := adapter.BuildPoll(ctx, protocol.PollContext{BaseURL: input.Config.BaseURL, Model: request.Model, Request: request, TaskID: taskID})
 		if err != nil {
@@ -131,6 +144,9 @@ func RunProtocolAdapterTaskWithPolicy(ctx context.Context, input Input, adapter 
 		}
 		if state.TaskID != "" && state.TaskID != taskID && strings.HasPrefix(input.Config.InterfaceType, "metaso-") {
 			return VideoPollOutcome{}, errors.New("秘塔返回的任务 ID 与提交记录不一致")
+		}
+		if autoDL && state.TaskID != taskID {
+			return VideoPollOutcome{}, errors.New("AutoDL 返回的任务 ID 与提交记录不一致")
 		}
 		if state.TaskID != "" {
 			taskID = state.TaskID
@@ -168,6 +184,12 @@ func ExtractProviderTaskID(body []byte) (string, error) {
 }
 
 func QueryProtocolAdapterTask(ctx context.Context, input Input, adapter protocol.Adapter, taskID string) (map[string]interface{}, string, error) {
+	if adapter.Metadata().ID == "autodl-video" && !autoDLJobID.MatchString(taskID) {
+		return nil, "", errors.New("AutoDL 任务编号无效")
+	}
+	if adapter.Metadata().ID == "comfyui-video" {
+		return queryComfyVideo(ctx, input.Config, taskID, DefaultVideoPollPolicy(), nil)
+	}
 	request := ProtocolRequestFromInput(input)
 	pollContext := protocol.PollContext{BaseURL: input.Config.BaseURL, Model: request.Model, Request: request, TaskID: taskID}
 	spec, err := adapter.BuildPoll(ctx, pollContext)
@@ -642,6 +664,9 @@ func SafeProtocolFilename(value string) string {
 }
 
 func ApplyProtocolAuth(req *http.Request, config Config, auth protocol.ManifestAuth) error {
+	if config.InterfaceType == "autodl-video" && auth.Type == "none" && strings.TrimSpace(config.APIKey) != "" {
+		auth = protocol.ManifestAuth{Type: "bearer", Field: "apiKey"}
+	}
 	typeName := strings.ToLower(strings.TrimSpace(auth.Type))
 	if typeName == "" {
 		ApplyAuth(req, config)

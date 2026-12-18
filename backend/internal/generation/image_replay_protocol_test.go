@@ -8,15 +8,53 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"infinite-canvas/backend/internal/outbound"
 	"infinite-canvas/backend/internal/protocol"
 )
 
 type imageReplayProbeTransport func(*http.Request) (*http.Response, error)
 
 func (f imageReplayProbeTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestImageReplayMetadataUsesOnlyMatchingChannelProxy(t *testing.T) {
+	var connects atomic.Int32
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Method != http.MethodConnect || req.Host != "model.invalid:443" {
+			t.Errorf("unexpected proxy request: %s %s", req.Method, req.Host)
+		}
+		connects.Add(1)
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer proxy.Close()
+	t.Setenv("HTTPS_PROXY", proxy.URL)
+	t.Setenv("NO_PROXY", "excluded.invalid")
+	t.Setenv("CANVAS_ALLOW_PRIVATE_UPSTREAMS", "false")
+	t.Setenv("CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS", "")
+	const base = "https://model.invalid/v1"
+	route, err := outbound.DesktopChannelRoute(base)
+	if err != nil || !route.Active() {
+		t.Fatalf("missing proxy route: %v", err)
+	}
+	ctx := route.Bind(context.Background())
+	other, _ := http.NewRequestWithContext(ctx, http.MethodPost, "https://127.0.1.1/v1/images/generations", nil)
+	if _, err := NegotiateImageReplay(other); err == nil || !SafeRouteRejection(err) || connects.Load() != 0 {
+		t.Fatalf("other origin escaped direct validation: %v", err)
+	} else if f := ClassifyError(err); f.Category != CategoryChannelAddress || f.Uncertain || !f.BlocksAutomaticRetry() || !strings.Contains(f.Reason, "未发送") {
+		t.Fatalf("address rejection lost its local diagnosis: %+v", f)
+	}
+	prev := imageReplayProbeRetryDelay
+	imageReplayProbeRetryDelay = 0
+	defer func() { imageReplayProbeRetryDelay = prev }()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, base+"/images/generations", nil)
+	got, err := NegotiateImageReplay(req)
+	if err != nil || got != req || connects.Load() != imageReplayProbeAttempts {
+		t.Fatalf("expected proxy DNS and normal probe fallback: connects=%d err=%v", connects.Load(), err)
+	}
+}
 
 func TestImageReplayMetadataFailureStopsBeforePaidPost(t *testing.T) {
 	// Only an expired task deadline stops before the POST; a flaky probe falls back.

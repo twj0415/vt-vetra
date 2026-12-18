@@ -9,6 +9,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"infinite-canvas/backend/internal/model"
 )
 
 type stageRecorder struct {
@@ -18,6 +20,11 @@ type stageRecorder struct {
 
 func (s stageRecorder) SetStage(_ context.Context, stage string) error {
 	*s.events = append(*s.events, stage)
+	return s.err
+}
+
+func (s stageRecorder) SetExecution(_ context.Context, progress model.TaskExecutionProgress) error {
+	*s.events = append(*s.events, progress.Phase)
 	return s.err
 }
 

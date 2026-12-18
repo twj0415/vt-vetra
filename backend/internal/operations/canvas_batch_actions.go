@@ -19,8 +19,8 @@ func registerCanvasBatchActions(r *Registry) {
 	}{
 		{"canvas.nodes.arrange", "按 nodeIds 顺序横排、竖排、宫格排版，或原地编组独立节点。选择组时整组移动。",
 			`"nodeIds":` + ids + `,"mode":{"type":"string","enum":["row","column","grid","group"]},"title":{"type":"string"}`, `,"nodeIds","mode"`, opArrangeNodes},
-		{"canvas.nodes.update", "一次保存多个节点各自的名称 title、正文或提示词草稿 content、视频时长 seconds。只传要修改的字段，时长用数字字符串。任一项失败整批取消。",
-			`"updates":{"type":"array","minItems":1,"maxItems":32,"items":{"type":"object","additionalProperties":false,"properties":{"nodeId":{"type":"string"},"title":{"type":"string"},"content":{"type":"string"},"seconds":{"type":"string"}},"required":["nodeId"]}}`, `,"updates"`, opUpdateNodes},
+		{"canvas.nodes.update", "批量修改标题、正文、提示词、视频时长。局部修改用 edit，按原稿复制用 sourceNodeId，均省略 content。整批提交。",
+			`"edit":` + textEditSchema + `,"updates":{"type":"array","minItems":1,"maxItems":32,"items":{"type":"object","additionalProperties":false,"properties":{"nodeId":{"type":"string"},"sourceNodeId":{"type":"string","minLength":1},"title":{"type":"string"},"content":{"type":"string"},"seconds":{"type":"string"},"edit":` + textEditSchema + `},"required":["nodeId"]}}`, `,"updates"`, opUpdateNodes},
 		{"canvas.edges.create", "一次连接最多 64 对节点，跳过已有连线，任一连接无效则整批取消。",
 			`"edges":{"type":"array","minItems":1,"maxItems":64,"items":{"type":"object","additionalProperties":false,"properties":{"fromNodeId":{"type":"string"},"toNodeId":{"type":"string"}},"required":["fromNodeId","toNodeId"]}}`, `,"edges"`, opCreateEdges},
 		{"canvas.character.save", "新建画布角色卡时提供 name，编辑已有画布角色卡时提供 nodeId 和要改的字段。可选参考图 image。",
@@ -50,7 +50,7 @@ func (target batchTarget) read(ctx *Context, keys []string) (map[string]any, err
 	if !ctx.Caller.assistantSchema() {
 		target.WriteBaselines = nil
 	}
-	if len(keys) == 0 && ctx.Caller.assistantSchema() && target.ExpectedRevision <= canvasRevision(doc) {
+	if len(keys) == 0 && ctx.Caller.assistantSchema() && target.ExpectedRevision <= canvasRevision(doc) && len(target.WriteBaselines) > 0 {
 		return doc, nil
 	}
 	_, err = checkCanvasWriteRevision(target.ExpectedRevision, doc, target.WriteBaselines, keys, nil)
@@ -106,11 +106,14 @@ func commitBatch(ctx *Context, id string, doc map[string]any, result map[string]
 func opUpdateNodes(ctx *Context, raw json.RawMessage) (any, error) {
 	var args struct {
 		batchTarget
+		Edit    *canvasTextEdit `json:"edit"`
 		Updates []struct {
-			NodeID  string  `json:"nodeId"`
-			Title   *string `json:"title"`
-			Content *string `json:"content"`
-			Seconds *string `json:"seconds"`
+			NodeID       string          `json:"nodeId"`
+			SourceNodeID *string         `json:"sourceNodeId"`
+			Edit         *canvasTextEdit `json:"edit"`
+			Title        *string         `json:"title"`
+			Content      *string         `json:"content"`
+			Seconds      *string         `json:"seconds"`
 		} `json:"updates"`
 	}
 	if err := decodeParams(raw, &args); err != nil {
@@ -133,6 +136,12 @@ func opUpdateNodes(ctx *Context, raw json.RawMessage) (any, error) {
 		if update.Content != nil {
 			patch["content"] = *update.Content
 		}
+		if update.SourceNodeID != nil || update.Edit != nil || args.Edit != nil {
+			if update.Content != nil || update.SourceNodeID != nil && strings.TrimSpace(*update.SourceNodeID) == "" {
+				return nil, InvalidArg("invalid_text_edit", "复制或局部修改时请提供有效来源并省略 content")
+			}
+			patch["content"] = nil
+		}
 		if update.Seconds != nil {
 			if err := validateDraftValue("seconds", *update.Seconds); err != nil {
 				return nil, err
@@ -145,9 +154,42 @@ func opUpdateNodes(ctx *Context, raw json.RawMessage) (any, error) {
 		ids = append(ids, id)
 		patches[id] = patch
 	}
-	doc, err := args.readNodePatches(ctx, patches)
+	// Protect both sides of a copy without turning the source into a write.
+	proofs := make(map[string]map[string]any, len(patches))
+	for id, patch := range patches {
+		proofs[id] = patch
+	}
+	for _, update := range args.Updates {
+		if update.SourceNodeID != nil {
+			id := *update.SourceNodeID
+			proof := map[string]any{"content": nil}
+			for field := range proofs[id] {
+				proof[field] = nil
+			}
+			proofs[id] = proof
+		}
+	}
+	doc, err := args.readNodePatches(ctx, proofs)
 	if err != nil {
 		return nil, err
+	}
+	for _, update := range args.Updates {
+		edit := update.Edit
+		if edit == nil {
+			edit = args.Edit
+		}
+		if update.SourceNodeID == nil && edit == nil {
+			continue
+		}
+		source := update.NodeID
+		if update.SourceNodeID != nil {
+			source = *update.SourceNodeID
+		}
+		text, err := editedNodeText(findDocNode(doc, source), edit, update.SourceNodeID != nil)
+		if err != nil {
+			return nil, err
+		}
+		patches[update.NodeID]["content"] = text
 	}
 	for _, id := range ids {
 		node := findDocNode(doc, id)

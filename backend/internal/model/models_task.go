@@ -47,6 +47,7 @@ type Task struct {
 	ResultState               string                  `json:"resultState,omitempty" gorm:"-"`
 	Outputs                   []TaskOutput            `json:"outputs,omitempty" gorm:"-"`
 	Delivery                  *TaskDeliveryProgress   `json:"delivery,omitempty" gorm:"-"`
+	Execution                 *TaskExecutionProgress  `json:"execution,omitempty" gorm:"-"`
 	FailureDiagnostics        *TaskFailureDiagnostics `json:"failureDiagnostics,omitempty" gorm:"serializer:json;type:text"`
 	// Failure 是写入终态时一次性归类出的结构化结果。读取时直接返回，不再从 Error 文本反推；
 	// 旧任务为空，展示层回退到 Error。
@@ -57,6 +58,16 @@ type Task struct {
 	CompletedAt *time.Time   `json:"completedAt"`
 	CreatedAt   time.Time    `json:"createdAt" gorm:"index:idx_tasks_user_created,priority:2;index:idx_tasks_status_created,priority:2;index:idx_tasks_claim,priority:3;index:idx_tasks_user_project_created,priority:3"`
 	UpdatedAt   time.Time    `json:"updatedAt"`
+}
+
+// StartedAt records when the worker first observed remote execution. On resume
+// the server may already be partway through the workflow.
+type TaskExecutionProgress struct {
+	Phase     string     `json:"phase"`
+	Ahead     int        `json:"ahead,omitempty"`
+	Step      int        `json:"step,omitempty"`
+	Steps     int        `json:"steps,omitempty"`
+	StartedAt *time.Time `json:"startedAt,omitempty"`
 }
 
 // TaskFailure 是任务失败的结构化归类结果。只存分类和证据，不存展示文案：

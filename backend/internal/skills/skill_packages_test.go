@@ -3,6 +3,7 @@ package skills
 import (
 	"archive/zip"
 	"bytes"
+	"strings"
 	"testing"
 )
 
@@ -34,6 +35,39 @@ func TestArchiveFromZipNormalizesWrapperAndNestedFiles(t *testing.T) {
 	}
 	if string(archive.Files["references/camera.md"]) != "# Camera" {
 		t.Fatalf("nested file missing: %#v", archive.Files)
+	}
+}
+
+func TestArchiveFromZipLimitsMetadataWithoutChangingEntry(t *testing.T) {
+	name := "test-director"
+	description := strings.Repeat("分镜", 250)
+	entry := "---\nname: " + name + "\ndescription: \"" + description + strings.Repeat("长", 84) + "\"\n---\n原文"
+	archive, err := archiveFromZip(skillZip(t, map[string]string{
+		"repo-main/README.md":      "README",
+		"repo-main/skill/SKILL.md": entry,
+	}), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if archive.Metadata.Name != name || archive.Metadata.Description != description {
+		t.Fatalf("unexpected metadata: %#v", archive.Metadata)
+	}
+	if string(archive.Files["SKILL.md"]) != entry {
+		t.Fatal("metadata truncation changed SKILL.md")
+	}
+}
+
+func TestArchiveFromMarkdownLimitsInferredMetadata(t *testing.T) {
+	name := strings.Repeat("镜", 80)
+	description := strings.Repeat("画", 500)
+	for _, extra := range []string{"", "长"} {
+		archive, err := archiveFromMarkdown([]byte("# "+name+extra+"\n\n"+description+extra), "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if archive.Metadata.Name != name || archive.Metadata.Description != description {
+			t.Fatalf("unexpected inferred metadata: %#v", archive.Metadata)
+		}
 	}
 }
 

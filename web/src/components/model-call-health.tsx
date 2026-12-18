@@ -3,6 +3,7 @@ import { Popover } from "antd";
 import { useQuery } from "@tanstack/react-query";
 
 import { cn } from "@/lib/utils";
+import { CATALOG_CATEGORIES, type CatalogCategory } from "@/lib/generation-failure/catalog";
 import { getModelCallHealth, type ModelCallHealth } from "@/services/api/request-logs";
 import { useCreationPreferencesStore } from "@/stores/use-creation-preferences-store";
 import { QUERY_KEYS } from "@/constants/query-keys";
@@ -70,6 +71,8 @@ export function ModelHealthBadge({ health }: { health?: ModelCallHealth }) {
     };
     const { results, success, failed } = healthSummary(health);
     const label = results.length ? `${success}/${results.length}` : "暂无";
+    const code = health?.lastFailureCode;
+    const reason = code && Object.hasOwn(CATALOG_CATEGORIES, code) ? CATALOG_CATEGORIES[code as CatalogCategory].short : undefined;
     const sample24h = health?.sampleCount24h || 0;
     const rate24h = sample24h ? `${Math.round(((health?.successCount24h || 0) / sample24h) * 100)}%` : "暂无数据";
     const content = (
@@ -79,6 +82,7 @@ export function ModelHealthBadge({ health }: { health?: ModelCallHealth }) {
                 <span className={cn(failed > 0 && "has-failures")}>{results.length ? `${success} 成功 / ${failed} 失败` : "暂无调用记录"}</span>
             </div>
             <ModelRecentHealthTrack health={health} inPopover />
+            {reason && <div className="model-call-health-popover-head"><strong>上次调用失败</strong><span className="has-failures">{reason}</span></div>}
             <div className="model-call-health-popover-head">
                 <strong>近 24 小时成功率</strong>
                 <span>{rate24h}</span>

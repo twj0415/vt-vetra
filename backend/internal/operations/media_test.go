@@ -113,6 +113,7 @@ func TestMediaNodeDefaultsToCurrentResourceDespiteHistory(t *testing.T) {
 	d := &mediaDomain{owner: "owner", document: json.RawMessage(`{"nodes":[
 		{"id":"image","type":"image","metadata":{"storageKey":"resource:resource","content":"resource:old","mediaVersions":[{"media":{"storageKey":"resource:old"}}]}},
 		{"id":"audio","type":"audio","metadata":{"content":"resource:resource","mediaVersions":[{"media":{"storageKey":"resource:old"}}]}},
+		{"id":"history","type":"video","metadata":{"mediaVersions":[{"media":{"storageKey":"resource:old"}}]}},
 		{"id":"ambiguous","type":"video","metadata":{"content":"data:video/mp4;base64,eA==","mediaVersions":[{"media":{"storageKey":"resource:old"}},{"media":{"storageKey":"resource:older"}}]}}
 	]}`)}
 	ctx := &Context{UserID: "owner", Domain: d}
@@ -130,8 +131,10 @@ func TestMediaNodeDefaultsToCurrentResourceDespiteHistory(t *testing.T) {
 			t.Fatalf("%s unrelated resource error = %v", nodeID, err)
 		}
 	}
-	if _, err := resolveMediaResource(ctx, mediaArgs{CanvasID: "canvas", NodeID: "ambiguous"}); err == nil || AsError(err).Reason != "media_resource_required" {
-		t.Fatalf("ambiguous resource error = %v", err)
+	for _, id := range []string{"ambiguous", "history"} {
+		if _, err := resolveMediaResource(ctx, mediaArgs{CanvasID: "canvas", NodeID: id}); err == nil || AsError(err).Reason != "media_resource_required" {
+			t.Fatalf("%s resource error = %v", id, err)
+		}
 	}
 }
 

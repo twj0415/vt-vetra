@@ -126,6 +126,7 @@ type Summary struct {
 	ResultState               string                        `json:"resultState,omitempty"`
 	Outputs                   []CanonicalOutput             `json:"outputs,omitempty"`
 	Delivery                  *model.TaskDeliveryProgress   `json:"delivery,omitempty"`
+	Execution                 *model.TaskExecutionProgress  `json:"execution,omitempty"`
 }
 
 type ClientContext struct {

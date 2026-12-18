@@ -8,6 +8,9 @@ import { toolParameterCompat } from './tool-parameter-mode.mjs';
 
 export const SUPPORTED_APIS = ['openai-completions', 'openai-responses', 'anthropic-messages'];
 
+// Symbol keys stay out of Durable's JSON effects and replay receipts.
+export const canvasReadSnapshot = Symbol('canvasReadSnapshot');
+
 export function newTurnAccumulator() {
   return { turnId: '', seq: 0, toolSeq: 0, revisionBefore: 0, revisionAfter: 0,
     createdNodeIds: [], updatedNodeIds: [], createdEdgeIds: [], operationIds: [], proposals: [],
@@ -15,6 +18,7 @@ export function newTurnAccumulator() {
 }
 
 export function resetTurnAccumulator(turn, revisionBefore, turnId = '') {
+  delete turn[canvasReadSnapshot];
   turn.seq += 1;
   turn.toolSeq = 0;
   turn.turnId = String(turnId || '');
@@ -27,6 +31,9 @@ export function resetTurnAccumulator(turn, revisionBefore, turnId = '') {
   turn.proposals.length = 0;
   turn.questions = [];
   turn.plan = [];
+  delete turn.receiptReply;
+  delete turn.deferredUpdate;
+  delete turn.singleToolCall;
   turn.timelineUpdated = false;
   turn.deletedNodeIds=[];
   turn.deletedEdgeIds=[];
@@ -108,6 +115,7 @@ export function collectTurnEffects(turn, opID, result, operationId) {
     case 'canvas.nodes.create':
     case 'canvas.assets.import':
     case 'canvas.storyboard_group.create':
+      turn.createdEdgeIds.push(...asStringList(result.createdEdgeIds));
       for (const node of Array.isArray(result.created) ? result.created : []) {
         if (node && node.id) turn.createdNodeIds.push(String(node.id));
       }

@@ -177,6 +177,7 @@ export type CanvasProjectEditorDialogsProps = {
     assets: {
         pickerOpen: boolean;
         multiple: boolean;
+        imagesOnly?: boolean;
         onInsertLibrary: (payloads: InsertAssetPayload[], expectedScope: CapturedUserScope) => void | Promise<void>;
         onClosePicker: () => void;
         projectOpen: boolean;
@@ -309,7 +310,7 @@ export function CanvasProjectEditorDialogs({
                 onCancelClear={status.onCancelClear}
                 onConfirmClear={status.onConfirmClear}
             />
-            <AssetPickerModal open={assets.pickerOpen} multiple={assets.multiple} onInsert={assets.onInsertLibrary} onClose={assets.onClosePicker} />
+            <AssetPickerModal open={assets.pickerOpen} multiple={assets.multiple} imagesOnly={assets.imagesOnly} onInsert={assets.onInsertLibrary} onClose={assets.onClosePicker} />
             <CanvasProjectAssetModal
                 open={assets.projectOpen}
                 detail={assets.detail}

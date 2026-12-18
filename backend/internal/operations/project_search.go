@@ -9,8 +9,12 @@ type ProjectSearch interface {
 func registerProjectSearchOps(r *Registry) {
 	for _, target := range []string{"media", "canvas"} {
 		kind := target
+		filter := ""
+		if kind == "media" {
+			filter = `"kind":{"type":"string","enum":["image","video","audio"]},`
+		}
 		r.Register(Op{AssistantCanvas: true, ID: "project." + kind + ".search", Summary: "在当前画布所属作品查找媒体或画布；无作品只查当前画布关联资源", ReadOnly: true, Scope: ScopeCanvas,
-			Params: json.RawMessage(`{"type":"object","properties":{"canvasId":{"type":"string"},"query":{"type":"string"},"kind":{"type":"string","enum":["image","video","audio"]},"page":{"type":"integer"},"pageSize":{"type":"integer"}},"required":["canvasId"]}`),
+			Params: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"canvasId":{"type":"string"},"query":{"type":"string"},` + filter + `"page":{"type":"integer","minimum":0,"maximum":10000},"pageSize":{"type":"integer","minimum":0,"maximum":20}},"required":["canvasId"]}`),
 			Handler: func(ctx *Context, raw json.RawMessage) (any, error) {
 				var args struct {
 					CanvasID string `json:"canvasId"`

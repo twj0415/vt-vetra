@@ -168,25 +168,31 @@ export function assistantVisibleReply(text: string): string {
     return output.trim();
 }
 
-/** 仅把工具前公开的短进度说明归入时间线。保留长文、作品和工具之后的正文。 */
-export function canvasReplyContent(turn: Pick<AssistantTurn, "reply" | "contentParts">) {
+/** 只收起公开的短进度说明。结束时最后一次工具调用后的内容全部作为正文。 */
+export function canvasReplyContent(turn: Pick<AssistantTurn, "reply" | "contentParts" | "plan">, running = false) {
     const stageNotes = new Map<string, string>();
     const parts = turn.contentParts ?? [];
     const lastTool = parts.findLastIndex(part => part.type === "tool");
+    const working = running && (lastTool >= 0 || turn.plan?.some(step => step.status === "in_progress"));
     const answers: string[] = [];
     parts.forEach((part, index) => {
         if (part.type !== "text") return;
         const text = assistantVisibleReply(part.text);
         if (!text) return;
-        if (index < lastTool && text.length <= 140 && !text.includes("\n") && /^(?:我(?:会|将|先|来|正在)|接下来|正在|现在先|先看|先查|先确认)/u.test(text)) {
+        const shortUpdate = text.length <= 140 && !text.includes("\n")
+            && (/^(?:我(?:会|将|先|来|正在)|接下来|正在|现在先|先看|先查|先确认)/u.test(text) || /[。！]\s*接下来我(?:会|将|先|来)/u.test(text));
+        if ((index < lastTool || working) && shortUpdate) {
             stageNotes.set(part.id, text);
         } else {
             answers.push(text);
         }
     });
+    if (answers.length) return { stageNotes, reply: answers.join("\n\n") };
+    // text_delta 会串联多个阶段，避免把已经收起的说明再次拼回正文。
     const fallback = assistantVisibleReply(turn.reply);
-    const reply = answers.length ? answers.join("\n\n") : [...stageNotes.values()].includes(fallback) ? "" : fallback;
-    return { stageNotes, reply };
+    const notes = [...stageNotes.values()];
+    const repeated = notes.includes(fallback) || notes.join("").replace(/\s/g, "") === fallback.replace(/\s/g, "");
+    return { stageNotes, reply: repeated ? "" : fallback };
 }
 
 const canvasWritesWithoutTarget = new Set([

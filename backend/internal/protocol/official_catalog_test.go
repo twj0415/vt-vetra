@@ -21,8 +21,8 @@ func TestOfficialProtocolPackagesAreSelfContainedDeclarativePlugins(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(paths) != 12 {
-		t.Fatalf("official protocol packages = %d, want 12", len(paths))
+	if len(paths) != 14 {
+		t.Fatalf("official protocol packages = %d, want 14", len(paths))
 	}
 	providerOwners := map[string]string{}
 	for _, path := range paths {

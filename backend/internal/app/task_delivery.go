@@ -86,6 +86,7 @@ func (s *Service) attachTaskDelivery(task *model.Task) {
 	task.ResultState = proj.ResultState
 	task.State = string(localtask.ProjectLifecycleState(task.Status, task.Stage, task.ResultState, proj.Outputs, persistedFailureBlocksRetry(task.Error, task.Stage)))
 	task.Delivery = s.deliveryProgressRegistry().forTask(task.ID)
+	task.Execution = s.taskExecutionProgress(*task)
 }
 
 func (s *Service) attachTaskSummaryDeliveries(tasks []model.Task, summaries []TaskSummary) {
@@ -114,6 +115,7 @@ func (s *Service) attachTaskSummaryDeliveries(tasks []model.Task, summaries []Ta
 		summaries[index].ResultState = proj.ResultState
 		summaries[index].State = localtask.ProjectLifecycleState(task.Status, task.Stage, proj.ResultState, proj.Outputs, persistedFailureBlocksRetry(task.Error, task.Stage))
 		summaries[index].Delivery = s.deliveryProgressRegistry().forTask(task.ID)
+		summaries[index].Execution = s.taskExecutionProgress(task)
 	}
 }
 

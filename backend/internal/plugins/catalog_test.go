@@ -21,7 +21,7 @@ func TestDesktopProtocolCatalog(t *testing.T) {
 		t.Fatal(err)
 	}
 	manifests, err := filepath.Glob(filepath.Join(archives, "*", "manifest.json"))
-	if err != nil || len(manifests) != 12 || len(roster) != 12 {
+	if err != nil || len(manifests) != 14 || len(roster) != 14 {
 		t.Fatalf("desktop source packages = %d, roster = %d, err = %v", len(manifests), len(roster), err)
 	}
 	for _, manifest := range manifests {
@@ -40,8 +40,8 @@ func TestDesktopProtocolCatalog(t *testing.T) {
 	}
 	svc := New(runtime, nil)
 	catalog := svc.ProviderCatalog(string(protocol.SurfaceUserCustomChannel), "", false)
-	if len(catalog) != 12 {
-		t.Fatalf("desktop protocol count = %d, want 12", len(catalog))
+	if len(catalog) != len(roster) {
+		t.Fatalf("desktop protocol count = %d, want %d", len(catalog), len(roster))
 	}
 	for _, id := range roster {
 		if item := findProvider(catalog, id); item == nil || item.Origin != OriginOfficial {
@@ -63,6 +63,8 @@ func TestProviderCatalogUsesCurrentMediaProtocolNames(t *testing.T) {
 		"volcengine-ark-image": "火山方舟 · Seedream",
 		"volcengine-ark-video": "火山方舟 · Seedance",
 		"openai-video":         "OpenAI Videos",
+		"autodl-video":         "AutoDL",
+		"comfyui-video":        "优云智算 ComfyUI",
 	} {
 		if item := findProvider(catalog, id); item == nil || item.Name != name {
 			t.Fatalf("expected %s to be listed as %q", id, name)

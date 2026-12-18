@@ -20,21 +20,23 @@ function compareCanvasPosition(a: CanvasNodeData, b: CanvasNodeData) {
     return a.position.y - b.position.y || a.position.x - b.position.x;
 }
 
-function inReadingOrder(nodes: CanvasNodeData[], group?: CanvasNodeData | null) {
+function inReadingOrder(nodes: CanvasNodeData[], group?: CanvasNodeData | null, automatic = false) {
     // 手动摆放的同一行会有少量高低差，先按行归并，再从左向右排。
+    // 自动整理按连接点居中，混合尺寸的节点再次整理时仍应识别为同一行。
+    const rowY = (node: CanvasNodeData) => node.position.y + (automatic ? node.height / 2 : 0);
     const rows: CanvasNodeData[][] = [];
-    for (const node of [...nodes].sort(compareCanvasPosition)) {
+    for (const node of [...nodes].sort((a, b) => rowY(a) - rowY(b) || a.position.x - b.position.x)) {
         const row = rows.at(-1);
-        if (row && node.position.y - row[0].position.y < Math.min(row[0].height, node.height) / 2) row.push(node);
+        if (row && rowY(node) - rowY(row[0]) < Math.min(row[0].height, node.height) / 2) row.push(node);
         else rows.push([node]);
     }
     const sorted = rows.flatMap((row) => row.sort((a, b) => a.position.x - b.position.x));
     // 有镜号或引用顺序的成员排在前面，其余成员沿用画布阅读顺序。
-    if (group?.metadata?.workflowKind === "storyboard") {
-        sorted.sort((a, b) => (a.metadata?.shotIndex ?? Number.MAX_SAFE_INTEGER) - (b.metadata?.shotIndex ?? Number.MAX_SAFE_INTEGER));
-    } else if (group?.metadata?.workflowKind === "reference_set") {
+    if (group?.metadata?.workflowKind === "reference_set") {
         const order = new Map(group.metadata.referenceAssetNodeIds?.map((id, index) => [id, index]));
         sorted.sort((a, b) => (order.get(a.id) ?? order.size) - (order.get(b.id) ?? order.size));
+    } else if (automatic || group?.metadata?.workflowKind === "storyboard") {
+        sorted.sort((a, b) => (a.metadata?.shotIndex ?? Number.MAX_SAFE_INTEGER) - (b.metadata?.shotIndex ?? Number.MAX_SAFE_INTEGER));
     }
     return sorted;
 }
@@ -144,43 +146,62 @@ export function applyCanvasArrangement(nodes: CanvasNodeData[], positions: Map<s
     });
 }
 
-function computeFlowColumns(nodes: CanvasNodeData[], connections: CanvasConnection[]) {
-    const inbound = new Map(nodes.map((node) => [node.id, 0]));
-    const outbound = new Map(nodes.map((node) => [node.id, [] as string[]]));
+function computeFlowColumns(nodes: CanvasNodeData[], connections: CanvasConnection[], allNodes?: CanvasNodeData[]) {
+    const parents = new Map(nodes.map((node) => [node.id, new Set<string>()]));
+    const outbound = new Map(nodes.map((node) => [node.id, new Set<string>()]));
+    // 整组移动时，成员的外部连线决定组框的位置。组内连线和多次引用只在布局图中合并。
+    const frames = new Map<string, string>();
+    for (const node of allNodes ?? []) {
+        if (node.parentId && parents.has(node.parentId)) frames.set(node.id, node.parentId);
+    }
 
     for (const { fromNodeId, toNodeId } of connections) {
-        const successors = outbound.get(fromNodeId);
-        const degree = inbound.get(toNodeId);
-        if (!successors || degree === undefined) continue;
-        successors.push(toNodeId);
-        inbound.set(toNodeId, degree + 1);
+        const from = frames.get(fromNodeId) ?? fromNodeId;
+        const to = frames.get(toNodeId) ?? toNodeId;
+        if (from === to || !outbound.has(from) || !parents.has(to)) continue;
+        outbound.get(from)!.add(to);
+        parents.get(to)!.add(from);
     }
 
-    // 按入度推进，把每个节点放到它的最长前置路径所在列。剩余的环保留已知列。
-    const queue = nodes.filter((node) => !inbound.get(node.id)).map((node) => node.id);
-    const layerById = new Map<string, number>();
-    queue.forEach((id) => layerById.set(id, 0));
-    for (let cursor = 0; cursor < queue.length; cursor += 1) {
-        const id = queue[cursor];
-        const layer = layerById.get(id) || 0;
-        for (const target of outbound.get(id) || []) {
-            layerById.set(target, Math.max(layerById.get(target) || 0, layer + 1));
-            const remaining = (inbound.get(target) || 1) - 1;
-            inbound.set(target, remaining);
-            if (remaining === 0) queue.push(target);
+    // 分组和脚本可能互相引用。只在布局图中跳过回到当前路径的边，下游仍按最长路径分层。
+    const path = new Set<string>();
+    const finished = new Set<string>();
+    for (const node of nodes) {
+        if (finished.has(node.id)) continue;
+        const stack = [node.id];
+        while (stack.length) {
+            const id = stack.pop()!;
+            if (finished.has(id)) continue;
+            if (path.delete(id)) {
+                finished.add(id);
+                continue;
+            }
+            path.add(id);
+            stack.push(id);
+            for (const target of outbound.get(id)!) {
+                if (path.has(target)) {
+                    outbound.get(id)!.delete(target);
+                    parents.get(target)!.delete(id);
+                } else if (!finished.has(target)) {
+                    stack.push(target);
+                }
+            }
         }
     }
-    nodes.forEach((node) => {
-        if (!layerById.has(node.id)) layerById.set(node.id, 0);
-    });
-    return layerById;
+    const layerById = new Map<string, number>();
+    for (const id of [...finished].reverse()) {
+        let layer = 0;
+        for (const parent of parents.get(id)!) layer = Math.max(layer, layerById.get(parent)! + 1);
+        layerById.set(id, layer);
+    }
+    return { layerById, parents, outbound };
 }
 
 export function layoutCanvasFlow(nodes: CanvasNodeData[], connections: CanvasConnection[], spacing: CanvasArrangementSpacing = "standard") {
     if (!nodes.length) return new Map<string, Position>();
     const scale = spacingScale[spacing];
     const nodeGap = SELECTION_ROW_GAP * scale;
-    const layerById = computeFlowColumns(nodes, connections);
+    const { layerById } = computeFlowColumns(nodes, connections);
     const left = Math.min(...nodes.map((node) => node.position.x));
     const top = Math.min(...nodes.map((node) => node.position.y));
     const result = new Map<string, Position>();
@@ -225,36 +246,105 @@ export function layoutCanvasSelection(nodes: CanvasNodeData[], connections: Canv
     return mode === "flow" ? layoutCanvasFlow(nodes, connections, spacing) : layoutCanvasNodes(nodes, mode, spacing, group);
 }
 
-export function layoutCanvasNodesByMediaType(nodes: CanvasNodeData[]) {
-    if (!nodes.length) return new Map<string, Position>();
-    const left = Math.min(...nodes.map((node) => node.position.x));
-    const top = Math.min(...nodes.map((node) => node.position.y));
-    const result = new Map<string, Position>();
-    let laneTop = top;
+type FlowChain = { nodes: CanvasNodeData[]; stage: number; width: number; height: number };
 
-    LANE_ORDER.forEach((lane) => {
-        const laneNodes = nodes.filter((node) => canvasLayoutLane(node) === lane).sort(compareCanvasPosition);
-        if (!laneNodes.length) return;
-        const columns = gridColumns(laneNodes.length);
-        const cellWidth = Math.max(...laneNodes.map((node) => node.width)) + SELECTION_COLUMN_GAP;
-        const cellHeight = Math.max(...laneNodes.map((node) => node.height)) + SELECTION_ROW_GAP;
-        laneNodes.forEach((node, index) => {
-            result.set(node.id, {
-                x: left + (index % columns) * cellWidth,
-                y: laneTop + Math.floor(index / columns) * cellHeight,
-            });
-        });
-        laneTop += Math.ceil(laneNodes.length / columns) * cellHeight - SELECTION_ROW_GAP + LANE_GAP;
-    });
-    return result;
+function buildFlowStages(nodes: CanvasNodeData[], connections: CanvasConnection[], allNodes?: CanvasNodeData[]) {
+    const { layerById, parents, outbound } = computeFlowColumns(nodes, connections, allNodes);
+    const byNode = new Map<string, FlowChain>();
+    const chains: FlowChain[] = [];
+    for (const node of nodes.sort((a, b) => layerById.get(a.id)! - layerById.get(b.id)!)) {
+        const inputs = parents.get(node.id)!;
+        // 每个分支独占的上游与结果一起换行。共享参考可同时连接图片和视频，放在整条链左侧。
+        const exclusive = [...inputs].filter((id) => outbound.get(id)!.size === 1);
+        const previous = exclusive.length === 1 ? byNode.get(exclusive[0]) : undefined;
+        const chain: FlowChain = previous ?? { nodes: [], stage: 0, width: 0, height: 0 };
+        if (!previous) chains.push(chain);
+        for (const id of inputs) {
+            const source = byNode.get(id)!;
+            if (source !== chain) chain.stage = Math.max(chain.stage, source.stage + 1);
+        }
+        chain.width += (chain.nodes.length ? FLOW_COLUMN_GAP : 0) + node.width;
+        chain.height = Math.max(chain.height, node.height);
+        chain.nodes.push(node);
+        byNode.set(node.id, chain);
+    }
+    const stages: FlowChain[][] = [];
+    for (const chain of chains) (stages[chain.stage] ??= []).push(chain);
+    return stages;
 }
 
-export function layoutCanvasAuto(nodes: CanvasNodeData[], connections: CanvasConnection[]) {
+function packFlowStage(chains: FlowChain[], columns: number) {
+    const gap = chains.some((chain) => chain.nodes.length > 1) ? 2 * SELECTION_COLUMN_GAP : SELECTION_COLUMN_GAP;
+    const rows = [];
+    let width = 0;
+    let height = 0;
+    for (let start = 0; start < chains.length; start += columns) {
+        const row = chains.slice(start, start + columns);
+        const rowWidth = row.reduce((sum, chain) => sum + chain.width, 0) + (row.length - 1) * gap;
+        const rowHeight = Math.max(...row.map((chain) => chain.height));
+        width = Math.max(width, rowWidth);
+        height += rowHeight + (start ? SELECTION_ROW_GAP : 0);
+        rows.push({ chains: row, height: rowHeight });
+    }
+    return { chains, gap, rows, width, height };
+}
+
+function fitFlowStages(stages: FlowChain[][], view?: CanvasBounds) {
+    const aspect = view ? Math.min(3, Math.max(1.5, (view.right - view.left) / (view.bottom - view.top))) : 16 / 9;
+    const packed = stages.map((chains) => packFlowStage(chains, 1));
+    let best = packed.slice();
+    let bestScore = Infinity;
+    // 从最高的一列开始横向展开。按整幅画布试排，避免每个阶段各自铺满视口。
+    while (true) {
+        const width = packed.reduce((sum, stage) => sum + stage.width, 0) + (packed.length - 1) * FLOW_COLUMN_GAP;
+        const height = Math.max(...packed.map((stage) => stage.height));
+        const score = Math.max(width / aspect, height) * Math.max(1, height / width);
+        if (score <= bestScore) {
+            bestScore = score;
+            best = packed.slice();
+        }
+        if (width >= height * aspect) break;
+        const index = packed.findIndex((stage) => stage.height === height && stage.rows.length > 1);
+        if (index < 0) break;
+        const { chains, rows } = packed[index];
+        packed[index] = packFlowStage(chains, Math.ceil(chains.length / (rows.length - 1)));
+    }
+    return best;
+}
+
+export function layoutCanvasAuto(nodes: CanvasNodeData[], connections: CanvasConnection[], options: {
+    view?: CanvasBounds;
+    group?: CanvasNodeData;
+    allNodes?: CanvasNodeData[];
+} = {}) {
     const candidates = nodes.filter((node) => !node.metadata?.locked);
-    if (candidates.length < 2) return new Map<string, Position>();
-    const candidateIds = new Set(candidates.map((node) => node.id));
-    const hasConnections = connections.some((connection) => candidateIds.has(connection.fromNodeId) && candidateIds.has(connection.toNodeId));
-    return hasConnections ? layoutCanvasFlow(candidates, connections) : layoutCanvasNodesByMediaType(candidates);
+    const result = new Map<string, Position>();
+    if (candidates.length < 2) return result;
+    const stages = buildFlowStages(candidates, connections, options.allNodes);
+    const ordered = stages.map((chains) => {
+        const byHead = new Map(chains.map((chain) => [chain.nodes[0], chain]));
+        return inReadingOrder([...byHead.keys()], options.group, true).map((head) => byHead.get(head)!);
+    });
+    const packed = fitFlowStages(ordered, options.view);
+    const height = Math.max(...packed.map((stage) => stage.height));
+    const top = Math.min(...candidates.map((node) => node.position.y));
+    let left = Math.min(...candidates.map((node) => node.position.x));
+    for (const stage of packed) {
+        let y = top + (height - stage.height) / 2;
+        for (const row of stage.rows) {
+            let x = left;
+            for (const chain of row.chains) {
+                for (const node of chain.nodes) {
+                    result.set(node.id, { x, y: y + (row.height - node.height) / 2 });
+                    x += node.width + FLOW_COLUMN_GAP;
+                }
+                x += stage.gap - FLOW_COLUMN_GAP;
+            }
+            y += row.height + SELECTION_ROW_GAP;
+        }
+        left += stage.width + FLOW_COLUMN_GAP;
+    }
+    return result;
 }
 
 export const CANVAS_SPREAD_SCALE = 1.4;

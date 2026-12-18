@@ -1,5 +1,6 @@
 import type { CanvasProject } from "@/stores/canvas/use-canvas-store";
 import type { CanvasConnection, CanvasNodeData } from "@/types/canvas";
+import { documentNode } from "./canvas-content";
 
 export type CanvasDocumentRebaseResult = {
     project: CanvasProject;
@@ -88,6 +89,7 @@ const GENERATION_BIND_METADATA_KEYS = [
     "status",
     "taskStatus",
     "taskProgress",
+    "taskExecution",
     "taskStage",
     "taskCompletedAt",
     "taskUpdatedAt",
@@ -185,11 +187,8 @@ export function settleInFlightGenerationOverlay(input: {
     return changed ? { ...input.local, nodes } : input.local;
 }
 
-// 节点级 createdAt/updatedAt 由编辑器在打开和编辑时补写，服务端写入的节点常常没有；
-// 它们不是用户编辑，远端删掉的节点不能只因为这两个字段不同就被留下。
-function sameNodeIgnoringTimestamps(left: CanvasNodeData, right: CanvasNodeData) {
-    const strip = ({ createdAt: _createdAt, updatedAt: _updatedAt, ...rest }: CanvasNodeData) => rest;
-    return equal(strip(left), strip(right));
+function sameDocumentNode(left: CanvasNodeData, right: CanvasNodeData) {
+    return equal(documentNode(left), documentNode(right));
 }
 
 function mergeEntityList<T extends { id: string }>(
@@ -269,7 +268,7 @@ export function rebaseCanvasDocumentThreeWay(input: {
         ...generic,
         id: input.local.id,
         title: (generic.title as string | undefined) ?? input.local.title,
-        nodes: mergeEntityList<CanvasNodeData>(input.base.nodes, input.local.nodes, input.remote.nodes, conflict, sameNodeIgnoringTimestamps),
+        nodes: mergeEntityList<CanvasNodeData>(input.base.nodes, input.local.nodes, input.remote.nodes, conflict, sameDocumentNode),
         connections: mergeEntityList<CanvasConnection>(input.base.connections, input.local.connections, input.remote.connections, conflict),
         chatSessions: mergeEntityList(input.base.chatSessions, input.local.chatSessions, input.remote.chatSessions, conflict),
         viewport: input.local.viewport || input.remote.viewport,

@@ -196,6 +196,9 @@ func open(ctx context.Context, raw Config, workspaceLock *os.File) (result *Runt
 	}); err != nil {
 		return nil, err
 	}
+	if cfg.DesktopOrigin == TauriWindowsDevOrigin {
+		canvasHandler.RegisterCreationView(api, svc)
+	}
 	businessCatalog := canvasHandler.NewBusinessCatalog(router.Routes())
 	canvasHandler.RegisterBusinessDiscovery(api, businessCatalog, svc)
 	var artifacts *exportArtifacts

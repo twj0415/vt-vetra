@@ -4,6 +4,7 @@ import (
 	"strings"
 	"time"
 
+	"infinite-canvas/backend/internal/generation"
 	"infinite-canvas/backend/internal/model"
 	"infinite-canvas/backend/internal/modelcatalog"
 	"infinite-canvas/backend/internal/repository"
@@ -23,6 +24,7 @@ type ModelCallHealth struct {
 	SampleCount24h  int        `json:"sampleCount24h"`
 	SuccessCount24h int        `json:"successCount24h"`
 	LastCalledAt    *time.Time `json:"lastCalledAt,omitempty"`
+	LastFailureCode string     `json:"lastFailureCode,omitempty"`
 }
 
 type ModelCallHealthReport struct {
@@ -34,9 +36,10 @@ type ModelCallHealthReport struct {
 type modelCallHealthKey struct{ channelID, model string }
 
 type modelCallResult struct {
-	key       modelCallHealthKey
-	succeeded bool
-	at        time.Time
+	failureCode string
+	key         modelCallHealthKey
+	succeeded   bool
+	at          time.Time
 }
 
 // ModelCallHealth is a read model over the current user's request logs. It
@@ -74,6 +77,7 @@ func (s *Service) ModelCallHealth(userID string, now time.Time) (*ModelCallHealt
 		at := result.at
 		for _, entry := range []*ModelCallHealth{modelEntry, channelEntry} {
 			entry.RecentResults = appendRecentResult(entry.RecentResults, result.succeeded)
+			entry.LastFailureCode = result.failureCode
 			entry.LastCalledAt = &at
 			if !at.Before(since24h) {
 				entry.SampleCount24h++
@@ -115,7 +119,12 @@ func modelCallResults(rows []repository.ModelCallOutcome) []modelCallResult {
 			continue
 		}
 		if succeeded, finished := modelCallOutcome(row, taskBound[index]); finished {
-			results = append(results, modelCallResult{key: key, succeeded: succeeded, at: row.CreatedAt.UTC()})
+			result := modelCallResult{key: key, succeeded: succeeded, at: row.CreatedAt.UTC()}
+			if !succeeded && row.Status == model.ApiCallStatusFailed {
+				failure := generation.Failure{Category: generation.FailureCategory(row.ErrorCode), ProviderMessage: row.AssistantParameterError}
+				result.failureCode = string(failure.ForAssistant().Category)
+			}
+			results = append(results, result)
 		}
 	}
 	return results

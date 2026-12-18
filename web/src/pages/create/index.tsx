@@ -10,12 +10,14 @@ import { hostStatusBanner, type AssistantNotice } from "@/components/assistant/a
 import { ASSISTANT_ATTACHMENT_LIMIT, ASSISTANT_ATTACHMENT_LIMIT_TEXT, assistantAttachmentFileAccept } from "@/lib/assistant-attachment-files";
 import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
 import { CreationFileDropZone } from "./creation-file-drop-zone";
-import { creationAttachmentLimit, creationUploadTypes } from "./creation-upload";
+import { creationAttachmentLimit, creationMediaId, creationUploadTypes, insertCreationMaterial, type CreationFrameTarget } from "./creation-upload";
+import { videoFramePair, type VideoFrameRole } from "@/lib/video-mode";
 import { AIMessageMarkdown } from "@/components/ai/ai-message-markdown";
 import { CollectionSearch } from "@/components/layout/collection-page";
 import { AppDrawer } from "@/components/ui/product/app-drawer";
 import { AppDialog } from "@/components/ui/product/app-modal";
 import { useAssistantSession } from "./use-assistant-session";
+import { useCreationView } from "./use-creation-view";
 import { creationConversationsApi, type CreationConversationRecord } from "@/services/api/creation-conversations";
 import { AgentChatNotAdmittedError, type AssistantGenerationPreferences, type AssistantTurn, type CreationQuestion, type CreationQuestionAnswer } from "@/services/api/agent-assistant";
 import { CreationQuestionCard } from "@/components/assistant/assistant-question-card";
@@ -40,10 +42,10 @@ import { creationChatApi, type CreationDraftDetail } from "@/services/api/creati
 import { followCreationRequest } from "@/services/api/creation-request-events";
 import { ApiError } from "@/services/api/request";
 import { CreationGenerationRecord, type CreationBatchProgress } from "./creation-generation-record";
-import { CreationModeTabs, CreationMediaControls, defaultCreationSettings } from "./creation-mode-controls";
+import { CreationModeTabs, CreationMediaControls, creationVideoControls, defaultCreationSettings } from "./creation-mode-controls";
 import { creationGenerationConfig, creationGenerationPreferences, creationParameterSummary } from "./creation-generation-config";
 import { modelChannelLabel } from "@/lib/model-picker-options";
-import { buildCreationGeneration, buildCreationGenerationTemplate, inheritedReferenceNote, preparedCreationGeneration, submitCreationGeneration } from "@/services/creation-generation";
+import { buildCreationGeneration, buildCreationGenerationTemplate, creationVideoIntent, inheritedReferenceNote, preparedCreationGeneration, submitCreationGeneration } from "@/services/creation-generation";
 import { creationConfirmationRejected } from "@/services/creation-confirmation";
 import { CreationQuestionGroup } from "@/components/assistant/assistant-question-group";
 import { CreationGenerationProposals } from "./creation-generation-proposal";
@@ -154,6 +156,7 @@ export default function CreatePage() {
     const [hasMoreDrafts, setHasMoreDrafts] = useState(false), [loadingDrafts, setLoadingDrafts] = useState(false);
     const draftBefore = useRef<string | undefined>(undefined);
     const [libraryOpen, setLibraryOpen] = useState(false);
+    const [libraryFrame, setLibraryFrame] = useState<CreationFrameTarget>();
     const transcript = useRef<AssistantTranscriptHandle>(null);
     const jumpToLatest = () => transcript.current?.jumpToLatest();
     const historyAnchor = useRef<{ turn: HTMLElement; top: number; conversationId: string; scope: ReturnType<typeof captureUserScope> } | null>(null);
@@ -449,9 +452,23 @@ export default function CreatePage() {
                 : !promptOptimizerProvider
                     ? "提示词优化暂不可用"
                     : "优化提示词";
-    const addFiles = (files: File[]) => {
+    const videoControls = creationVideoControls(config, modeSettings, input.attachments, inputDisabled, input.setCreation);
+    const frameTarget = (role?: VideoFrameRole): CreationFrameTarget | undefined => {
+        if (!role || !videoControls) return;
+        const images = input.attachments.filter(item => item.kind === "image").map(creationMediaId);
+        const pair = videoFramePair(videoControls.selection, images);
+        return { role, replaceId: pair[role], model: modeSettings.video.model };
+    };
+    const openLibrary = (role?: VideoFrameRole) => {
+        references.close();
+        libraryConversation.current = selectedId;
+        setLibraryFrame(frameTarget(role));
+        setLibraryOpen(true);
+    };
+    const addFiles = (files: File[], role?: VideoFrameRole) => {
         if (inputDisabled) return;
-        const notice = input.addFiles(files, uploadTypes, attachmentLimit);
+        const types = role ? uploadTypes.filter(type => type.kind === "image") : uploadTypes;
+        const notice = input.addFiles(files, types, attachmentLimit, frameTarget(role));
         if (notice) notify(notice);
         else clearFeedback();
     };
@@ -505,17 +522,33 @@ export default function CreatePage() {
         if (references.error) void references.load();
     }, [host, chat.error, chat.busy, chat.refresh]);
     useEffect(() => { wasUnavailable.current = false; }, [accountId]);
-    // 列表状态来自任务终态，任务结束不会推进会话行，所以按可见性轮询刷新：抽屉打开时，
-    // 或当前对话还有回复、生成在进行时。后者让用户眼前完成的结果立即被下面的已查看逻辑清掉，
-    // 不会在离开后留下绿点和侧栏角标。
+    // 已打开的对话也可能收到外部客户端的消息，按可见性同步列表状态。
     const selectedBusy = Boolean(scope) && (chat.busy || mediaSending || Boolean(pendingGeneration));
-    const listLive = historyOpen || selectedBusy || (Boolean(scope) && selected?.status === "running");
+    const listLive = historyOpen || selectedBusy || Boolean(scope);
+    const waitingForChoice = chat.turns.some(turn => turn.questions?.some(question => question.status === "waiting_user"));
+    useEffect(() => {
+        if (!scope || !waitingForChoice || chat.busy || chat.loading) return;
+        // 取消问题只更新宿主的问答状态，列表活动时间可能保持原值。
+        const timer = window.setInterval(() => {
+            if (document.visibilityState === "visible") void chat.refresh().catch(() => {});
+        }, 4000);
+        return () => window.clearInterval(timer);
+    }, [scope, waitingForChoice, chat.busy, chat.loading, chat.refresh]);
     useEffect(() => {
         if (!listLive) return;
         void refreshList();
         const timer = window.setInterval(() => { if (document.visibilityState === "visible") void refreshList(); }, 10_000);
         return () => window.clearInterval(timer);
     }, [listLive, accountId]);
+    // 外部客户端也能向当前会话发送消息，空闲页面需要跟进活动变化。
+    const observedActivity = useRef("");
+    useEffect(() => {
+        const key = `${selectedId}:${selected?.lastActiveAt || ""}:${selected?.status === "running"}`;
+        if (!scope || chat.busy || chat.loading || observedActivity.current === key) return;
+        const previous = observedActivity.current;
+        observedActivity.current = key;
+        if (previous.startsWith(`${selectedId}:`)) void chat.refresh().catch(report);
+    }, [scope, selectedId, selected?.lastActiveAt, selected?.status, chat.busy, chat.loading, chat.refresh]);
     // 回复结算或生成回执到手的那一刻再对一次账：会话可能刚转为生成中，需要据此继续轮询。
     const wasSelectedBusy = useRef(false);
     useEffect(() => {
@@ -538,6 +571,16 @@ export default function CreatePage() {
         }).catch(() => { if (userScopeMatches(expected)) viewedKey.current = ""; });
     }, [selectedId, records]);
     const select = async (id: string) => { if (starting.current) return; await input.flush(); pendingFirstSend.current = null; setEnteringId(""); setSearch({ conversation: id }); setHistoryOpen(false); setEdit(null); };
+    useCreationView(accountId, {
+        conversationId: selectedId, busy: selectedBusy, loading: chat.loading, mode,
+        open: async id => {
+            const expected = captureUserScope();
+            await refreshList();
+            if (!userScopeMatches(expected) || selectedRef.current !== selectedId || starting.current || edit || deleting || libraryOpen) throw new Error("页面正在编辑");
+            if (id !== selectedId) await select(id);
+            else if (!chat.busy) await chat.refresh();
+        },
+    });
     const create = async () => {
         if (starting.current) return;
         try { await input.flush(); pendingFirstSend.current = null; setEnteringId(""); setSearch({}); setHistoryOpen(false); setEdit(null); }
@@ -583,9 +626,18 @@ export default function CreatePage() {
         }
         setFeedback(null);
         clearFeedback();
+        let videoIntent: string | undefined;
         try {
             validateCreationChatMentions(carried?.text ?? input.text, carried?.attachments ?? input.attachments, carried?.skills ?? input.skills);
-        } catch (cause) { report(cause); return; }
+            if (mode === "video") {
+                const { options, model } = modeSettings.video;
+                videoIntent = creationVideoIntent(creationGenerationConfig(config, "video", options, model), carried?.attachments ?? input.attachments);
+            }
+        } catch (cause) {
+            if (carried) await input.restoreSubmission(carried.requestId).catch(report);
+            report(cause);
+            return;
+        }
         if (!scope) {
             if (selectedId) return;
             starting.current = true; setCreating(true);
@@ -617,6 +669,7 @@ export default function CreatePage() {
             const requestId = submission?.requestId ?? input.requestId(), skillMode = submission?.skillMode ?? input.skillMode;
             const kind = mode, state = modeSettings[kind];
             const live = creationGenerationConfig(structuredClone(config), kind, state.options, state.model);
+            if (kind === "video") live.videoIntent = videoIntent;
             const count = kind === "image" ? state.count : 1;
             const preferences = creationGenerationPreferences(requestId, live, count, kind, kind === "image" && modeSettings.image.sizeManuallySelected === true);
             await dispatchMediaGeneration({ requestId, conversationId: scope.id, text, attachments, skills, skillMode, kind,
@@ -1161,7 +1214,7 @@ export default function CreatePage() {
                             {confirmed ? null : <Button size="small" disabled={chat.busy || chat.loading || mediaSending || !input.ready || Boolean(input.pendingGeneration)} onClick={() => void confirmPreparation(turn).catch(report)}>仍然生成{label}</Button>}
                         </div>;
                     })() : null}
-                    {!turn.cancelled && !turn.error && turn.questions?.length ? <CreationQuestionGroup questions={turn.questions} turnId={turn.turnId} answers={turn.questions.map(question => question.answer || assistantRecordedAnswer(chat.turns, turn.turnId, question.id))} disabled={chat.busy || chat.loading || !input.ready} expired={question => question.status === "cancelled" || question.status === "superseded"} onAnswer={async (answer, clientRequestId) => {
+                    {!turn.cancelled && !turn.error && turn.questions?.length ? <CreationQuestionGroup collapseAnswers questions={turn.questions} turnId={turn.turnId} answers={turn.questions.map(question => question.answer || assistantRecordedAnswer(chat.turns, turn.turnId, question.id))} disabled={chat.busy || chat.loading || !input.ready} expired={question => question.status === "cancelled" || question.status === "superseded"} onAnswer={async (answer, clientRequestId) => {
                         await chat.send(answer.text, { questionAnswer: answer, clientRequestId });
                     }} onAnswerGroup={async (answers, message, clientRequestId) => {
                         await chat.send(message, { questionAnswers: answers, clientRequestId });
@@ -1202,8 +1255,8 @@ export default function CreatePage() {
                 placeholder={textMode ? creativeCopy.textPlaceholder : mode === "image" ? creativeCopy.imagePlaceholder : creativeCopy.videoPlaceholder}
                 placeholderSuggestions={placeholderSuggestions}
                 sendBusy={sendBusy} stopBusy={chat.stopping} stopDisabled={chat.connection === "sending"} stopLabel="停止回复" singleAction
-                modelContent={tools => textMode ? <div className="creation-media-toolbar">{tools}<AssistantModelPicker busy={sendBusy || chat.loading} popupClassName="creation-popup-surface" /></div> : <CreationMediaControls key={mode} config={config} settings={modeSettings} onChange={input.setCreation} onMissingConfig={settings} tools={tools} disabled={inputDisabled} prompt={input.text} onPrompt={input.setText} attachments={input.attachments} />}
-                includeAssetLibrary={false} combineMaterialSources materialLabel="参考" onOpenReferences={() => { references.close(); libraryConversation.current = selectedId; setLibraryOpen(true); }} referenceLabel="资产库" referenceSectionLabel="已添加素材"
+                modelContent={tools => textMode ? <div className="creation-media-toolbar">{tools}<AssistantModelPicker disabled={chat.loading} busy={sendBusy || chat.busy} popupClassName="creation-popup-surface" /></div> : <CreationMediaControls key={mode} config={config} settings={modeSettings} onChange={input.setCreation} onMissingConfig={settings} tools={tools} disabled={inputDisabled} prompt={input.text} onPrompt={input.setText} attachments={input.attachments} videoProps={videoControls} />}
+                includeAssetLibrary={false} combineMaterialSources materialLabel="参考" onOpenReferences={() => openLibrary()} referenceLabel="资产库" referenceSectionLabel="已添加素材"
                 referenceInputRef={references.referenceInputRef} mentionMenuLayout="composer" mentionMenuClassName="creation-popup-surface" mentionExcludeKinds={["skill"]} mentionQuickActions skillsLabel="打开技能库" skillsText="技能" skillsOpen={references.open} onOpenSkills={() => references.setOpen(true)}
                 slashReferences={references.slashReferences} onSelectSlashReference={references.selectSlashReference} onSlashMenuOpen={() => void references.load()} slashLoading={references.loading} slashLoadError={references.error}
                 mentionSearchPlaceholder="搜索本对话附件和生成作品" mentionEmptyText="本对话还没有可引用的附件或生成作品"
@@ -1217,7 +1270,8 @@ export default function CreatePage() {
                 </div> : null} onSend={() => void send()} onStop={() => { if (!mediaSubmitting.current) void chat.stop().catch(report); }} streaming={chat.busy && !mediaSending}
                 disabled={inputDisabled} sendDisabled={sendDisabled} inputBusy={input.uploads.length > 0 || inspiration.busy} references={references.references} onSelectReference={references.onSelectReference} selectedCount={0} selectionAttached={false} onDetachSelection={() => {}} hasAttachments={input.attachments.length > 0} onFiles={addFiles}
                 fileAccept={assistantAttachmentFileAccept(uploadTypes)} fileUploadDisabled={!uploadTypes.length}
-                inputContent={<CreationInputAttachments key={`${accountId}:${selectedId || "new"}`} input={input} disabled={inputDisabled} />} />
+                inputContent={<CreationInputAttachments key={`${accountId}:${selectedId || "new"}`} input={input} disabled={inputDisabled}
+                    video={videoControls} onFiles={addFiles} onLibrary={openLibrary} accept={assistantAttachmentFileAccept(uploadTypes)} />} />
         </div> : null}
         {!selectedId && showInspiration ? <CreationInspirationGallery key={accountId} connectionLost={hostDown} creation={modeSettings} disabled={uploadDisabled || inspiration.busy || mediaSending || chat.busy || input.uploads.length > 0 || Boolean(input.pendingGeneration)} hasDraft={Boolean(input.text.trim() || input.attachments.length || input.skills.length)} onUse={inspiration.apply} /> : null}
         <AppDrawer className="creation-chat-history-drawer" classNames={{ body: "creation-chat-history-scroll" }} open={historyOpen} focusable={{ trap: !deleting }} keyboard={!edit && !deleting} onClose={() => { setHistoryOpen(false); setArchiveError(""); if (edit?.location === "history") setEdit(null); }} title="历史对话" size={360}><div className="creation-chat-history">
@@ -1259,7 +1313,7 @@ export default function CreatePage() {
             {deleteError ? <p role="alert" className="creation-chat-error">{deleteError}</p> : null}
         </AppDialog>
         <CreationSkillLibrary open={references.open} onClose={references.close} onAfterClose={() => references.referenceInputRef.current?.focus()} />
-        <AssetPickerModal open={libraryOpen} onClose={() => setLibraryOpen(false)} onInsert={async (payloads, expected) => {
+        <AssetPickerModal open={libraryOpen} multiple={!libraryFrame} imagesOnly={!!libraryFrame} onClose={() => setLibraryOpen(false)} onInsert={async (payloads, expected) => {
             assertUserScope(expected);
             if (libraryConversation.current !== selectedRef.current) throw new Error("对话已切换，请重新选择素材");
             const next = payloads.map(payload => {
@@ -1269,8 +1323,17 @@ export default function CreatePage() {
                 if (!resourceId) throw new Error("素材文件尚未保存到工作区，请先从电脑导入");
                 return { resourceId, assetId: payload.assetId, kind: payload.kind === "text" ? "file" as const : payload.kind, name: payload.title, mimeType: payload.kind === "text" ? "text/plain" : payload.mimeType || `${payload.kind}/*`, bytes: payload.kind === "text" ? 0 : payload.bytes || 0, purpose: "analysis" as const };
             });
-            if (next.length + input.attachments.length + input.uploads.length > attachmentLimit) throw new Error(attachmentLimitText);
-            input.setAttachments(value => [...value, ...next.filter(item => !value.some(existing => existing.resourceId === item.resourceId))]);
+            if (libraryFrame && (next.length !== 1 || next[0].kind !== "image")) throw new Error("请选择一张图片");
+            let attachments = input.attachments;
+            let creation = input.creation;
+            for (const item of next) {
+                const inserted = insertCreationMaterial(attachments, creation, item, libraryFrame);
+                attachments = inserted.attachments;
+                creation = inserted.creation;
+            }
+            if (attachments.length + input.uploads.length > attachmentLimit) throw new Error(attachmentLimitText);
+            if (creation !== input.creation) input.setCreation(creation);
+            input.setAttachments(attachments);
         }} />
     </CreationFileDropZone>;
 }

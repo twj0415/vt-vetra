@@ -45,7 +45,7 @@ python scripts/publish-desktop-ssh.py activate --channel tauri --manifest $feed 
 
 维护者构建和验收 Windows x64 安装包时，需要 PowerShell 7、Rust MSVC、Go、Bun、UCRT64 GCC、NSIS 和钉选的 Node 运行时。安装器通过随包程序的 `--check-webview-runtime` 入口调用 WebView2 加载器，在写入程序与安装登记之前确认运行库可用。若机器缺少可加载的 WebView2，先安装 Microsoft Edge WebView2 Runtime，再重试 Vetra 安装；残留注册信息不会单独作为通过依据。
 
-Windows 构建和桌面开发启动按 [desktop-protocols.json](../plugin-packages/desktop-protocols.json) 生成 12 个协议包，并检查每个包声明的协议 ID。安装包和便携包使用同一份协议清单。渠道设置中，秘塔视频和 Agnes 图片显示「导入」，其余 10 个显示「内置」。这两个带「导入」标签的协议也随安装包提供。
+Windows 构建和桌面开发启动按 [desktop-protocols.json](../plugin-packages/desktop-protocols.json) 生成 14 个协议包，并检查每个包声明的协议 ID。安装包和便携包使用同一份协议清单。渠道设置中，秘塔视频、Agnes 图片、优云智算 ComfyUI 和 AutoDL 显示「导入」，其余 10 个显示「内置」。这四个带「导入」标签的协议也随安装包提供。
 
 打包脚本会预检 UCRT64 GCC，并用 DWARF 5 编译、链接一个测试程序。请通过 MSYS2 安装完整的 `mingw-w64-ucrt-x86_64-gcc` 和 `mingw-w64-ucrt-x86_64-binutils`。MSYS2 安装在自定义目录时设置 `MSYS2_ROOT`，使用独立编译器时将 `CC` 指向其完整的 `gcc.exe` 路径。若预检报告 `cc1.exe` 或 `as.exe` 无法启动，用同一套 MSYS2 软件包修复工具链及运行库后重试。
 

@@ -39,6 +39,7 @@ const (
 	CategoryConcurrency         FailureCategory = "concurrency"
 	CategoryProviderUnavailable FailureCategory = "provider_unavailable"
 	CategoryNetwork             FailureCategory = "network"
+	CategoryChannelAddress      FailureCategory = "channel_address"
 	CategoryRequestNotSent      FailureCategory = "request_not_sent"
 	CategoryTimeout             FailureCategory = "timeout"
 	CategorySubmissionUncertain FailureCategory = "submission_uncertain"
@@ -165,6 +166,21 @@ func (f Failure) displayCopy() (string, string) {
 		copyText = categoryCopies[CategoryUnknown]
 	}
 	return copyText.Reason, copyText.Action
+}
+
+// ForAssistant corrects the display of older model-access errors and keeps
+// specific provider advice when the parameter failure is genuine.
+func (f Failure) ForAssistant() Failure {
+	if f.Category != CategoryInvalidParams {
+		return f
+	}
+	if category, ok := categoryFromProviderMessage(f.ProviderMessage, true); ok && category == CategoryPermission {
+		f.Category = category
+		f.Reason, f.Action = categoryCopies[category].Reason, categoryCopies[category].Action
+	} else if f.Action == categoryCopies[CategoryInvalidParams].Action {
+		f.Action = "请检查助手模型、输入内容和工具支持情况"
+	}
+	return f
 }
 
 func (f Failure) debugIDLine() string {
@@ -324,6 +340,9 @@ func ClassifyError(err error) Failure {
 	if errors.Is(err, context.Canceled) {
 		return normalizeFailure(Failure{Category: CategoryCancelled})
 	}
+	if errors.Is(err, errComfyJobMissing) {
+		return normalizeFailure(Failure{Category: CategorySubmissionUncertain, ProviderCode: ComfyJobMissing, Reason: errComfyJobMissing.Error(), Action: "请核对原实例和输出目录，或重新获取结果"})
+	}
 	var notSent RequestNotSentError
 	if errors.As(err, &notSent) {
 		return normalizeFailure(Failure{Category: CategoryRequestNotSent})
@@ -337,6 +356,13 @@ func ClassifyError(err error) Failure {
 			return failure
 		}
 		failure := classifyHTTPErrorCause(preparation.Cause)
+		if failure.Category == CategoryChannelAddress {
+			failure.Reason += "，本次请求未发送到模型服务"
+			return failure
+		}
+		if preparation.ChannelConfig {
+			return failure
+		}
 		if failure.ProviderCode == "image_reference_upload_failed" {
 			failure.Category = CategoryProviderUnavailable
 			failure.Uncertain = false
@@ -509,7 +535,7 @@ func classifyText(raw string, keywords bool) Failure {
 	}
 	if copy, ok := outboundPolicyCopy(text); ok {
 		requestID, taskID := persistedReferenceIDs(text)
-		return normalizeFailure(Failure{Category: CategoryNetwork, Reason: copy.Reason, Action: copy.Action,
+		return normalizeFailure(Failure{Category: CategoryChannelAddress, Reason: copy.Reason, Action: copy.Action,
 			Structured: true, RequestID: requestID, TaskID: taskID, HTTPStatus: extractExplicitHTTPStatus(text)})
 	}
 	if matched := matchPersistedCategory(text); matched != CategoryUnknown {
@@ -1313,9 +1339,9 @@ func outboundPolicyCopy(message string) (categoryCopy, bool) {
 	case "不允许访问本机或内网地址", "不允许访问本机、内网或链路本地地址", "不允许访问保留地址或特殊用途地址":
 		return categoryCopy{
 			Reason: "模型服务地址被出站安全策略拦截",
-			Action: "请检查渠道的服务地址；如需连接可信的本地或内网服务，请联系管理员仅将该主机加入允许列表后重启服务",
+			Action: "请检查渠道服务地址、DNS 和代理设置。如需连接可信的本地或内网服务，请联系管理员仅将该主机加入允许列表后重启服务",
 		}, true
-	case "外部服务域名解析失败":
+	case "外部服务域名解析失败", "外部服务域名没有可用地址":
 		return categoryCopy{
 			Reason: "模型服务域名解析失败",
 			Action: "请检查渠道服务地址中的域名是否正确，并确认运行 Vetra 的设备能够正常联网和解析该域名",

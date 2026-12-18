@@ -63,6 +63,7 @@ export type ModelCallHealth = {
     sampleCount24h: number;
     successCount24h: number;
     lastCalledAt?: string;
+    lastFailureCode?: string;
 };
 
 export type ModelCallHealthReport = { models: ModelCallHealth[]; channels: ModelCallHealth[]; computedAt: string };

@@ -68,9 +68,10 @@ curl.exe -fsS http://127.0.0.1:8082/inference -F "file=@sample.wav" -F "response
 | `VETRA_CLIENT_ID` / `VETRA_CLIENT_TOKEN` | 已登记客户端凭据：能力模式由服务端登记决定，不能自我提升 |
 | `VETRA_DESKTOP_TOKEN` | 仅供桌面管理操作（如登记客户端）通过入口守卫；不要交给外部 Agent |
 
-两条边界：
+已登记的外部客户端使用自身凭据访问同一桌面工作区的 `/api/ops` 和 `/api/business/tools` 名录中的业务接口。登记模式决定写权限。只有可信桌面界面可登记客户端并签发 UI 会话。
 
-- 已登记的外部客户端只需自身凭据，即可访问同一个桌面工作区的 `/api/ops` 和 `/api/ops/:op`。它不能访问其他桌面 API、登记客户端或签发 UI 写会话。不要向外部 Agent 分发 owner 或桌面壳凭据。
+创作 Agent 文本验收可以从 `creation.create` 或 `creation.list` 取得 `conversationId`，使用 `creation.send` 发送，在 `creation.history` 查看回复和等待回答的问题。每条新消息使用独立的 `clientRequestId`。会话已经在生成时，可以用 `creation.supplement` 补充或 `creation.stop` 停止当前轮次。桌面开发版可在打开创作页后用 `creation.open` 切换到测试对话，再用 `creation.ui` 获取当前模式、控件坐标和滚动位置。`screenshot: true` 会附一张遮蔽草稿、思考详情及媒体的页面预览。预览通过页面重绘生成，布局验收以控件坐标和滚动数据为准。
+
 - 内置 UI 通过 Tauri 私有桥获得独立的短期引导凭据，再签发 UI 会话；单独出示桌面启动令牌不能取得助手写会话。
 - 客户端登记（`vetra client register`）按合同需要 owner 凭据；桌面形态下同时需要桌面启动令牌。令牌值只在本机进程环境与本机 0600 文件里流转，不写入日志、不写进文档示例。
 

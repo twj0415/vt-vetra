@@ -15,6 +15,8 @@ import (
 	"infinite-canvas/backend/internal/generation"
 )
 
+const maxNodesPerBatch = 32
+
 // RegisterDefaultOps 注册全部对外操作（手工 UI、CLI、MCP 与内置助手共用）。
 // 付费生成只经 canvas.generation.propose 提议、由界面确认后执行；
 // 未经参数与费用风险验收的能力明确不注册，而不是提供 stub 伪成功。
@@ -53,11 +55,14 @@ func RegisterDefaultOps(r *Registry) {
 		Params: json.RawMessage(fmt.Sprintf(`{"type":"object","properties":{
 			"canvasId":{"type":"string"},"expectedRevision":{"type":"integer"},"writeBaselines":{"type":"object","additionalProperties":{"type":"string"}},
 			"anchorNodeIds":{"type":"array","items":{"type":"string"},"maxItems":64,"description":"本批关联的已有节点或组 ID，程序在附近自动排布。"},
-			"nodes":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"object","properties":{
+			"layout":{"type":"string","enum":["row","column"]},"edit":%s,
+			"nodes":{"type":"array","minItems":1,"maxItems":%d,"items":{"type":"object","properties":{
+				"sourceNodeId":{"type":"string","minLength":1,"description":"复制已有节点的可编辑原文，省略 prompt。"},
+				"referenceNodeIds":{"type":"array","items":{"type":"string","minLength":1},"maxItems":64,"uniqueItems":true,"description":"从这些已有节点连接到新节点。整批最多 64 条。"},
 				"title":{"type":"string"},"type":{"type":"string","enum":%s,"description":"剧本、小说、策划案和分镜描述使用 markdown，纯文本用 text。"},
 				"prompt":{"type":"string"},"size":{"type":"string","maxLength":32,"description":"图片或视频的目标宽高比，如 9:16。未指定则省略。"},
 				"position":{"type":"object","description":"仅当用户指定左上角的绝对画布坐标时填写。默认就近自动排布。","properties":{"x":{"type":"number"},"y":{"type":"number"}},"required":["x","y"],"additionalProperties":false}
-			},"required":["title","type"]}}},"required":["canvasId","nodes","expectedRevision"]}`, creatableTypes)),
+		},"required":["title","type"]}}},"required":["canvasId","nodes","expectedRevision"]}`, textEditSchema, maxNodesPerBatch, creatableTypes)),
 		Handler: opCanvasNodesCreate})
 	r.Register(Op{ReplaySafe: true, AssistantCanvas: true, ID: "canvas.edge.create", Summary: "连接两个节点（重复连接幂等返回）", Scope: ScopeCanvas,
 		Params:  json.RawMessage(`{"type":"object","properties":{"canvasId":{"type":"string"},"fromNodeId":{"type":"string"},"toNodeId":{"type":"string"},"expectedRevision":{"type":"integer"},"writeBaselines":{"type":"object","additionalProperties":{"type":"string"}}},"required":["canvasId","fromNodeId","toNodeId","expectedRevision"]}`),
@@ -77,7 +82,7 @@ func RegisterDefaultOps(r *Registry) {
 		Handler: opCanvasDocumentCommit})
 	// 付费生成只提议不执行：这里校验目标并给出用户要确认的模型，真正的生成由界面在用户确认后发起。
 	r.Register(Op{AssistantProposal: true, AssistantCanvas: true, ID: "canvas.generation.propose", Summary: "提议对选中节点做付费图片/视频生成（只登记提议，不生成、不扣费）", ReadOnly: true, Scope: ScopeCanvas,
-		Params:  json.RawMessage(`{"type":"object","properties":{"canvasId":{"type":"string"},"nodeIds":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":8},"kind":{"type":"string","enum":["image","video"]},"note":{"type":"string"}},"required":["canvasId","nodeIds","kind"]}`),
+		Params:  json.RawMessage(fmt.Sprintf(`{"type":"object","properties":{"canvasId":{"type":"string"},"nodeIds":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":%d},"kind":{"type":"string","enum":["image","video"]},"note":{"type":"string"}},"required":["canvasId","nodeIds","kind"]}`, maxNodesPerBatch)),
 		Handler: opCanvasGenerationPropose})
 	r.Register(Op{ReplaySafe: true, AssistantCanvas: true, ID: "canvas.task.bind", Summary: "把已交付的任务产物绑定到原画布节点（校验归属与就绪资源，带 revision CAS，幂等回执）", Scope: ScopeCanvas,
 		Params:  json.RawMessage(`{"type":"object","properties":{"canvasId":{"type":"string"},"taskId":{"type":"string"},"nodeId":{"type":"string"},"outputIndex":{"type":"integer"}},"required":["canvasId","taskId","nodeId"]}`),
@@ -103,8 +108,8 @@ func opCanvasGenerationPropose(ctx *Context, params json.RawMessage) (any, error
 	if args.Kind != "image" && args.Kind != "video" {
 		return nil, InvalidArg("invalid_kind", "kind 只能是 image 或 video")
 	}
-	if len(args.NodeIDs) == 0 || len(args.NodeIDs) > 8 {
-		return nil, InvalidArg("invalid_batch", "nodeIds 必须是 1..8 项的数组")
+	if len(args.NodeIDs) == 0 || len(args.NodeIDs) > maxNodesPerBatch {
+		return nil, InvalidArg("invalid_batch", fmt.Sprintf("每次可提议 1 到 %d 个节点，超出请分批提交", maxNodesPerBatch))
 	}
 	raw, err := ctx.Domain.UserCanvasProject(ctx.UserID, args.CanvasID)
 	if err != nil {
@@ -472,15 +477,19 @@ func opCanvasNodeUpdate(ctx *Context, params json.RawMessage) (any, error) {
 func opCanvasNodesCreate(ctx *Context, params json.RawMessage) (any, error) {
 	var args struct {
 		AnchorNodeIDs    []string          `json:"anchorNodeIds"`
+		Layout           string            `json:"layout"`
+		Edit             *canvasTextEdit   `json:"edit"`
 		CanvasID         string            `json:"canvasId"`
 		ExpectedRevision int64             `json:"expectedRevision"`
 		WriteBaselines   map[string]string `json:"writeBaselines"`
 		Nodes            []struct {
-			Title    string `json:"title"`
-			Type     string `json:"type"`
-			Prompt   string `json:"prompt"`
-			Size     string `json:"size"`
-			Position *struct {
+			Title            string   `json:"title"`
+			Type             string   `json:"type"`
+			Prompt           *string  `json:"prompt"`
+			SourceNodeID     *string  `json:"sourceNodeId"`
+			ReferenceNodeIDs []string `json:"referenceNodeIds"`
+			Size             string   `json:"size"`
+			Position         *struct {
 				X *float64 `json:"x"`
 				Y *float64 `json:"y"`
 			} `json:"position"`
@@ -492,12 +501,17 @@ func opCanvasNodesCreate(ctx *Context, params json.RawMessage) (any, error) {
 	if strings.TrimSpace(args.CanvasID) == "" {
 		return nil, InvalidArg("invalid_params", "canvasId 必填")
 	}
-	if len(args.Nodes) == 0 || len(args.Nodes) > 8 {
-		return nil, InvalidArg("invalid_batch", "nodes 必须是 1..8 项的数组")
+	if len(args.Nodes) == 0 || len(args.Nodes) > maxNodesPerBatch {
+		return nil, InvalidArg("invalid_batch", fmt.Sprintf("每次可创建 1 到 %d 个节点，超出请分批提交", maxNodesPerBatch))
 	}
 	if len(args.AnchorNodeIDs) > 64 {
 		return nil, InvalidArg("invalid_batch", "最多指定 64 个关联节点")
 	}
+	if args.Layout != "" && args.Layout != "row" && args.Layout != "column" {
+		return nil, InvalidArg("invalid_mode", "请选择横排或竖排")
+	}
+	var dependencies []string
+	refCount := 0
 	drafts := make([]canvas.NodeDraft, 0, len(args.Nodes))
 	allowedTypes := canvas.CreatableAgentNodeTypes()
 	autoPlace := true
@@ -505,7 +519,25 @@ func opCanvasNodesCreate(ctx *Context, params json.RawMessage) (any, error) {
 		if ctx.Caller.assistantSchema() && !slices.Contains(allowedTypes, strings.ToLower(strings.TrimSpace(node.Type))) {
 			return nil, newError(CodeInvalidArgument, "unsupported_node_type", "剧本和文档请使用 markdown。支持类型 "+strings.Join(allowedTypes, "、"), map[string]any{"allowedTypes": allowedTypes})
 		}
-		draft := canvas.NodeDraft{Title: node.Title, Type: node.Type, Prompt: node.Prompt, Size: strings.TrimSpace(node.Size)}
+		draft := canvas.NodeDraft{Title: node.Title, Type: node.Type, Size: strings.TrimSpace(node.Size), ReferenceNodeIDs: node.ReferenceNodeIDs}
+		if node.Prompt != nil {
+			draft.Prompt = *node.Prompt
+		}
+		if node.SourceNodeID != nil {
+			if strings.TrimSpace(*node.SourceNodeID) == "" || node.Prompt != nil {
+				return nil, InvalidArg("invalid_text_edit", "复制时请提供来源并省略 prompt")
+			}
+			dependencies = append(dependencies, "node.patch:"+*node.SourceNodeID+":content")
+		} else if args.Edit != nil {
+			return nil, InvalidArg("invalid_text_edit", "批量修改原稿时每个新节点都需要 sourceNodeId")
+		}
+		for i, id := range node.ReferenceNodeIDs {
+			refCount++
+			if refCount > 64 || strings.TrimSpace(id) == "" || slices.Contains(node.ReferenceNodeIDs[:i], id) {
+				return nil, InvalidArg("invalid_batch", "参考节点不能为空或重复，每批最多连接 64 条")
+			}
+			dependencies = append(dependencies, "node.identity:"+id)
+		}
 		if draft.Size != "" {
 			if len(draft.Size) > 32 || (draft.Type != "image" && draft.Type != "video") {
 				return nil, InvalidArg("invalid_parameter", "仅图片和视频可指定宽高比")
@@ -524,14 +556,39 @@ func opCanvasNodesCreate(ctx *Context, params json.RawMessage) (any, error) {
 		drafts = append(drafts, draft)
 	}
 	writeRevision := args.ExpectedRevision
-	if ctx.Caller.assistantSchema() && autoPlace && writeRevision > 0 {
+	if args.Layout != "" && !autoPlace {
+		return nil, InvalidArg("invalid_position", "自动排列时请省略绝对坐标")
+	}
+	if len(dependencies) > 0 || ctx.Caller.assistantSchema() && autoPlace && writeRevision > 0 {
 		current, err := readCanvasWriteDocument(ctx, args.CanvasID)
 		if err != nil {
 			return nil, err
 		}
 		currentRevision := canvasRevision(current)
-		if currentRevision < writeRevision {
+		if currentRevision < writeRevision || writeRevision < 1 || ((!autoPlace || !ctx.Caller.assistantSchema()) && currentRevision != writeRevision) {
 			return nil, Conflict("revision_conflict", "画布版本已变化，请重新读取", map[string]any{"currentRevision": currentRevision})
+		}
+		if len(dependencies) > 0 && currentRevision != writeRevision && len(args.WriteBaselines) == 0 {
+			return nil, Conflict("revision_conflict", "画布版本已变化，请重新读取", map[string]any{"currentRevision": currentRevision})
+		}
+		if len(dependencies) > 0 && len(args.WriteBaselines) > 0 {
+			if err := verifyCanvasWriteBaselines(args.WriteBaselines, canvasWriteBaselines(current), dependencies, nil); err != nil {
+				return nil, err
+			}
+		}
+		for i, node := range args.Nodes {
+			if node.SourceNodeID == nil {
+				continue
+			}
+			text, err := editedNodeText(findDocNode(current, *node.SourceNodeID), args.Edit, true)
+			if err != nil {
+				return nil, err
+			}
+			descriptor, _ := capability.BuiltinRegistry().Resolve(node.Type)
+			if descriptor.PatchFields["content"].MaxRunes == 0 || len([]rune(text)) > descriptor.PatchFields["content"].MaxRunes {
+				return nil, InvalidArg("invalid_text_edit", "该节点无法容纳复制的正文")
+			}
+			drafts[i].Prompt = text
 		}
 		if currentRevision > writeRevision {
 			// Auto-placement only appends new nodes. Recompute positions against the
@@ -539,27 +596,30 @@ func opCanvasNodesCreate(ctx *Context, params json.RawMessage) (any, error) {
 			// coordinates continue to use the strict revision check above.
 			writeRevision = currentRevision
 		}
-		used := map[string]bool{}
-		for _, raw := range canvasNodes(current) {
-			node, _ := raw.(map[string]any)
-			title, _ := node["title"].(string)
-			used[strings.TrimSpace(title)] = true
-		}
-		for i := range drafts {
-			title := strings.TrimSpace(drafts[i].Title)
-			if title == "" {
-				continue
+		if ctx.Caller.assistantSchema() && autoPlace {
+			used := map[string]bool{}
+			for _, raw := range canvasNodes(current) {
+				node, _ := raw.(map[string]any)
+				title, _ := node["title"].(string)
+				used[strings.TrimSpace(title)] = true
 			}
-			candidate := title
-			for n := 2; used[candidate]; n++ {
-				candidate = fmt.Sprintf("%s (%d)", title, n)
+			for i := range drafts {
+				title := strings.TrimSpace(drafts[i].Title)
+				if title == "" {
+					continue
+				}
+				candidate := title
+				for n := 2; used[candidate]; n++ {
+					candidate = fmt.Sprintf("%s (%d)", title, n)
+				}
+				if candidate != title {
+					drafts[i].Title = candidate
+				}
+				used[candidate] = true
 			}
-			if candidate != title {
-				drafts[i].Title = candidate
-			}
-			used[candidate] = true
 		}
 	}
+	ctx.Placement.Layout = args.Layout
 	ctx.Placement.Anchors = args.AnchorNodeIDs
 	_, createdNodes, err := ctx.Domain.CreateUserCanvasNodes(ctx.UserID, args.CanvasID, drafts, writeRevision, ctx.Placement)
 	if err != nil {
@@ -580,6 +640,13 @@ func opCanvasNodesCreate(ctx *Context, params json.RawMessage) (any, error) {
 			created = append(created, item)
 		}
 		result := map[string]any{"canvasId": args.CanvasID, "created": created}
+		if refCount > 0 {
+			var edges []string
+			for _, node := range createdNodes {
+				edges = append(edges, node.CreatedEdgeIDs...)
+			}
+			result["createdEdgeIds"] = edges
+		}
 		if writeRevision != args.ExpectedRevision {
 			result["previousRevision"] = writeRevision
 		}

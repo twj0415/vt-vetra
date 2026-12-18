@@ -57,7 +57,10 @@ func TestTimelineRejectsNewSubtitleWithSameSources(t *testing.T) {
 }
 
 func TestTimelineUpdatePreservesOtherFieldsAndRejectsUnauthorizedSources(t *testing.T) {
-	initial := json.RawMessage(`{"id":"canvas","revision":4,"title":"unchanged","nodes":[{"id":"node","type":"video","metadata":{"resourceId":"media","assetId":"asset","custom":"keep"}}],"connections":[],"viewport":{"x":13},"plugin":{"arbitrary":"preserved"}}`)
+	initial := json.RawMessage(`{"id":"canvas","revision":4,"title":"unchanged","nodes":[
+		{"id":"node","type":"video","metadata":{"resourceId":"media","assetId":"asset","custom":"keep","videoPreview":{"storageKey":"resource:preview"},"mediaVersions":[{"media":{"assetId":"old-asset","storageKey":"resource:old"}}]}},
+		{"id":"other","type":"video","metadata":{"assetId":"other-asset","storageKey":"resource:other","references":[{"resourceId":"media"}]}}
+	],"connections":[],"viewport":{"x":13},"plugin":{"arbitrary":"preserved"}}`)
 	d := &timelineDomain{doc: initial}
 	ctx := &Context{UserID: "owner", Domain: d}
 	args := map[string]any{"canvasId": "canvas", "expectedRevision": 4, "timeline": map[string]any{"version": 2, "durationMs": 2000, "tracks": []any{map[string]any{"id": "v", "kind": "video", "muted": true}}, "clips": []any{map[string]any{"id": "clip", "kind": "video", "nodeId": "node", "trackId": "v", "startMs": 0, "durationMs": 2000, "sourceStartMs": 1000, "volume": 0}}}}

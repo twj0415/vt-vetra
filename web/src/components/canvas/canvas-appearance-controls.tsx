@@ -1,7 +1,8 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Button, ColorPicker, Input, Segmented, Slider } from "antd";
+import { Tooltip } from "@/components/ui/base/tooltip";
 import { Switch } from "@/components/ui/base/switch";
-import { CircleDot, Grid2x2, Link2, Moon, Sun, Paintbrush, RotateCcw, Save, Square } from "lucide-react";
+import { CircleDot, CircleHelp, Grid2x2, Moon, Sun, Paintbrush, RotateCcw, Save, Square } from "lucide-react";
 
 import {
     canvasAppearanceForTheme,
@@ -27,6 +28,9 @@ export function CanvasAppearanceControls({
     onSnapToGridChange,
     showConnections,
     onShowConnectionsChange,
+    isMiniMapOpen,
+    onMiniMapChange,
+    readOnly,
 }: {
     appearance: CanvasAppearance;
     backgroundMode: CanvasBackgroundMode;
@@ -39,6 +43,9 @@ export function CanvasAppearanceControls({
     onSnapToGridChange: (enabled: boolean) => void;
     showConnections: boolean;
     onShowConnectionsChange: (visible: boolean) => void;
+    isMiniMapOpen: boolean;
+    onMiniMapChange?: (open: boolean) => void;
+    readOnly: boolean;
 }) {
     const [draft, setDraft] = useState(appearance);
 
@@ -76,7 +83,8 @@ export function CanvasAppearanceControls({
 
     return (
         <>
-            <div className="mt-3 text-[var(--fs-micro)] font-semibold uppercase opacity-45">主题模式</div>
+            {!readOnly && <>
+            <div className="mt-3 text-[var(--fs-tiny)] font-medium opacity-70">外观</div>
             <div className="mt-1 grid grid-cols-3 gap-1 rounded-[var(--dock-item-radius-labeled)] border p-1" style={{ background: theme.spatial.surface, borderColor: theme.toolbar.border }}>
                 <ThemeButton active={draft.mode === "light"} label="浅色" theme={theme} onClick={() => selectFixedTheme("light")}><Sun className="size-3.5" /></ThemeButton>
                 <ThemeButton active={draft.mode === "dark"} label="深色" theme={theme} onClick={() => selectFixedTheme("dark")}><Moon className="size-3.5" /></ThemeButton>
@@ -103,26 +111,50 @@ export function CanvasAppearanceControls({
                 </div>
             ) : null}
 
-            <div className="mt-3 text-[var(--fs-micro)] font-semibold uppercase opacity-45">空间网格</div>
+            <div className="mt-3 text-[var(--fs-tiny)] font-medium opacity-70">背景网格</div>
             <Segmented
                 className="mt-1 w-full !rounded-[var(--dock-item-radius-labeled)] !p-0.5 [&_.ant-segmented-group]:!flex [&_.ant-segmented-item]:!min-h-7 [&_.ant-segmented-item]:!flex-1 [&_.ant-segmented-item-label]:!min-h-7 [&_.ant-segmented-item-label]:!text-[var(--fs-tiny)] [&_.ant-segmented-item-label]:!leading-7"
                 value={backgroundMode}
                 onChange={(value) => onBackgroundModeChange(value as CanvasBackgroundMode)}
                 options={[
-                    { value: "dots", label: <span className="inline-flex items-center gap-1.5"><CircleDot className="size-3.5" />点</span> },
-                    { value: "lines", label: <span className="inline-flex items-center gap-1.5"><Grid2x2 className="size-3.5" />线</span> },
-                    { value: "blank", label: <span className="inline-flex items-center gap-1.5"><Square className="size-3.5" />空白</span> },
+                    { value: "dots", label: <span className="inline-flex items-center gap-1.5"><CircleDot className="size-3.5" />点阵</span> },
+                    { value: "lines", label: <span className="inline-flex items-center gap-1.5"><Grid2x2 className="size-3.5" />网格</span> },
+                    { value: "blank", label: <span className="inline-flex items-center gap-1.5"><Square className="size-3.5" />无</span> },
                 ]}
             />
-            <div className="mt-2 flex items-center justify-between rounded-[var(--dock-item-radius-labeled)] border px-2.5 py-2 text-[var(--fs-tiny)]" style={{ background: theme.spatial.surface, borderColor: theme.toolbar.border }}>
-                <span className="font-medium">网格吸附 <span className="ml-1 opacity-45">16px</span></span>
-                <Switch size="sm" checked={snapToGrid} onChange={onSnapToGridChange} aria-label="网格吸附" />
-            </div>
-            <div className="mt-2 flex items-center justify-between rounded-[var(--dock-item-radius-labeled)] border px-2.5 py-2 text-[var(--fs-tiny)]" style={{ background: theme.spatial.surface, borderColor: theme.toolbar.border }}>
-                <span className="inline-flex items-center gap-1.5 font-medium"><Link2 className="size-3.5 opacity-65" />显示连线</span>
-                <Switch size="sm" checked={showConnections} onChange={onShowConnectionsChange} aria-label="显示连线" />
-            </div>
+            </>}
+            <section className="mt-4 space-y-2.5 border-t pt-3 text-[var(--fs-tiny)]" style={{ borderColor: theme.toolbar.border }}>
+                <h3 className="font-medium opacity-70">显示</h3>
+                <div className="flex items-center justify-between gap-2">
+                    <SettingLabel label="显示节点连线" hint="关闭后，仅显示悬停或选中节点的相关连线。" />
+                    <Switch size="sm" checked={showConnections} onChange={onShowConnectionsChange} aria-label="显示节点连线" />
+                </div>
+                {onMiniMapChange && <div className="flex items-center justify-between">
+                    显示小地图
+                    <Switch size="sm" checked={isMiniMapOpen} onChange={onMiniMapChange} aria-label="显示小地图" />
+                </div>}
+            </section>
+            {!readOnly && <section className="mt-4 border-t pt-3 text-[var(--fs-tiny)]" style={{ borderColor: theme.toolbar.border }}>
+                <h3 className="mb-2.5 font-medium opacity-70">操作</h3>
+                <div className="flex items-center justify-between gap-2">
+                    <SettingLabel label="对齐到网格" hint="拖动节点松手时，按 16 px 间距对齐。" />
+                    <Switch size="sm" checked={snapToGrid} onChange={onSnapToGridChange} aria-label="对齐到网格" />
+                </div>
+            </section>}
         </>
+    );
+}
+
+function SettingLabel({ label, hint }: { label: string; hint: string }) {
+    return (
+        <span className="inline-flex items-center gap-1">
+            {label}
+            <Tooltip title={hint} className="z-[var(--z-tooltip)]">
+                <button type="button" className="grid size-6 place-items-center rounded-full opacity-60 hover:bg-foreground/5 hover:opacity-100 focus-visible:outline-2" aria-label={`${label}说明`}>
+                    <CircleHelp className="size-3.5" aria-hidden />
+                </button>
+            </Tooltip>
+        </span>
     );
 }
 

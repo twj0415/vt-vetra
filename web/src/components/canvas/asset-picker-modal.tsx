@@ -34,13 +34,14 @@ export type InsertAssetPayload =
 type Props = {
     open: boolean;
     multiple?: boolean;
+    imagesOnly?: boolean;
     onInsert: (payloads: InsertAssetPayload[], expectedScope: CapturedUserScope) => Promise<void> | void;
     onClose: () => void;
 };
 
 const categoryLabels: Record<string, string> = { all: "全部素材", ...ASSET_CATEGORY_LABELS };
 
-export function AssetPickerModal({ open, multiple = true, onInsert, onClose }: Props) {
+export function AssetPickerModal({ open, multiple = true, imagesOnly, onInsert, onClose }: Props) {
     const assets = useAssetStore((state) => state.assets);
     const externalAssetSources = useExternalAssetSources(open);
     const insertableAssets = useMemo(() => assets.filter((asset): asset is InsertableAsset => asset.kind === "text" || asset.kind === "image" || asset.kind === "video" || asset.kind === "audio"), [assets]);
@@ -66,7 +67,7 @@ export function AssetPickerModal({ open, multiple = true, onInsert, onClose }: P
             title="资产库"
             remoteLibrary
             open={open}
-            mediaKinds={["image", "video", "audio", "text"]}
+            mediaKinds={imagesOnly ? ["image"] : ["image", "video", "audio", "text"]}
             items={items}
             categoryLabels={{ ...categoryLabels, ...externalAssetSources.categoryLabels }}
             folders={externalAssetSources.folders}

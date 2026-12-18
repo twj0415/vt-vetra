@@ -96,6 +96,19 @@ test('video roles retain modality and ambiguous targets fail closed', () => {
   expect(parseGenerationContext(JSON.stringify({ status: 'needs_clarification', question: ' Which image? ' }), [], 'image')).toEqual({ status: 'needs_clarification', question: 'Which image?' });
 });
 
+test('video mode pins current media order and frame roles even when preparation reorders them', () => {
+  const attachments = [image('a', { assetId: 'asset-a' }), image('b')];
+  const input = { attachments, videoIntent: JSON.stringify({ videoMode: 'image_to_video', videoStartFrameNodeId: 'b', videoEndFrameNodeId: 'asset-a' }) };
+  const ready = refs => parseGenerationContext(JSON.stringify({ status: 'ready', operation: 'reference', prompt: 'Animate', references: refs }), attachments, 'video', input);
+  const refs = [{ resourceId: 'b', role: 'identity' }, { resourceId: 'a', role: 'first-frame' }];
+  expect(ready(refs).references.map(ref => [ref.resourceId, ref.role])).toEqual([['a', 'last-frame'], ['b', 'first-frame']]);
+  input.videoIntent = JSON.stringify({ videoMode: 'reference_to_video' });
+  expect(ready(refs).references.map(ref => ref.role)).toEqual(['composition', 'identity']);
+  expect(() => ready(refs.slice(1))).toThrow('generation_context_video_selection');
+  input.videoIntent = JSON.stringify({ videoMode: 'text_to_video' });
+  expect(() => ready(refs)).toThrow('generation_context_video_selection');
+});
+
 test('operation requires a real editing target and separates fresh creation from reference creation', () => {
   const ready = (operation, references) => JSON.stringify({ status: 'ready', operation, prompt: 'Create', references });
   const candidates = [image('logo')];

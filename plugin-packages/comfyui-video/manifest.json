@@ -1,0 +1,171 @@
+{
+  "apiVersion": "vetra.plugin/v2",
+  "id": "comfyui-video",
+  "name": "优云智算 ComfyUI",
+  "author": "Vetra",
+  "version": "1.0.2",
+  "description": "自建算力 · MiniMax H3 INT8 文生视频、全能参考和首尾帧",
+  "documentation": "# 优云智算 ComfyUI\n\n添加渠道时选择「第三方模型服务」，填写 ComfyUI 根地址并保留代理前缀。在「模型管理」手动添加视频模型 `minimax-h3-int8`，将请求协议设为「优云智算 ComfyUI」后保存。使用带 Bearer 鉴权的 HTTPS 代理时，在渠道中填写 API Key。通过 SSH 隧道连接时，可留空密钥，并在本机后端用 `CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS` 精确放行隧道主机。\n\n内置工作流适配 Time-AI H3 v11.0 的 INT8 权重。建议先选 16:9、480p、5 秒和 20 步。创作和画布都可选择文生视频、全能参考、首尾帧。生成会使用实例的 GPU 时间，上传素材和成品会保留在实例的输入和输出目录。\n\n---\n\n# 工作流与响应\n\n宿主从 `/object_info` 核对节点及权重，通过 `/upload/image` 分别上传图片、视频和音频。首尾帧和纯文本使用 FL2VA，全能参考使用 Ref2VA。参考图最多 9 张，参考视频和独立音频各最多 3 段，每类累计最长 15 秒，合计最多 12 个文件。参考视频按 24 fps 读取，模型按生成帧数截取。视频原声先于独立音频编号。提示词可使用 `@图片1`、`@视频1`、`@音频1`。\n\n`POST /prompt` 的响应包含 `prompt_id`。宿主根据该标识查询 `/history/{prompt_id}`，完成后从同一服务的 `/view` 下载 MP4。断线恢复按已有任务标识查询。工作流按 24 fps 向上对齐至 17n+5 帧，5 秒输出约 5.17 秒。\n\n`GET /queue` 按 `prompt_id` 区分排队和执行。前方任务数包含执行中的任务，待执行项按优先级及任务编号排序。执行期间通过同源 `/ws` 接收当前任务的采样步数、解码和合成阶段。百分比仅表示采样进度。代理需支持 WebSocket 升级，连接中断后宿主会重连并继续查询历史。\n\n取消时先用 `GET /api/jobs/{prompt_id}` 核对任务，再对仍在排队或执行的任务调用 `POST /api/jobs/{prompt_id}/cancel`，随后复查。排队任务移除后可能查不到历史，须同时取得明确的取消回执。服务缺少单任务取消接口或结果无法核实时显示「取消待确认」。\n\n<!-- VETRA_PLUGIN_MANIFEST_START -->\n## Manifest 完整接口定义\n\n以下 JSON 与插件包内实际 `manifest.json` 逐字段一致，覆盖插件身份、权限、配置、鉴权、参数、校验、创建、Agent、查询、取消、结果下载、响应和 Agent 响应映射。`documentation` 字段的值就是当前完整文档；为避免文档在自身内部无限递归，JSON 中仅用等义占位文本表示正文。\n\n```json\n{\n  \"apiVersion\": \"vetra.plugin/v2\",\n  \"id\": \"comfyui-video\",\n  \"name\": \"优云智算 ComfyUI\",\n  \"author\": \"Vetra\",\n  \"version\": \"1.0.2\",\n  \"description\": \"自建算力 · MiniMax H3 INT8 文生视频、全能参考和首尾帧\",\n  \"documentation\": \"<当前插件的完整 documentation，由 README.md 与 docs/interface.md 拼接而成；为避免 JSON 递归，此处不重复展开正文。>\",\n  \"permissions\": [\n    \"generation.run\",\n    \"media.read\"\n  ],\n  \"configuration\": {\n    \"fields\": [\n      {\n        \"name\": \"apiKey\",\n        \"type\": \"secret\",\n        \"label\": \"API Key（可选）\",\n        \"required\": false\n      }\n    ]\n  },\n  \"contributes\": {\n    \"providers\": [\n      {\n        \"id\": \"comfyui-video\",\n        \"label\": \"优云智算 ComfyUI\",\n        \"capabilities\": [\n          \"video\"\n        ],\n        \"scopes\": [\n          \"user.custom-channel\",\n          \"creation\",\n          \"canvas\"\n        ],\n        \"auth\": {\n          \"type\": \"none\"\n        },\n        \"mediaTransport\": {\n          \"image\": \"inline\",\n          \"video\": \"inline\",\n          \"audio\": \"inline\"\n        },\n        \"modelCapabilities\": {\n          \"minimax-h3-int8\": {\n            \"version\": 1,\n            \"parameters\": {\n              \"steps\": {\n                \"type\": \"integer\",\n                \"label\": \"采样步数\",\n                \"min\": 1,\n                \"max\": 60,\n                \"default\": 20\n              },\n              \"seed\": {\n                \"type\": \"integer\",\n                \"label\": \"随机种子（-1 随机）\",\n                \"min\": -1,\n                \"max\": 2147483647,\n                \"default\": -1\n              }\n            },\n            \"video\": {\n              \"operations\": [\n                \"text_to_video\",\n                \"reference_to_video\",\n                \"image_to_video\",\n                \"audio_to_video\"\n              ],\n              \"defaultOperation\": \"text_to_video\",\n              \"endFrame\": true,\n              \"lastFrameOnly\": true,\n              \"mixedFrameReferences\": false,\n              \"videoSoundtrack\": true,\n              \"maxReferenceFiles\": 12,\n              \"references\": {\n                \"promptMaxChars\": 0,\n                \"minImages\": 0,\n                \"maxImages\": 9,\n                \"maxImageBytes\": 31457280,\n                \"maxVideos\": 3,\n                \"maxVideoBytes\": 104857600,\n                \"minVideoDurationSeconds\": 2,\n                \"maxVideoDurationSeconds\": 15,\n                \"maxVideoTotalDurationSeconds\": 15,\n                \"maxAudios\": 3,\n                \"maxAudioBytes\": 31457280,\n                \"minAudioDurationSeconds\": 2,\n                \"maxAudioDurationSeconds\": 15,\n                \"maxAudioTotalDurationSeconds\": 15\n              },\n              \"duration\": {\n                \"selection\": \"range\",\n                \"min\": 4,\n                \"max\": 15,\n                \"step\": 1,\n                \"default\": 5\n              },\n              \"ratios\": [\n                \"16:9\",\n                \"9:16\",\n                \"1:1\",\n                \"4:3\",\n                \"3:4\",\n                \"21:9\"\n              ],\n              \"defaultRatio\": \"16:9\",\n              \"resolutions\": [\n                \"480p\",\n                \"768p\"\n              ],\n              \"defaultResolution\": \"480p\",\n              \"generateAudio\": {\n                \"supported\": true,\n                \"default\": true\n              },\n              \"watermark\": {\n                \"supported\": false,\n                \"default\": false\n              }\n            }\n          }\n        },\n        \"create\": {\n          \"method\": \"POST\",\n          \"path\": \"/prompt\",\n          \"fields\": {\n            \"prompt\": \"request.extra.graph\"\n          }\n        },\n        \"poll\": {\n          \"method\": \"GET\",\n          \"path\": \"/history/{{taskId}}\"\n        },\n        \"cancel\": {\n          \"method\": \"POST\",\n          \"path\": \"/api/jobs/{{taskId}}/cancel\"\n        },\n        \"response\": {\n          \"taskIdPaths\": [\n            \"prompt_id\"\n          ],\n          \"statusPaths\": [\n            \"status.status_str\"\n          ],\n          \"resultPaths\": [\n            \"outputs\"\n          ],\n          \"resultKind\": \"video\",\n          \"resultEphemeral\": true\n        }\n      }\n    ],\n    \"workflows\": [\n      {\n        \"id\": \"minimax-h3-int8\",\n        \"providerId\": \"comfyui-video\",\n        \"label\": \"MiniMax H3 · INT8\",\n        \"capability\": \"video\",\n        \"defaults\": {\n          \"graph\": \"minimax-h3-v11\",\n          \"frames\": \"H3/minimax_h3_fl2va_pruned_int8_convrot.safetensors\",\n          \"references\": \"H3/minimax_h3_ref2va_pruned_int8_convrot.safetensors\",\n          \"clip\": \"qwen/qwen3vl_32b_minimax_h3_int8_convrot.safetensors\",\n          \"videoVae\": \"H3/minimax_h3_video_vae_fp16.safetensors\",\n          \"audioVae\": \"H3/minimax_h3_audio_vae_fp32.safetensors\"\n        }\n      }\n    ]\n  }\n}\n```\n<!-- VETRA_PLUGIN_MANIFEST_END -->\n",
+  "permissions": [
+    "generation.run",
+    "media.read"
+  ],
+  "configuration": {
+    "fields": [
+      {
+        "name": "apiKey",
+        "type": "secret",
+        "label": "API Key（可选）",
+        "required": false
+      }
+    ]
+  },
+  "contributes": {
+    "providers": [
+      {
+        "id": "comfyui-video",
+        "label": "优云智算 ComfyUI",
+        "capabilities": [
+          "video"
+        ],
+        "scopes": [
+          "user.custom-channel",
+          "creation",
+          "canvas"
+        ],
+        "auth": {
+          "type": "none"
+        },
+        "mediaTransport": {
+          "image": "inline",
+          "video": "inline",
+          "audio": "inline"
+        },
+        "modelCapabilities": {
+          "minimax-h3-int8": {
+            "version": 1,
+            "parameters": {
+              "steps": {
+                "type": "integer",
+                "label": "采样步数",
+                "min": 1,
+                "max": 60,
+                "default": 20
+              },
+              "seed": {
+                "type": "integer",
+                "label": "随机种子（-1 随机）",
+                "min": -1,
+                "max": 2147483647,
+                "default": -1
+              }
+            },
+            "video": {
+              "operations": [
+                "text_to_video",
+                "reference_to_video",
+                "image_to_video",
+                "audio_to_video"
+              ],
+              "defaultOperation": "text_to_video",
+              "endFrame": true,
+              "lastFrameOnly": true,
+              "mixedFrameReferences": false,
+              "videoSoundtrack": true,
+              "maxReferenceFiles": 12,
+              "references": {
+                "promptMaxChars": 0,
+                "minImages": 0,
+                "maxImages": 9,
+                "maxImageBytes": 31457280,
+                "maxVideos": 3,
+                "maxVideoBytes": 104857600,
+                "minVideoDurationSeconds": 2,
+                "maxVideoDurationSeconds": 15,
+                "maxVideoTotalDurationSeconds": 15,
+                "maxAudios": 3,
+                "maxAudioBytes": 31457280,
+                "minAudioDurationSeconds": 2,
+                "maxAudioDurationSeconds": 15,
+                "maxAudioTotalDurationSeconds": 15
+              },
+              "duration": {
+                "selection": "range",
+                "min": 4,
+                "max": 15,
+                "step": 1,
+                "default": 5
+              },
+              "ratios": [
+                "16:9",
+                "9:16",
+                "1:1",
+                "4:3",
+                "3:4",
+                "21:9"
+              ],
+              "defaultRatio": "16:9",
+              "resolutions": [
+                "480p",
+                "768p"
+              ],
+              "defaultResolution": "480p",
+              "generateAudio": {
+                "supported": true,
+                "default": true
+              },
+              "watermark": {
+                "supported": false,
+                "default": false
+              }
+            }
+          }
+        },
+        "create": {
+          "method": "POST",
+          "path": "/prompt",
+          "fields": {
+            "prompt": "request.extra.graph"
+          }
+        },
+        "poll": {
+          "method": "GET",
+          "path": "/history/{{taskId}}"
+        },
+        "cancel": {
+          "method": "POST",
+          "path": "/api/jobs/{{taskId}}/cancel"
+        },
+        "response": {
+          "taskIdPaths": [
+            "prompt_id"
+          ],
+          "statusPaths": [
+            "status.status_str"
+          ],
+          "resultPaths": [
+            "outputs"
+          ],
+          "resultKind": "video",
+          "resultEphemeral": true
+        }
+      }
+    ],
+    "workflows": [
+      {
+        "id": "minimax-h3-int8",
+        "providerId": "comfyui-video",
+        "label": "MiniMax H3 · INT8",
+        "capability": "video",
+        "defaults": {
+          "graph": "minimax-h3-v11",
+          "frames": "H3/minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+          "references": "H3/minimax_h3_ref2va_pruned_int8_convrot.safetensors",
+          "clip": "qwen/qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
+          "videoVae": "H3/minimax_h3_video_vae_fp16.safetensors",
+          "audioVae": "H3/minimax_h3_audio_vae_fp32.safetensors"
+        }
+      }
+    ]
+  }
+}

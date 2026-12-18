@@ -8,8 +8,8 @@ param(
 $ErrorActionPreference = 'Stop'
 $roster = Get-Content -LiteralPath (Join-Path $PluginRoot 'desktop-protocols.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 $entries = @($roster.PSObject.Properties | Sort-Object Name)
-if ($entries.Count -ne 12 -or @($entries.Value | Sort-Object -Unique).Count -ne 12) {
-    throw 'The desktop payload requires 12 distinct model protocols.'
+if ($entries.Count -ne 14 -or @($entries.Value | Sort-Object -Unique).Count -ne 14) {
+    throw 'The desktop payload requires 14 distinct model protocols.'
 }
 $sources = foreach ($entry in $entries) {
     $source = Get-Item -LiteralPath (Join-Path $PluginRoot $entry.Name)

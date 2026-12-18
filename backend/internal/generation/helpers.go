@@ -97,6 +97,7 @@ func mediaFilename(media Media, mimeType string) string {
 
 func taskMediaFromProvider(media Media) modelcatalog.MediaRef {
 	return modelcatalog.MediaRef{
+		ID:         media.ID,
 		URL:        media.URL,
 		StorageKey: media.StorageKey,
 		Bytes:      media.Bytes,

@@ -58,6 +58,36 @@ for (const [reason, copy] of blockedCopy) test(`blocked proposal (${reason}) tel
 
 const task: GenerationTask = { id: "task-1", type: "canvas_image", status: "queued", prompt: "test image", createdAt: "2026-09-30T00:00:00Z", updatedAt: "2026-09-30T00:00:00Z" };
 
+test("11 个节点按回执分批提交，部分拒绝或切换画布时停止下一批", async () => {
+    const nodes = Array.from({ length: 11 }, (_, index) => ({ ...node, id: `node-${index}` }));
+    const nodeIds = nodes.map(n => n.id);
+    for (const scenario of ["accepted", "rejected", "switched"]) {
+        const sent: string[] = [];
+        let handled = 0;
+        let owner = true;
+        let release!: () => void;
+        const running = new Promise<void>(resolve => { release = resolve; });
+        const args = input({
+            proposal: { ...proposal, nodeIds }, nodes,
+            stillOwns: () => owner,
+            markHandled: () => { handled++; },
+            generate: async (id, _mode, _prompt, options) => {
+                sent.push(id);
+                if (sent.length === 8 && scenario === "switched") owner = false;
+                if (id === nodeIds[3] && scenario === "rejected") throw new Error("rejected");
+                options?.onTaskUpdate?.({ ...task, id });
+                await running;
+                options?.onTaskUpdate?.({ ...task, id, status: "succeeded" });
+            },
+        });
+        await executeAssistantProposal(args);
+        release();
+        await executeAssistantProposal(args);
+        expect(sent).toEqual(scenario === "accepted" ? nodeIds : nodeIds.slice(0, 8));
+        expect(handled).toBe(scenario === "accepted" ? 1 : 0);
+    }
+});
+
 test("F04: only an accepted task receipt marks handled, before completion and only once", async () => {
     const events: string[] = [];
     await executeAssistantProposal(input({

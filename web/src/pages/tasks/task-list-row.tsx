@@ -51,7 +51,7 @@ export function TaskListRow({
             <div className="task-record-main">
                 <div className="task-record-heading">
                     <span className="task-record-status">
-                        <i className={isAttention ? "task-record-dot is-failed" : isActive ? statusDotClassName(task.status === "queued" ? "queued" : "running") : statusDotClassName(task.status)} />
+                        <i className={isAttention ? "task-record-dot is-failed" : isActive ? statusDotClassName(task.status === "queued" || task.state === "queued" ? "queued" : "running") : statusDotClassName(task.status)} />
                         {status}
                     </span>
                     <button type="button" className="task-record-title" title={task.prompt} onClick={onOpen}>

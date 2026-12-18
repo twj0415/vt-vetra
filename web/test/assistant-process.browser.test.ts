@@ -17,6 +17,7 @@ beforeAll(async () => {
             const fixture = window.fixture;
             function Harness() {
                 const [running, setRunning] = useState(Boolean(fixture.running));
+                const [writing, setWriting] = useState(false);
                 const parts = fixture.parts ?? [
                     { type: 'tool', id: 'skill', toolCallId: 'skill', toolName: 'skill_load', subject: '《镜头语言》', state: 'completed' },
                     { type: 'thinking', id: 'private', text: 'The user asked for a private internal reasoning trace.' },
@@ -27,10 +28,11 @@ beforeAll(async () => {
                     <h1 style={{ fontSize: 18, marginBottom: 24 }}>创作助手</h1>
                     <div className={fixture.canvas ? 'canvas-assistant-log' : ''} style={{maxHeight: 360}}>
                         <div className={fixture.canvas ? 'canvas-assistant-turn' : ''}>
-                            <AssistantProcess canvas={fixture.canvas} parts={parts} plan={fixture.plan} liveSummary={fixture.summary} waitingForAnswer={fixture.waiting} running={running} />
+                            <AssistantProcess canvas={fixture.canvas} animateExit={!fixture.canvas} parts={writing ? [...parts, { type: 'text', id: 'reply', text: '正在输出的回复' }] : parts} plan={fixture.plan} startedAt={fixture.startedAt} completedAt={fixture.completedAt} waitingForAnswer={fixture.waiting} running={running} />
                         </div>
                     </div>
                     <p>这是正文，保留完整的创作结果。</p>
+                    <button onClick={() => setWriting(true)}>开始写回复</button>
                     <button onClick={() => setRunning(false)}>结束本轮</button>
                 </main>;
             }
@@ -72,20 +74,47 @@ test("only readable actions are shown, with one disclosure and responsive layout
             await page.getByRole("button", { name: "结束本轮" }).click();
             expect(await head.getAttribute("aria-expanded")).toBe("false");
             expect(await head.innerText()).toContain("已完成");
+            expect(await head.locator(".assistant-process-head-icon .lucide-brain").isVisible()).toBe(true);
         } finally { await page.close(); }
     }
 });
 
-test("canvas keeps the user's disclosure choice across completion and shows plans with actions", async () => {
-    const page = await open({ canvas: true, running: true, plan: [{ id: "one", title: "核对素材", status: "completed" }] }, 320);
+test("creation keeps the user's disclosure choice while writing and after completion", async () => {
+    for (const expanded of [true, false]) {
+        const page = await open({ running: true });
+        try {
+            const head = page.locator(".assistant-process-head");
+            await head.click();
+            if (expanded) await head.press("Enter");
+            expect(await head.getAttribute("aria-expanded")).toBe(String(expanded));
+            await page.getByRole("button", { name: "开始写回复" }).click();
+            expect(await head.getAttribute("aria-expanded")).toBe(String(expanded));
+            await page.getByRole("button", { name: "结束本轮" }).click();
+            expect(await head.innerText()).toContain("已完成");
+            expect(await head.getAttribute("aria-expanded")).toBe(String(expanded));
+        } finally { await page.close(); }
+    }
+});
+
+test("canvas collapses on completion and lets the reader reopen the plan and actions", async () => {
+    const page = await open({ canvas: true, running: true, plan: [{ id: "one", title: "核对素材", status: "completed" }],
+        startedAt: "2026-10-08T00:00:00Z", completedAt: "2026-10-08T00:01:28Z" }, 320);
     try {
         const head = page.locator(".assistant-process-head");
         expect(await head.getAttribute("aria-expanded")).toBe("false");
         await head.click();
-        await page.getByRole("button", { name: "结束本轮" }).click();
         expect(await head.getAttribute("aria-expanded")).toBe("true");
-        expect(await head.innerText()).toContain("思考过程");
-        expect(await page.locator(".assistant-process-steps").count()).toBe(2);
+        await page.getByRole("button", { name: "结束本轮" }).click();
+        expect(await head.getAttribute("aria-expanded")).toBe("false");
+        expect(await head.innerText()).toContain("已完成 1 个步骤");
+        expect(await head.innerText()).toContain("耗时 1 分 28 秒");
+        expect(await head.locator(".assistant-process-head-icon .lucide-check").isVisible()).toBe(true);
+        await head.press("Enter");
+        expect(await head.getAttribute("aria-expanded")).toBe("true");
+        expect(await page.getByRole("list", { name: "任务步骤" }).getByText("核对素材", { exact: false }).isVisible()).toBe(true);
+        expect(await page.getByRole("list", { name: "执行记录" }).isVisible()).toBe(true);
+        expect(await page.locator(".assistant-process").innerText()).not.toMatch(/任务步骤|思考过程/);
+        expect(await page.locator(".assistant-process-steps").count()).toBe(1);
         expect(await page.locator(".assistant-process").innerText()).not.toContain("private internal");
     } finally { await page.close(); }
 });
@@ -93,23 +122,35 @@ test("canvas keeps the user's disclosure choice across completion and shows plan
 test("long canvas detail scrolls with the conversation in both themes", async () => {
     const parts = Array.from({ length: 50 }, (_, index) => ({ type: "tool", id: String(index), toolCallId: String(index),
         toolName: index % 2 ? "canvas_get" : "canvas_node_update", state: "completed" }));
-    const page = await open({ canvas: true, running: true, parts, summary: "已修改 3 个节点", plan: [
-        { id: "read", title: "核对素材", status: "completed" }, { id: "edit", title: "整理分镜", status: "in_progress" },
+    const page = await open({ canvas: true, running: true, parts, startedAt: new Date(Date.now() - 88000).toISOString(), plan: [
+        { id: "read", title: "核对素材", status: "completed" }, { id: "edit", title: "整理分镜并重新核对现有视频提示词和参考素材", status: "in_progress" },
     ] }, 320);
     try {
         const head = page.locator(".assistant-process-head");
         expect(await head.innerText()).toContain("正在整理分镜");
-        expect(await page.locator("progress").getAttribute("value")).toBe("1");
-        expect(await page.locator(".assistant-process-progress").innerText()).toContain("已修改 3 个节点");
+        expect(await page.getByRole("progressbar").count()).toBe(0);
+        expect(await head.innerText()).not.toContain("1/2");
+        expect(await page.locator(".assistant-process").evaluate(node => node.getBoundingClientRect().height)).toBe(24);
+        expect(await head.locator(".assistant-process-label").evaluate(node => getComputedStyle(node).fontSize)).toBe("12px");
+        expect(await head.locator(".assistant-process-meta").evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
         expect(await page.locator(".assistant-process-tool-row").count()).toBe(0);
         await head.press("Enter");
         await page.locator(".assistant-process-tool-row").first().waitFor();
+        const plan = page.getByRole("list", { name: "任务步骤" });
+        expect(await plan.locator('[aria-current="step"]').innerText()).toContain("整理分镜");
+        expect(await plan.locator('[aria-current="step"] svg').evaluate(icon => getComputedStyle(icon).animationName)).toBe("none");
+        expect(await plan.getByRole("checkbox").count()).toBe(0);
         await page.waitForFunction(() => {
             const log = document.querySelector(".canvas-assistant-log")!;
             return log.scrollHeight > log.clientHeight;
         });
         for (const dark of [false, true]) {
             await page.evaluate(value => document.documentElement.classList.toggle("dark", value), dark);
+            expect(await plan.evaluate(node => getComputedStyle(node).borderTopWidth)).toBe("0px");
+            expect(await plan.locator('[aria-current="step"]').evaluate(node => getComputedStyle(node).fontWeight)).toBe("400");
+            expect(await plan.evaluate(node => getComputedStyle(node, "::before").content)).toBe("none");
+            expect(await page.getByRole("list", { name: "执行记录" }).evaluate(node => getComputedStyle(node, "::before").content)).toBe("none");
+            expect(await page.locator(".assistant-process-tool-row").first().evaluate(node => getComputedStyle(node).fontSize)).toBe("11px");
             expect(await page.locator(".assistant-process-body").evaluate(node => getComputedStyle(node).overflowY)).toBe("visible");
             const log = page.locator(".canvas-assistant-log");
             expect(await log.evaluate(node => node.scrollWidth - node.clientWidth)).toBe(0);

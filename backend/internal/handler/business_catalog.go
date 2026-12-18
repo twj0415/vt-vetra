@@ -43,7 +43,7 @@ func businessPathAllowed(p string) bool {
 			return true
 		}
 	}
-	return p == "/workspace/model-config" || p == "/workspace/bootstrap" || p == "/ai/models"
+	return p == "/workspace/model-config" || p == "/workspace/bootstrap" || p == "/ai/models" || p == "/creation-view"
 }
 
 func NewBusinessCatalog(routes gin.RoutesInfo) *BusinessCatalog {

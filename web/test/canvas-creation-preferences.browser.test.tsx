@@ -18,7 +18,7 @@ beforeAll(async () => {
     });
     if (!bundle.success) throw new Error(bundle.logs.join("\n"));
     const js = await bundle.outputs.find(output => output.path.endsWith(".js"))!.text();
-    const css = await productCss();
+    const css = (await bundle.outputs.find(output => output.path.endsWith(".css"))?.text() || "") + await productCss();
     server = Bun.serve({ port: 0, fetch(req) {
         const path = new URL(req.url).pathname;
         if (path === "/harness.js") return new Response(js, { headers: { "Content-Type": "application/javascript" } });
@@ -31,6 +31,34 @@ beforeAll(async () => {
 }, 60000);
 
 afterAll(async () => { await browser?.close(); server?.stop(true); });
+
+test("画布视频帧位与放大面板共享顺序，连线素材只展示一次", async () => {
+    const page = await browser.newPage({ reducedMotion: "reduce" });
+    page.setDefaultTimeout(5000);
+    try {
+        await page.goto(`${server.url}?mode=video&frames`);
+        const panel = page.getByTestId("node-panel");
+        await panel.getByRole("button", { name: "预览首帧 A" }).waitFor();
+        expect(await panel.locator(".canvas-node-reference-chip").count()).toBe(0);
+        const controls = await panel.locator(".canvas-composer-model-picker").evaluateAll(elements => elements.map(item => {
+            const style = getComputedStyle(item);
+            return [style.height, style.backgroundColor, style.borderRadius];
+        }));
+        expect(controls.length).toBe(2);
+        expect(controls[0]).toEqual(controls[1]);
+        await panel.getByRole("button", { name: "交换首尾帧" }).click();
+        await panel.getByRole("button", { name: "放大编辑提示词" }).click();
+        const dialog = page.getByRole("dialog");
+        await dialog.getByRole("button", { name: "预览首帧 B" }).waitFor();
+        const pair = await dialog.locator(".video-frame-pair").boundingBox();
+        const prompt = await dialog.getByRole("textbox").boundingBox();
+        expect(pair!.y + pair!.height).toBeLessThanOrEqual(prompt!.y);
+        await dialog.locator(".video-mode-trigger").click();
+        await page.getByRole("button", { name: "全能参考", exact: true }).click();
+        await dialog.locator(".canvas-node-reference-chip").first().waitFor();
+        expect(await dialog.locator(".canvas-node-reference-chip").count()).toBe(2);
+    } finally { await page.close(); }
+}, 30000);
 
 test("creation preferences finish synchronous startup hydration", async () => {
     const page = await browser.newPage();
@@ -54,9 +82,24 @@ for (const mode of ["image", "video"]) {
             await panel.waitFor({ state: "visible", timeout: 5000 }).catch(async error => {
                 throw new Error(`${error.message}\nPage errors: ${errors.join("; ")}\nBody: ${await page.locator("body").innerText()}`);
             });
-            await panel.getByRole("button", { name: `${mode}-a · Fixture`, exact: true }).click();
-            await page.getByRole("treeitem", { name: "Fixture", exact: true }).click();
-            await page.getByRole("option", { name: `${mode}-b`, exact: true }).click();
+            const toggle = page.getByRole("button", { name: "Toggle running" });
+            const picker = panel.getByRole("button", { name: `${mode}-a · Fixture`, exact: true });
+            const original = await page.getByTestId("current-config").textContent();
+            const preferences = await page.getByTestId("preferences").textContent();
+            await toggle.click();
+            await picker.click();
+            await page.getByRole("option", { selected: true }).click();
+            expect(await page.locator(".ant-message-warning").count()).toBe(0);
+            await picker.click();
+            await page.getByPlaceholder("搜索渠道、模型名称或 ID").fill(`${mode}-b`);
+            await page.getByRole("option").filter({ hasText: `${mode}-b` }).click();
+            await page.getByText("当前正在生成，请等待任务结束后再切换模型。", { exact: true }).waitFor();
+            expect(await page.getByTestId("current-config").textContent()).toBe(original);
+            expect(await page.getByTestId("preferences").textContent()).toBe(preferences);
+            await toggle.click();
+            await picker.click();
+            await page.getByRole("treeitem").filter({ has: page.getByText("Fixture", { exact: true }) }).click({ timeout: 5000 });
+            await page.getByRole("option").filter({ has: page.getByText(`${mode}-b`, { exact: true }) }).click({ timeout: 5000 });
             const current = JSON.parse((await page.getByTestId("current-config").textContent())!);
             expect(current.model).toBe(`fixture::${mode}-b`);
             expect(current.size).toBe(mode === "image" ? "1:1" : "9:16");

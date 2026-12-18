@@ -10,6 +10,7 @@ import {
     assistantProposalText,
     assistantUndoFailureText,
     assistantUnresolvedFailures,
+    canvasReplyContent,
 } from "@/pages/canvas/canvas-assistant-copy";
 import { assistantNodeTargets } from "@/pages/canvas/canvas-assistant-highlight";
 import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
@@ -246,6 +247,23 @@ describe("生成提议的两种结果不会互相冒充", () => {
         expect(decided.has("p2")).toBe(false);
         expect(decided.has(dismissedProposalKey("p2"))).toBe(true);
     });
+});
+
+test("画布连续进度只显示在过程内，最终回复和多行作品保留正文样式", () => {
+    const first = { type: "text" as const, id: "first", text: "我会另建一套环境微动版视频节点。" };
+    const read = { type: "tool" as const, id: "read", toolCallId: "read", toolName: "canvas_get", state: "completed" as const };
+    const next = { type: "text" as const, id: "next", text: "原版的分镜和声线连线都已核对。接下来我会确认剩余几段的当前稿，避免新副本带回旧台词。" };
+    const turn = { reply: first.text + next.text, contentParts: [first, read, next] };
+    const live = canvasReplyContent(turn, true);
+    expect(live.reply).toBe("");
+    expect([...live.stageNotes.values()]).toEqual([first.text, next.text]);
+    expect(canvasReplyContent(turn).reply).toBe(next.text);
+
+    const result = { type: "text" as const, id: "answer", text: "接下来是逐镜提示词。\n\n**镜头一**：光线渐暗。" };
+    const finished = { reply: result.text, contentParts: [...turn.contentParts, { ...read, id: "again" }, result] };
+    expect(canvasReplyContent(finished, true).reply).toBe(result.text);
+    expect(canvasReplyContent(finished).reply).toBe(result.text);
+    expect(canvasReplyContent({ reply: next.text, contentParts: [next] }, true).reply).toBe(next.text);
 });
 
 describe("assistantVisibleReply", () => {

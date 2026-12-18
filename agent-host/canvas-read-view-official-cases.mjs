@@ -31,6 +31,12 @@ test('explicit canvas commands use one authorized batch, persist once and never 
   const base = { canvasId: 'canvas', scope: {kind: 'canvas', id: 'canvas'}, permissionMode: 'canvas', revisionBefore: 11 };
   const command = { ...base, userText: '请帮我把这六张图片加到画布上', attachments };
   const planned = canvasCommand(command);
+  const selected = { ...base, selectedNodeIds: ['one', 'two'] };
+  assert.deepEqual(canvasCommand({ ...selected, userText: '把选中节点提示词里的"绸带"改成" 蓝色绸带 "' }).args.edit,
+    { mode: 'replaceAll', match: '绸带', text: ' 蓝色绸带 ' });
+  for (const userText of ['先分析选中节点的正文追加“x”', '选中节点的正文追加“x”，再排版', '选中节点的正文追加“x"']) {
+    assert.equal(canvasCommand({ ...selected, userText }), undefined);
+  }
   assert.deepEqual(canvasCommand({ ...command, userText: '添加6张图片到画布' }), planned);
   assert.throws(() => commandReply(planned, { revision: 12, created: [{ id: 'one' }] }), {reason:'canvas_receipt_missing'});
   for (const extra of [{permissionMode:'read-only'}, {userText:'把其中五张图加到画布'}, {userText:'把这六张图片加到画布，按内容分组'},
@@ -47,7 +53,7 @@ test('explicit canvas commands use one authorized batch, persist once and never 
     const { params, opId } = JSON.parse(raw);
     writes.push({ name: req.url, params, opId, turn: req.headers['x-vetra-agent-turn'] });
     const result = { canvasId: 'canvas', revision: params.expectedRevision + 1, previousRevision: params.expectedRevision,
-      created: params.items?.map(item => ({id: item.assetId})), updatedNodeIds: params.nodeIds, draftConfigured: Boolean(params.patch),
+      created: params.items?.map(item => ({id: item.assetId})), updatedNodeIds: params.nodeIds ?? params.updates?.map(item => item.nodeId), draftConfigured: Boolean(params.patch),
       createdEdgeIds: params.edges?.map((_, i) => `edge-${i}`) };
     res.end(JSON.stringify({ code: 0, data: { result } }));
   });
@@ -58,7 +64,8 @@ test('explicit canvas commands use one authorized batch, persist once and never 
     let entry = await store.ensureSession('canvas');
     const session = entry.sessionId;
     const cases = [[command.userText, 'canvas.assets.import'], ['把选中的节点横向排列', 'canvas.nodes.arrange'],
-      ['把选中的视频时长改成8秒', 'canvas.nodes.configure'], ['按选择顺序连线', 'canvas.edges.create']];
+      ['把选中的视频时长改成8秒', 'canvas.nodes.configure'], ['按选择顺序连线', 'canvas.edges.create'],
+      ['把选中节点的提示词中的“绸带”替换为“蓝色 绸带”', 'canvas.nodes.update'], ['选中节点的正文追加“ 保留空格”', 'canvas.nodes.update']];
     for (const [index, [text, op]] of cases.entries()) {
       const input = { ...base, revisionBefore: 11 + index, turnId: `turn-${index}`, userText: text, content: [{type:'text', text}],
         ...(index === 0 ? {attachments, references: attachments.map(item => ({kind:'asset', id:item.assetId}))} : {selectedNodeIds: ['one', 'two']}) };
@@ -77,6 +84,8 @@ test('explicit canvas commands use one authorized batch, persist once and never 
       assert.equal(requests, 0);
       assert.equal(result.error, null, JSON.stringify(result));
       assert.equal(writes[index].name, `/ops/${op}`);
+      if (index === 4) assert.deepEqual(writes[index].params.edit, { mode: 'replaceAll', match: '绸带', text: '蓝色 绸带' });
+      if (index === 5) assert.deepEqual(writes[index].params.edit, { mode: 'append', text: ' 保留空格' });
       assert.equal(writes[index].turn, input.turnId);
       assert.equal(result.change.revisionAfter, input.revisionBefore + 1);
       assert.equal(result.toolCalls.length, 1);
@@ -94,6 +103,70 @@ test('explicit canvas commands use one authorized batch, persist once and never 
     assert.match(history.turns[0].reply, /6 份素材/);
     assert.equal(requests, 0);
   } finally {
+    await store?.disposeAll();
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+for (const steer of [false, true]) test(`Durable copies 11 drafts with a local receipt (supplement=${steer})`, { timeout: 30000 }, async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'vetra-canvas-copy-'));
+  const descriptors = JSON.parse(fs.readFileSync(new URL('./operation-descriptors.fixture.json', import.meta.url), 'utf8'));
+  const updates = Array.from({ length: 11 }, (_, i) => ({ nodeId: `right-${i}`, sourceNodeId: `left-${i}` }));
+  const edit = { mode: 'before', match: '[Shot 1]', text: '彩旗轻摆。\n' };
+  const writes = [], requests = [];
+  const started = Promise.withResolvers(), release = Promise.withResolvers();
+  const server = createServer(async (req, res) => {
+    if (req.url === '/ops') return res.end(JSON.stringify({ code: 0, data: { ops: descriptors } }));
+    let raw = '';
+    for await (const chunk of req) raw += chunk;
+    const body = JSON.parse(raw);
+    if (req.url.startsWith('/ops/')) {
+      writes.push({ url: req.url, ...body });
+      const result = { canvasId: 'canvas', revision: 8, previousRevision: 7, updatedNodeIds: updates.map(item => item.nodeId) };
+      return res.end(JSON.stringify({ code: 0, data: { result } }));
+    }
+    requests.push(body);
+    if (steer && requests.length === 1) {
+      started.resolve();
+      await release.promise;
+    }
+    const draftId = /draftId=(\d+)/.exec(JSON.stringify(body.messages))?.[1];
+    const call = requests.length === 1 ? ['canvas_nodes_update', { updates, edit, expectedRevision: 7, finishTurn: true }]
+      : steer && requests.length === 2 && draftId ? ['canvas_nodes_update_resume', { draftId }] : null;
+    const delta = call ? { role: 'assistant', tool_calls: [{ index: 0, id: `call-${requests.length}`, type: 'function',
+      function: { name: call[0], arguments: JSON.stringify(call[1]) } }] } : { role: 'assistant', content: '已按追加要求处理' };
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    for (const frame of [{ delta, finish_reason: null }, { delta: {}, finish_reason: call ? 'tool_calls' : 'stop' }]) {
+      res.write('data: ' + JSON.stringify({ id: 'fixture', object: 'chat.completion.chunk', model: 'fixture', choices: [{ index: 0, ...frame }] }) + '\n\n');
+    }
+    res.end('data: [DONE]\n\n');
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  let store;
+  try {
+    store = await fixtureStore(directory, `http://127.0.0.1:${server.address().port}`);
+    const entry = await store.ensureSession('canvas');
+    const submission = await store.submit(entry, { turnId: 'copy-turn', content: '复制左侧 11 个原稿到右侧，加上彩旗轻摆', revisionBefore: 7 });
+    if (steer) {
+      await started.promise;
+      await store.supplement(entry, { requestId: 'also', content: '保留原要求，并说明结果' });
+      release.resolve();
+    }
+    const result = await store.wait(entry, submission);
+    assert.equal(result.error, null);
+    assert.equal(requests.length, steer ? 3 : 1);
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0].url, '/ops/canvas.nodes.update');
+    assert.deepEqual(writes[0].params, { canvasId: 'canvas', expectedRevision: 7, updates, edit });
+    assert.equal(result.reply, steer ? '已按追加要求处理' : '已更新 11 个节点。');
+    assert.equal(result.contentParts.at(-1).text, result.reply);
+    assert.equal(result.change.updatedNodeIds.length, 11);
+    assert.equal((await store.history('canvas', entry.sessionId)).turns[0].reply, result.reply);
+    if (steer) assert.match(JSON.stringify(requests[1].messages), /保留原要求/);
+  } finally {
+    release.resolve();
     await store?.disposeAll();
     server.closeAllConnections();
     await new Promise(resolve => server.close(resolve));
@@ -201,7 +274,8 @@ test('official Durable provider receives complete parseable 23-node view and ori
       reads++;
       // Keep the request in flight until both independent SDK calls can join it.
       await new Promise(resolve => setTimeout(resolve, 45));
-      res.end(JSON.stringify({ code: 0, data: { result: { canvasId: 'canvas', canvas } } })); return;
+      const latest = reads === 1 ? canvas : { revision: 400, nodes: [], connections: [] };
+      res.end(JSON.stringify({ code: 0, data: { result: { canvasId: 'canvas', canvas: latest } } })); return;
     }
     const payload = JSON.parse(raw); requests++;
     const descriptor = payload.tools.find(tool => tool.function.name === 'canvas_get');
@@ -220,6 +294,7 @@ test('official Durable provider receives complete parseable 23-node view and ori
         assert.equal(view.result.canvas.nodes[0].id, 'node-0');
         assert.equal(view.result.canvas.nodes[0].complete, false);
       } else if (requests === 3) {
+        assert.equal(view.result.readView.latestRevision, 400);
         assert.equal(view.result.value[0].value.id, 'node-0');
         assert.equal(view.result.value[0].value.complete, false);
         assert.equal(view.result.readView.complete, false);

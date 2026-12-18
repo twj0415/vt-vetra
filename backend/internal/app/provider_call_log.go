@@ -77,7 +77,10 @@ func (s *Service) enrichAPICallLogFailureSummary(log *model.ApiCallLog, response
 func applyAPICallFailure(log *model.ApiCallLog, failure generation.Failure) {
 	stored := failure.ToTaskFailure()
 	explained, _ := generation.FailureFromTask(stored)
-	log.ErrorCode = stored.Category
+	if log.Source == "assistant-runtime" {
+		explained = explained.ForAssistant()
+	}
+	log.ErrorCode = explained.ErrorCode()
 	log.ProviderErrorCode = stored.ProviderCode
 	log.ProviderErrorMessage = stored.ProviderMessage
 	log.ErrorReason, log.ErrorAction = explained.Reason, explained.Action
@@ -147,7 +150,10 @@ func (s *Service) enrichAPICallLogPayload(log *model.ApiCallLog, payload map[str
 		}
 		log.CachedTokens = firstInt64(usage, "cachedContentTokenCount")
 	}
-	if extracted, err := firstJSONString(payload, "task_id", "id", "request_id", "name"); err == nil {
+	if log.Capability == "video" && strings.HasSuffix(log.Path, "/upload/image") {
+		return
+	}
+	if extracted, err := firstJSONString(payload, "task_id", "prompt_id", "id", "request_id", "name"); err == nil {
 		log.ProviderRequestID = firstNonEmpty(nestedTaskID, extracted, log.ProviderRequestID)
 	} else {
 		log.ProviderRequestID = firstNonEmpty(nestedTaskID, log.ProviderRequestID)

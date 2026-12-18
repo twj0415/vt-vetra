@@ -3,18 +3,29 @@ import type { CanvasProject } from "@/stores/canvas/use-canvas-store";
 import type { CanvasNodeData } from "@/types/canvas";
 
 // These fields describe local viewing / synchronization, not an edit to the document.
-export function canvasContentSnapshot(project: CanvasProject) {
+export function canvasContentSnapshot(project: CanvasProject, projectNode = documentNode) {
     const { viewport: _viewport, updatedAt: _updatedAt, revision: _revision, remoteContentHash: _hash, ...content } = project;
     return {
         ...content,
-        nodes: Array.isArray(content.nodes) ? content.nodes.map(withoutNodeTimestamps) : content.nodes,
+        nodes: Array.isArray(content.nodes) ? content.nodes.map(projectNode) : content.nodes,
         projectId: content.projectId || undefined,
     };
 }
 
-function withoutNodeTimestamps(node: CanvasNodeData): CanvasNodeData {
-    const { createdAt: _createdAt, updatedAt: _updatedAt, ...content } = node as Record<string, unknown>;
-    return content as CanvasNodeData;
+export function persistedNode(node: CanvasNodeData): CanvasNodeData {
+    const { createdAt: _createdAt, updatedAt: _updatedAt, ...content } = node;
+    return content;
+}
+
+export function documentNode(node: CanvasNodeData): CanvasNodeData {
+    const content = persistedNode(node);
+    const metadata = node.metadata;
+    // 进度由任务中心刷新。任务身份、状态切换和最终结果仍参与文档比较。
+    if (metadata?.taskId && (metadata.taskStatus === "queued" || metadata.taskStatus === "running")) {
+        const { taskProgress, taskExecution, taskUpdatedAt, taskStage, taskState, ...persistent } = metadata;
+        content.metadata = persistent;
+    }
+    return content;
 }
 
 export function sameCanvasContent(left: CanvasProject | undefined, right: CanvasProject | undefined) {

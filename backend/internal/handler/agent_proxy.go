@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -246,11 +247,22 @@ func RegisterAgentProxyRoutes(r gin.IRouter, svc *app.Service, clients *agentops
 					reason = value
 				}
 			}
-			c.JSON(resp.StatusCode, gin.H{"code": resp.StatusCode, "reason": reason, "msg": "内置创作助手宿主拒绝了该请求"})
+			message := "内置创作助手宿主拒绝了该请求"
+			if reason == "turn_unconfirmed" {
+				message = "宿主尚未确认该消息，请先核对历史。若上次明确被拒绝，请用新编号发送"
+			} else if reason == "session_not_running" {
+				message = "原轮次已结束，请重新读取对话"
+			}
+			writeFailure(c, resp.StatusCode, resp.StatusCode, app.ErrorReason(reason), message)
+			return
+		}
+		if strings.HasPrefix(path, "/creation-receipt?") {
+			ok(c, gin.H{"conversationId": c.Param("id"), "turnId": c.Writer.Header().Get("X-vetra-Turn-Id"), "clientRequestId": c.GetString("replayRequestId"), "replayed": true})
 			return
 		}
 		if strings.HasPrefix(path, "/history?") {
 			if history, ok := decoded.(map[string]any); ok {
+				canvasID, scope := assistantHistoryScope(c)
 				// Rejection receipts are separate from the transcript. Resolve input
 				// identities only from records owned by this exact business scope.
 				rejected, _ := history["rejectedRequests"].([]any)
@@ -261,7 +273,7 @@ func RegisterAgentProxyRoutes(r gin.IRouter, svc *app.Service, clients *agentops
 						continue
 					}
 					turnID, _ := receipt["turnId"].(string)
-					state, err := svc.ReadAssistantTurnHistoryState(c.GetString("agentUserId"), strings.TrimSpace(c.Query("canvasId")), turnID)
+					state, err := svc.ReadAssistantTurnHistoryState(c.GetString("agentUserId"), canvasID, turnID)
 					if err != nil {
 						failService(c, err)
 						return
@@ -274,7 +286,7 @@ func RegisterAgentProxyRoutes(r gin.IRouter, svc *app.Service, clients *agentops
 						failService(c, err)
 						return
 					}
-					if runtime.Scope.Kind != c.Query("scopeKind") || runtime.Scope.ID != c.Query("scopeId") {
+					if runtime.Scope.Kind != scope.Kind || runtime.Scope.ID != scope.ID {
 						continue
 					}
 					verified = append(verified, gin.H{"turnId": turnID, "clientRequestId": state.ClientRequestID, "errorReason": receipt["errorReason"], "completedAt": receipt["completedAt"]})
@@ -295,7 +307,7 @@ func RegisterAgentProxyRoutes(r gin.IRouter, svc *app.Service, clients *agentops
 					turnID, _ := active["turnId"].(string)
 					turnIDs = append(turnIDs, turnID)
 				}
-				views, err := svc.AssistantTurnHistoryViews(c.GetString("agentUserId"), strings.TrimSpace(c.Query("canvasId")), turnIDs)
+				views, err := svc.AssistantTurnHistoryViews(c.GetString("agentUserId"), canvasID, turnIDs)
 				if err != nil {
 					failService(c, err)
 					return
@@ -332,6 +344,11 @@ func RegisterAgentProxyRoutes(r gin.IRouter, svc *app.Service, clients *agentops
 					}
 					labelAssistantSkills(active, pins, installed)
 				}
+			}
+		}
+		if c.Param("id") != "" && strings.HasPrefix(path, "/history?") {
+			if history, valid := decoded.(map[string]any); valid {
+				projectCreationHistory(history)
 			}
 		}
 		ok(c, decoded)
@@ -411,11 +428,12 @@ func RegisterAgentProxyRoutes(r gin.IRouter, svc *app.Service, clients *agentops
 		hostJSON(c, http.MethodPost, "/sessions/activate", body)
 	})
 
-	r.GET("/assistant/history", func(c *gin.Context) {
+	history := func(c *gin.Context) {
 		if !guard(c, false) {
 			return
 		}
-		scope, _, key, allowed := requireOwnedScope(c, c.Query("canvasId"), assistantturns.BusinessScope{Kind: c.Query("scopeKind"), ID: c.Query("scopeId")})
+		canvasID, requested := assistantHistoryScope(c)
+		scope, _, key, allowed := requireOwnedScope(c, canvasID, requested)
 		if !allowed {
 			return
 		}
@@ -423,11 +441,12 @@ func RegisterAgentProxyRoutes(r gin.IRouter, svc *app.Service, clients *agentops
 		if scope.Kind == "creation" {
 			query += "&limit=40&beforeTurnId=" + url.QueryEscape(c.Query("beforeTurnId"))
 		}
-		if sessionID := strings.TrimSpace(c.Query("sessionId")); sessionID != "" {
+		if sessionID := strings.TrimSpace(c.Query("sessionId")); c.Param("id") == "" && sessionID != "" {
 			query += "&sessionId=" + url.QueryEscape(sessionID)
 		}
 		hostJSON(c, http.MethodGet, query, nil)
-	})
+	}
+	r.GET("/assistant/history", history)
 
 	r.GET("/assistant/turns/:conversationId/:turnId/thinking", func(c *gin.Context) {
 		if !guard(c, false) {
@@ -537,7 +556,7 @@ func RegisterAgentProxyRoutes(r gin.IRouter, svc *app.Service, clients *agentops
 		ok(c, gin.H{"runnable": true})
 	})
 
-	r.POST("/assistant/chat", func(c *gin.Context) {
+	chat := func(c *gin.Context) {
 		// Only failures before BeginAssistantTurn prove no business turn was admitted.
 		c.Header("X-vetra-Turn-Admission", "rejected")
 		if !guard(c, true) {
@@ -623,6 +642,10 @@ func RegisterAgentProxyRoutes(r gin.IRouter, svc *app.Service, clients *agentops
 				return
 			}
 			if frozen != nil {
+				if c.Param("id") != "" {
+					fail(c, http.StatusBadRequest, app.BadAuthRequest("文本对话只能重试文本轮次"))
+					return
+				}
 				payload.GenerationPreparation = frozen.Input.Kind
 				payload.GenerationPreferences = &frozen.Input.Preferences
 				payload.GenerationTemplate = frozen.Input.Template
@@ -667,7 +690,7 @@ func RegisterAgentProxyRoutes(r gin.IRouter, svc *app.Service, clients *agentops
 			}
 			for key, value := range preferences.Options {
 				limit := 256
-				if key == "generationParameters" {
+				if key == "generationParameters" || key == "videoIntent" {
 					limit = 8192
 				}
 				if !contextcontract.IsAllowedOption(key) || len(value) > limit {
@@ -748,7 +771,7 @@ func RegisterAgentProxyRoutes(r gin.IRouter, svc *app.Service, clients *agentops
 			input.ContextJSON = string(frozen)
 		}
 		c.Header("X-vetra-Turn-Admission", "unknown")
-		revisionBefore, snapshotErr := svc.BeginAssistantTurn(c.GetString("agentUserId"), payload.CanvasID, turnID, input)
+		receipt, snapshotErr := svc.AdmitAssistantTurn(c.GetString("agentUserId"), payload.CanvasID, turnID, input)
 		if snapshotErr != nil {
 			// This payload has not reached the host. An identity conflict may
 			// still refer to an earlier admitted request.
@@ -772,6 +795,11 @@ func RegisterAgentProxyRoutes(r gin.IRouter, svc *app.Service, clients *agentops
 		}
 		c.Header("X-vetra-Turn-Admission", "admitted")
 		c.Header("X-vetra-Turn-Id", turnID)
+		if c.Param("id") != "" && receipt.Replayed {
+			c.Set("replayRequestId", payload.ClientRequestID)
+			hostJSON(c, http.MethodGet, "/creation-receipt?runtimeKey="+url.QueryEscape(runtimeKey)+"&turnId="+url.QueryEscape(turnID), nil)
+			return
+		}
 		// 回合状态由自己的回执结算，和浏览器流是两件事：无论下面走哪条返回路径
 		// （宿主不可达、宿主拒绝、浏览器中途断开、正常结束），都已经落地的操作都要可追溯。
 		settle := false
@@ -795,7 +823,7 @@ func RegisterAgentProxyRoutes(r gin.IRouter, svc *app.Service, clients *agentops
 		trusted := map[string]any{
 			"turnId":                turnID,
 			"requestId":             turnID,
-			"revisionBefore":        revisionBefore,
+			"revisionBefore":        receipt.RevisionBefore,
 			"scope":                 scope,
 			"runtimeKey":            runtimeKey,
 			"canvasId":              payload.CanvasID,
@@ -976,15 +1004,29 @@ func RegisterAgentProxyRoutes(r gin.IRouter, svc *app.Service, clients *agentops
 			if reason == "" {
 				reason = "host_unreachable"
 			}
-			c.JSON(resp.StatusCode, gin.H{"code": resp.StatusCode, "reason": reason, "msg": "内置创作助手宿主拒绝了这次对话"})
+			message := "内置创作助手宿主拒绝了这次对话"
+			if c.Param("id") != "" && reason == "session_busy" {
+				message = "当前对话正在生成。请补充到当前轮次，或在结束后使用新请求编号发送"
+			}
+			writeFailure(c, resp.StatusCode, resp.StatusCode, app.ErrorReason(reason), message)
 			return
 		}
-		c.Status(resp.StatusCode)
-		c.Header("Content-Type", resp.Header.Get("Content-Type"))
-		c.Writer.WriteHeaderNow()
+		if c.Param("id") != "" {
+			// Durable owns execution after the stream opens. Flush the receipt now and
+			// drain the original stream below, including late preparation failures.
+			data, _ := json.Marshal(gin.H{"code": 0, "msg": "ok", "data": gin.H{"conversationId": scope.ID, "turnId": turnID, "clientRequestId": payload.ClientRequestID, "replayed": false}})
+			c.Header("Connection", "close")
+			c.Header("Content-Length", strconv.Itoa(len(data)))
+			c.Data(http.StatusOK, "application/json; charset=utf-8", data)
+			c.Writer.Flush()
+		} else {
+			c.Status(resp.StatusCode)
+			c.Header("Content-Type", resp.Header.Get("Content-Type"))
+			c.Writer.WriteHeaderNow()
+		}
 		// 按行转发 NDJSON：写不回浏览器只停止转发，不停止读取与回合结算。
 		reader := bufio.NewReaderSize(resp.Body, 32<<10)
-		clientGone := false
+		clientGone := c.Param("id") != ""
 		for {
 			line, readErr := reader.ReadBytes('\n')
 			idle.Reset(agentHostStreamIdle)
@@ -993,8 +1035,8 @@ func RegisterAgentProxyRoutes(r gin.IRouter, svc *app.Service, clients *agentops
 			if assistantTerminalLine(line, turnID) {
 				settle = true
 			}
-			line = assistantOutputsLine(line, svc, c.GetString("agentUserId"), payload.CanvasID, turnID)
 			if len(line) > 0 && !clientGone {
+				line = assistantOutputsLine(line, svc, c.GetString("agentUserId"), payload.CanvasID, turnID)
 				if _, writeErr := c.Writer.Write(line); writeErr != nil {
 					clientGone = true
 				} else {
@@ -1005,9 +1047,9 @@ func RegisterAgentProxyRoutes(r gin.IRouter, svc *app.Service, clients *agentops
 				return
 			}
 		}
-	})
-
-	r.POST("/assistant/questions/cancel", func(c *gin.Context) {
+	}
+	r.POST("/assistant/chat", chat)
+	cancelQuestions := func(c *gin.Context) {
 		if !guard(c, true) {
 			return
 		}
@@ -1029,9 +1071,9 @@ func RegisterAgentProxyRoutes(r gin.IRouter, svc *app.Service, clients *agentops
 			"runtimeKey": key, "sessionId": payload.SessionID, "turnId": payload.TurnID, "groupId": payload.GroupID,
 		})
 		hostJSON(c, http.MethodPost, "/questions/cancel", body)
-	})
-
-	r.POST("/assistant/cancel", func(c *gin.Context) {
+	}
+	r.POST("/assistant/questions/cancel", cancelQuestions)
+	cancelTurn := func(c *gin.Context) {
 		if !guard(c, true) {
 			return
 		}
@@ -1046,11 +1088,15 @@ func RegisterAgentProxyRoutes(r gin.IRouter, svc *app.Service, clients *agentops
 		if !allowed {
 			return
 		}
-		body, _ := json.Marshal(map[string]any{"runtimeKey": key})
+		command := map[string]any{"runtimeKey": key}
+		if expected := c.GetString("expectedCreationTurn"); expected != "" {
+			command["expectedTurnId"] = expected
+		}
+		body, _ := json.Marshal(command)
 		hostJSON(c, http.MethodPost, "/cancel", body)
-	})
-
-	r.POST("/assistant/steer", func(c *gin.Context) {
+	}
+	r.POST("/assistant/cancel", cancelTurn)
+	steer := func(c *gin.Context) {
 		if !guard(c, true) {
 			return
 		}
@@ -1181,6 +1227,13 @@ func RegisterAgentProxyRoutes(r gin.IRouter, svc *app.Service, clients *agentops
 				c.JSON(http.StatusConflict, gin.H{"code": http.StatusConflict, "reason": "session_not_current", "msg": "已经换到别的对话，请重新发送"})
 				return
 			}
+			if expected := c.GetString("expectedCreationTurn"); expected != "" {
+				if active.TurnID != expected {
+					writeFailure(c, http.StatusConflict, http.StatusConflict, "session_not_running", "原轮次已结束，请重新读取对话")
+					return
+				}
+				fields["expectedTurnId"], _ = json.Marshal(expected)
+			}
 			if !active.Busy || active.TurnID == "" {
 				c.JSON(http.StatusConflict, gin.H{"code": http.StatusConflict, "reason": "session_not_running", "msg": "这一轮已经结束，请发送新消息"})
 				return
@@ -1198,7 +1251,9 @@ func RegisterAgentProxyRoutes(r gin.IRouter, svc *app.Service, clients *agentops
 			body, _ = json.Marshal(fields)
 		}
 		hostJSON(c, http.MethodPost, "/steer", body)
-	})
+	}
+	r.POST("/assistant/steer", steer)
+	registerCreationAssistantRoutes(r, history, chat, steer, cancelTurn, cancelQuestions)
 }
 
 var assistantProposalIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,80}$`)

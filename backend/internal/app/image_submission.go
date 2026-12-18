@@ -45,18 +45,14 @@ func (s *Service) validateImageTaskRetry(task *model.Task) error {
 	}
 	row, err := s.repo.ImageSubmission(attempt.ID, task.ID, task.UserID)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		// 新增: 无提交记录时,只有 accepted 才阻塞重试;submission_unknown 可能只是租约失效,允许重试
-		if attempt.DispatchState == "accepted" {
+		// 未协商幂等回放的渠道不会写入图片提交记录，不能据此认定请求未发出。
+		if attempt.DispatchState == "accepted" || attempt.DispatchState == "submission_unknown" {
 			return BadAuthRequest("图片请求可能已经生成，请保留任务记录并联系支持查询结果，不要重复提交")
 		}
 		return nil
 	}
 	if err != nil {
 		return err
-	}
-	// 新增: 有提交记录但 send_count = 0,说明请求未真正发出,允许重试
-	if row.SendCount == 0 {
-		return nil
 	}
 	if attempt.DispatchState == "rejected_no_job" && !row.ResponseAccepted {
 		return nil

@@ -31,6 +31,8 @@ const BUILTIN_PROTOCOL_CAPABILITIES: Record<ModelProtocol, ProtocolCapability> =
     "gemini-generate-content": "text",
     "openai-image": "image",
     "openai-video": "video",
+    "comfyui-video": "video",
+    "autodl-video": "video",
     "gemini-image": "image",
     "grok-image": "image",
     "volcengine-ark-image": "image",

@@ -2,9 +2,52 @@ import { test, expect } from 'bun:test';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createServer } from 'node:http';
 import descriptors from './operation-descriptors.fixture.json';
-import { createOperationBridge } from './operation-bridge.mjs';
+import { createOperationBridge, rememberInitialCanvas } from './operation-bridge.mjs';
 import { durableToolReplay } from './durable-session-owner.mjs';
 import { newTurnAccumulator } from './canvas-turn.mjs';
+
+test('canvas pages need fresh authorization and only successful reads advance field proofs', async () => {
+  let revision = 7, denied = false;
+  const server = createServer((req, res) => {
+    req.resume();
+    if (req.url === '/ops') return res.end(JSON.stringify({ code: 0, data: { ops: descriptors } }));
+    if (denied) {
+      res.writeHead(403);
+      return res.end(JSON.stringify({ code: 403, reason: 'scope_denied' }));
+    }
+    const canvas = { revision, nodes: [{ id: 'a', title: `draft-${revision}` }] };
+    const nodeFieldBaselines = { a: { title: `proof-${revision}` } };
+    res.end(JSON.stringify({ code: 0, data: { result: { canvasId: 'canvas', canvas, nodeFieldBaselines } } }));
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const bridge = createOperationBridge({ opsUrl: `http://127.0.0.1:${server.address().port}`, hostToken: 'test', turnBudgetContext: new AsyncLocalStorage() });
+    await bridge.loadDescriptors();
+    const turn = { ...newTurnAccumulator(), turnId: 'turn', canvasId: 'canvas', revisionBefore: 7 };
+    const generation = { intentEpoch: 0, modelEpoch: 0 };
+    const tools = bridge.buildTools('canvas', [], generation, turn, 'session');
+    const get = tools.find(tool => tool.name === 'canvas_get');
+    const page = { readView: { expectedRevision: 7, nodeId: 'a', fieldPath: '/title' } };
+    await get.execute('first', {});
+    expect(JSON.stringify(turn)).not.toContain('draft-7');
+    revision++;
+    expect(JSON.stringify(await get.execute('next', page))).toContain('draft-7');
+    denied = true;
+    await expect(get.execute('denied', page)).rejects.toThrow('scope_denied');
+    denied = false;
+    generation.intentEpoch++;
+    await expect(get.execute('changed', page)).rejects.toThrow('canvas_read_revision_changed');
+    await expect(get.execute('invalid', { readView: { nodeId: 'missing' } })).rejects.toThrow('canvas_read_node_missing');
+    expect(turn.canvasBaselineRevisions.canvas).toBe(7);
+    expect(turn.nodeFieldSnapshots.map(item => item.revision)).toEqual([7]);
+    expect(turn.revisionAfter).toBe(0);
+    generation.modelEpoch = generation.intentEpoch;
+    const configure = tools.find(tool => tool.name === 'canvas_nodes_configure');
+    await expect(configure.execute('unseen', { expectedRevision: 8, kind: 'video', nodeIds: ['a', 'b'], patch: { seconds: '6' } })).rejects.toThrow('revision_conflict');
+    await get.execute('refresh', {});
+    expect(turn.canvasBaselineRevisions.canvas).toBe(8);
+  } finally { server.close(); }
+});
 
 test('a batch sends only the edited fields and blocks further writes to a conflicting field', async () => {
   const requests = [];
@@ -47,6 +90,20 @@ test('a batch sends only the edited fields and blocks further writes to a confli
     await configure.execute('together', { expectedRevision: 9, kind: 'video', nodeIds: ['a', 'b'], patch: { seconds: '6' } });
     expect(requests[3].writeBaselines).toEqual({ 'node.patch:a:seconds': 'first-duration', 'node.patch:b:seconds': 'saved-duration' });
     expect(requests).toHaveLength(4);
+    const fresh = { ...newTurnAccumulator(), canvasId: 'canvas', revisionBefore: 12 };
+    const proof = { 'node.patch:a:content': 'source', 'node.patch:b:content': 'target', 'node.identity:a': 'reference' };
+    rememberInitialCanvas(fresh, { canvasId: 'canvas', canvas: { revision: 12 }, writeBaselines: proof,
+      nodeFieldBaselines: { a: { content: 'source' }, b: { content: 'target' } } });
+    const automatic = bridge.buildTools('canvas', [], {}, fresh, 'session');
+    await automatic.find(tool => tool.name === 'canvas_nodes_create').execute('create', {
+      nodes: [{ title: '副本', type: 'video', sourceNodeId: 'a', referenceNodeIds: ['a'] }], finishTurn: true,
+    });
+    expect(requests[4].writeBaselines).toEqual({ 'node.patch:a:content': 'source', 'node.identity:a': 'reference' });
+    expect(requests[4]).not.toHaveProperty('finishTurn');
+    await automatic.find(tool => tool.name === 'canvas_nodes_update').execute('copy', {
+      expectedRevision: 12, updates: [{ nodeId: 'b', sourceNodeId: 'a' }], edit: { mode: 'append', text: '轻摆' },
+    });
+    expect(requests[5].writeBaselines).toEqual({ 'node.patch:a:content': 'source', 'node.patch:b:content': 'target' });
   } finally { await new Promise(resolve => server.close(resolve)); }
 });
 
@@ -73,6 +130,9 @@ test('Go descriptors drive default Pi discovery, calls and durable replay', asyn
   await bridge.loadDescriptors();
   const build = mode => bridge.buildTools('canvas-a',[],{aborted:false,...(mode ? {permissionMode:mode}: {})},newTurnAccumulator(),'session');
   const tools = build();
+  const search = tools.find(tool => tool.label === 'project.media.search');
+  expect(search.prepareArguments({ pageSize: 50 })).toEqual({ pageSize: 20 });
+  expect(search.prepareArguments({ page: 2, pageSize: 50 })).toEqual({ page: 2, pageSize: 50 });
   for (const id of ['canvas.script.rows.append','canvas.script.row.update','canvas.script.row.remove','canvas.storyboard_group.create','canvas.assets.import',
     'canvas.nodes.arrange','canvas.nodes.update','canvas.nodes.configure','canvas.edges.create','canvas.character.save','canvas.batch.rows.append']) {
    const tool = tools.find(tool => tool.label === id);

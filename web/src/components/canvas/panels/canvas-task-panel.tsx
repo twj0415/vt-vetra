@@ -64,6 +64,7 @@ export function CanvasTaskPanel({ projectId, nodes, activeTasks, readOnly, actio
     const [filter, setFilter] = useState<TaskFilter>("all");
     const [restoringId, setRestoringId] = useState("");
     const now = useSecondTick(board.running.length > 0);
+    const queuedCount = board.running.filter(entry => entry.queued).length;
     const total = board.running.length + board.attention.length + board.completedTotal;
     const showRunning = filter === "all" || filter === "running";
     const showAttention = filter === "all" || filter === "attention";
@@ -111,7 +112,7 @@ export function CanvasTaskPanel({ projectId, nodes, activeTasks, readOnly, actio
                 ) : (
                     <>
                         {showRunning ? (
-                            <TaskSection title="进行中" count={board.running.length} hidden={filter === "all" && !board.running.length} empty="没有进行中的任务">
+                            <TaskSection title="进行中" count={board.running.length} extra={queuedCount ? `其中 ${queuedCount} 条排队中` : undefined} hidden={filter === "all" && !board.running.length} empty="没有进行中的任务">
                                 {board.running.map((entry) => <RunningCard key={entry.key} entry={entry} now={now} readOnly={readOnly} actions={actions} />)}
                             </TaskSection>
                         ) : null}
@@ -170,7 +171,7 @@ function RunningCard({ entry, now, readOnly, actions }: { entry: CanvasTaskBoard
             <div className="canvas-task-card-main">
                 <button type="button" className="canvas-side-row-main" disabled={!node} onClick={() => node && actions.locateNode(node.id)}>
                     <span className="canvas-task-card-title">{entry.title}</span>
-                    <span className="canvas-task-card-meta">{entry.kind} · {view?.title || entry.stage}</span>
+                    <span className="canvas-task-card-meta">{view?.title || entry.stage} · {entry.kind}</span>
                 </button>
                 {view && view.bar !== "none" ? (
                     <div className={`canvas-task-progress${view.bar === "indeterminate" ? " is-indeterminate" : ""}`} role="progressbar" aria-label={`${entry.title}的生成进度`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={view.percent ?? undefined}>

@@ -10,6 +10,17 @@ import (
 	"testing"
 )
 
+func TestCreationAssistantHistoryAfterCompletion(t *testing.T) {
+	history := map[string]any{"active": nil, "turns": []any{map[string]any{
+		"contentParts": []any{map[string]any{"type": "thinking", "text": "private"}, map[string]any{"type": "text", "text": "reply"}},
+	}}, "loadedSkills": "private"}
+	projectCreationHistory(history)
+	data, err := json.Marshal(history)
+	if err != nil || strings.Contains(string(data), "private") || !strings.Contains(string(data), `"reply":"reply"`) {
+		t.Fatalf("unexpected public history: %s (%v)", data, err)
+	}
+}
+
 func TestCreationAssistantHTTPUsesVerifiedScopeAndRequestIdentity(t *testing.T) {
 	var forwarded []map[string]any
 	env := newAssistantTestEnv(t, func(env *assistantTestEnv) http.Handler {

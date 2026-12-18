@@ -140,22 +140,16 @@ export function CanvasNodePanelOverlay({ node, viewport, containerRef, panelWidt
         const measureAvailableArea = () => {
             viewportSize.width = container.clientWidth;
             viewportSize.height = container.clientHeight;
-            // 工具条分行时视图控制会上移，不能只按一行的高度留白。
             if (avoidBottomDock && editor) {
                 const bottom = container.getBoundingClientRect().bottom;
-                viewportSize.bottomReserve = CANVAS_MAIN_DOCK_CLEARANCE;
-                for (const bar of editor.querySelectorAll(".canvas-view-controls, .canvas-command-bar")) {
-                    const rect = bar.getBoundingClientRect();
-                    if (rect.height) viewportSize.bottomReserve = Math.max(viewportSize.bottomReserve, bottom - rect.top + 12);
-                }
+                const dock = editor.querySelector(".canvas-command-bar")?.getBoundingClientRect();
+                viewportSize.bottomReserve = Math.max(CANVAS_MAIN_DOCK_CLEARANCE, dock?.height ? bottom - dock.top + 12 : 0);
             }
             const reserve = avoidBottomDock ? PANEL_TOP_CLEARANCE + viewportSize.bottomReserve : 32;
             panel.style.setProperty("--node-panel-max-height", `${Math.max(1, viewportSize.height - reserve)}px`);
             measuredHeight = panel.offsetHeight || panelHeight;
             update(liveViewport);
         };
-        const dockPosition = new MutationObserver(measureAvailableArea);
-        if (avoidBottomDock && editor) dockPosition.observe(editor, { attributes: true, attributeFilter: ["style"] });
         const stopWatching = observeCanvasOcclusion(container, next => {
             insets = next;
             measureAvailableArea();
@@ -167,7 +161,6 @@ export function CanvasNodePanelOverlay({ node, viewport, containerRef, panelWidt
         });
         return () => {
             panelResize.disconnect();
-            dockPosition.disconnect();
             stopWatching();
             unsubscribeViewport();
             unsubscribeDrag();

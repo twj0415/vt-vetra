@@ -268,7 +268,7 @@ export function AssistantComposer({
             <AssistantComposerFooter settings={<>
                 {typeof modelContent === "function" ? modelContent(tools) : <>
                     {layout === "chat" ? tools : null}
-                    {modelContent ?? <AssistantModelPicker busy={disabled || Boolean(modelBusy)} />}
+                    {modelContent ?? <AssistantModelPicker disabled={disabled} busy={Boolean(modelBusy)} />}
                 </>}
                 {showContextUsage ? <AssistantContextUsageIndicator usage={contextUsage} busy={streaming} /> : null}
                 {onPermissionChange ? <Tooltip classNames={COMPOSER_TOOLTIP} title={`${activePermission.label} · ${permissionLocked ? "本轮权限已固定，结束后可更改" : activePermission.description}`}>

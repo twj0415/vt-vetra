@@ -32,6 +32,18 @@ test("normal freshly loaded React nodes pass against raw server nodes", async ()
 
 const noWait = { sleep: async () => {} };
 
+test("unrelated task progress before and during confirmation leaves the confirmed inputs valid", async () => {
+    const persisted = fixture();
+    persisted.nodes.push({ ...persisted.nodes[0], id: "other", metadata: { taskId: "task", taskStatus: "running", taskProgress: 1 } });
+    const live = structuredClone(persisted);
+    live.nodes[2].metadata!.taskProgress = 10;
+    const result = await prepareAssistantProposalSnapshot(proposal, () => live, async () => {
+        live.nodes[2].metadata!.taskProgress = 20;
+        return persisted;
+    });
+    expect(result.nodes[2].metadata?.taskProgress).toBe(10);
+});
+
 const mutations: [string, (state: ProposalSourceState) => void][] = [
     ["prompt before persistence", s => { s.nodes[0].metadata!.prompt = "changed"; }],
     ["reference resource", s => { s.nodes[1].metadata!.storageKey = "resource:r2"; }],

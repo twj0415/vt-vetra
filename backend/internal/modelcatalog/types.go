@@ -101,6 +101,10 @@ type ParameterSupport struct {
 }
 
 type VideoCapabilityConfig struct {
+	EndFrame                *bool                `json:"endFrame,omitempty"`
+	FrameAudio              bool                 `json:"frameAudio,omitempty"`
+	VideoSoundtrack         bool                 `json:"videoSoundtrack,omitempty"`
+	MaxReferenceFiles       int                  `json:"maxReferenceFiles,omitempty"`
 	MaxDurationByResolution map[string]int       `json:"maxDurationByResolution,omitempty"`
 	MixedFrameReferences    bool                 `json:"mixedFrameReferences,omitempty"`
 	LastFrameOnly           bool                 `json:"lastFrameOnly,omitempty"`
@@ -266,6 +270,7 @@ type ChannelModelCatalogOption struct {
 // MediaRef is the catalog/capability view of a reference asset. Adapters copy
 // the fields validation actually reads; they do not import app provider types.
 type MediaRef struct {
+	ID         string
 	URL        string
 	StorageKey string
 	Bytes      int64

@@ -24,6 +24,7 @@ type NodePlacement struct {
 	Selected []string    `json:"selected,omitempty"`
 	Previous []string    `json:"previous,omitempty"`
 	Anchors  []string    `json:"-"`
+	Layout   string      `json:"-"`
 	center   *NodePosition
 }
 
@@ -297,7 +298,15 @@ func placeNewNodes(items []*CreatedNode, obstacles []layoutItem, placement NodeP
 	if v := placement.View; v.Valid() {
 		aspect = min(3, max(0.5, (v.Right-v.Left)/(v.Bottom-v.Top)))
 	}
-	w, h := packNewNodes(items, aspect, grouped)
+	var w, h float64
+	switch placement.Layout {
+	case "column":
+		w, h = packRows(items, 1)
+	case "row":
+		w, h = packRows(items, len(items))
+	default:
+		w, h = packNewNodes(items, aspect, grouped)
+	}
 	pad, inset := 0.0, 0.0
 	if grouped {
 		pad, inset = groupPadding, groupTopInset

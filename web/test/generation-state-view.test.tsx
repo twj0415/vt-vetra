@@ -26,6 +26,7 @@ for (const [code, kind, action] of [
     ["timeout", "uncertain", "verify"], ["invalid_params", "invalid_input", "details"],
     ["moderation_reference", "moderation", "details"], ["input_too_large", "invalid_input", "details"],
     ["context_too_long", "invalid_input", "details"], ["auth", "channel", "details"],
+    ["channel_address", "channel", "details"],
     ["quota_user", "channel", "details"], ["local_disk_full", "local", "details"],
     ["results_missing", "no_result", "reread"], ["request_not_sent", "failed", "retry"],
 ] as const) test(`${code}: task, canvas and creation share state and safe action`, () => {
@@ -71,6 +72,33 @@ test("accepted provider task is shown as generating even while the host lifecycl
     expect(view.kind).toBe("generating");
     expect(view.title).toBe("正在生成图片");
     expect(view.percent).toBeNull();
+});
+
+test("remote queue order and sampling time stay distinct on the canvas and creation page", () => {
+    const now = Date.parse("2026-11-06T00:20:42Z");
+    const pending = task({ id: "later", type: "canvas_video", status: "running", state: "queued", stage: "queued", progress: 0, execution: { phase: "queued", ahead: 3 } });
+    const next = task({ ...pending, id: "next", execution: { phase: "queued", ahead: 1 } });
+    const sampling = task({ ...pending, id: "sampling", stage: "upstream_processing", state: "upstream_processing", progress: 30,
+        execution: { phase: "sampling", step: 6, steps: 20, startedAt: "2026-11-06T00:20:00Z" } });
+    const board = buildCanvasTaskBoard({ projectId: "canvas", activeTasks: [pending, sampling, next], nodes: [] });
+    expect(board.running.map(entry => [entry.task?.id, entry.queued, entry.progress])).toEqual([["sampling", false, 30], ["next", true, null], ["later", true, null]]);
+    const videoNode = (value: GenerationTask) => ({ ...node(value), type: CanvasNodeType.Video });
+    const waiting = canvasNodeStateView(videoNode(pending), { now })!;
+    expect(waiting.kind).toBe("queued");
+    expect(waiting.description).toBe("前面还有 3 条 · 已等 20 分 42 秒");
+    expect(waiting.bar).toBe("none");
+    const view = canvasNodeStateView(videoNode(sampling), { now })!;
+    expect(view).toEqual(creationTaskState(sampling, now, now, "video"));
+    expect(view.title).toBe("采样 6/20");
+    expect(view.badge).toBe("采样 30%");
+    expect(view.description).toBe("已执行 42 秒");
+    expect(resetGenerationTaskMetadata(videoNode(sampling).metadata).taskExecution).toBeUndefined();
+    for (const execution of [{ phase: "syncing" }, { phase: "running" }, { phase: "sampling", step: 20, steps: 20 }, { phase: "decoding" }, { phase: "combining" }] as const) {
+        const stage = generationStateFromTask({ ...sampling, execution }, { mediaKind: "video", progress: 0, now })!;
+        expect(stage.bar).toBe("indeterminate");
+        expect(stage.percent).toBeNull();
+        expect(stage.description).not.toContain("1–3");
+    }
 });
 
 for (const cancel of ["requested", "uncertain", undefined] as const) test(`unconfirmed cancellation ${cancel} preserves original task`, () => {

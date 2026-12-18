@@ -60,7 +60,7 @@
     transition: background-color var(--motion-dur-fast) ease, color var(--motion-dur-fast) ease;
 }
 .canvas-side-rail-button:hover { background: var(--canvas-chrome-hover); color: var(--canvas-chrome-ink); }
-.canvas-side-rail-button[aria-pressed="true"] { background: var(--canvas-side-active); color: var(--canvas-chrome-ink); }
+.canvas-side-rail-button:is([aria-pressed="true"], [aria-expanded="true"]) { background: var(--canvas-side-active); color: var(--canvas-chrome-ink); }
 .canvas-side-rail-button:focus-visible { outline: 2px solid var(--canvas-node-active-stroke); outline-offset: -2px; }
 .canvas-side-rail-icon { position: relative; display: grid; width: 28px; height: 20px; place-items: center; }
 .canvas-side-rail-icon > svg { width: 17px; height: 17px; stroke-width: 1.75; }

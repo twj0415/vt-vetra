@@ -287,9 +287,9 @@ export function useCanvasNodeOperations({
             return;
         }
 
-        const positions = group ? layoutCanvasNodes(candidates, "grid", "standard", group) : layoutCanvasAuto(candidates, connectionsRef.current);
+        const positions = layoutCanvasAuto(candidates, connectionsRef.current, { view: getCanvasView?.(), group, allNodes: currentNodes });
         commitNodes(applyCanvasArrangement(currentNodes, positions, group));
-    }, [commitNodes, connectionsRef, message, nodesRef, selectedNodeIdsRef]);
+    }, [commitNodes, connectionsRef, getCanvasView, message, nodesRef, selectedNodeIdsRef]);
 
     const spreadSelectedNodes = useCallback(() => {
         const currentNodes = nodesRef.current;

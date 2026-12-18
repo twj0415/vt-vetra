@@ -6,6 +6,7 @@ import (
 
 func taskMediaFromProvider(media providerMedia) modelcatalog.MediaRef {
 	return modelcatalog.MediaRef{
+		ID:         media.ID,
 		URL:        media.URL,
 		StorageKey: media.StorageKey,
 		Bytes:      media.Bytes,

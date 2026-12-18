@@ -166,6 +166,7 @@ type Parameter struct {
 }
 
 type Metadata struct {
+	Workflows               []ManifestWorkflow         `json:"-"`
 	ModelCapabilities       map[string]json.RawMessage `json:"modelCapabilities,omitempty"`
 	ID                      string                     `json:"id"`
 	Version                 string                     `json:"version"`

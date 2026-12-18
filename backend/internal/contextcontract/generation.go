@@ -83,6 +83,81 @@ type Reference struct {
 	Role       string `json:"role"`
 }
 
+type VideoSelection struct {
+	Mode  string   `json:"videoMode"`
+	First string   `json:"videoStartFrameNodeId"`
+	Last  string   `json:"videoEndFrameNodeId"`
+	Muted []string `json:"videoMutedInputs"`
+}
+
+// Apply the user's roles before freezing the result. Only references selected
+// by preparation may be rebound, never introduce additional resources here.
+func (e Envelope) BindVideoSelection(result *Result) error {
+	raw := e.Input.Preferences.Options["videoIntent"]
+	if e.Input.Kind != "video" || result.Status != "ready" || raw == "" {
+		return nil
+	}
+	var selection VideoSelection
+	invalid := errors.New("视频素材与所选模式不一致，请重新绑定")
+	if json.Unmarshal([]byte(raw), &selection) != nil {
+		return invalid
+	}
+	switch selection.Mode {
+	case "":
+		return nil
+	case "text_to_video":
+		if len(result.References) != 0 {
+			return invalid
+		}
+		return nil
+	case "image_to_video", "reference_to_video":
+		if len(result.References) == 0 {
+			return invalid
+		}
+	default:
+		return invalid
+	}
+	if len(result.References) != len(e.Input.Media) {
+		return invalid
+	}
+	byResource := make(map[string]Reference, len(result.References))
+	for _, ref := range result.References {
+		byResource[ref.ResourceID] = ref
+	}
+	matchedFirst, matchedLast := selection.First == "", selection.Last == ""
+	images := 0
+	for i, media := range e.Input.Media {
+		ref, ok := byResource[media.ResourceID]
+		if !ok {
+			return invalid
+		}
+		delete(byResource, media.ResourceID)
+		result.References[i] = ref
+		if ref.Role == "motion" || ref.Role == "audio" {
+			continue
+		}
+		id := media.AssetID
+		if id == "" {
+			id = ref.ResourceID
+		}
+		images++
+		switch {
+		case id == selection.First:
+			result.References[i].Role, matchedFirst = "first-frame", true
+		case id == selection.Last:
+			result.References[i].Role, matchedLast = "last-frame", true
+		case selection.Mode == "image_to_video":
+			return invalid
+		case ref.Role == "first-frame" || ref.Role == "last-frame":
+			result.References[i].Role = "composition"
+		}
+	}
+	if !matchedFirst || !matchedLast || selection.Mode == "image_to_video" && images == 0 {
+		return invalid
+	}
+	return nil
+}
+
 type Result struct {
 	ContextSnapshot *Snapshot `json:"contextSnapshot,omitempty"`
 	SchemaVersion   int       `json:"schemaVersion,omitempty"`
@@ -113,6 +188,7 @@ var skillTag = regexp.MustCompile(`@\[skill:[^\]]+\]`)
 
 var allowedOptionKeys = map[string]struct{}{
 	"generationParameters": {},
+	"videoIntent":          {},
 	"size":                 {}, "quality": {}, "transparentBackground": {}, "videoSeconds": {}, "vquality": {},
 	"videoGenerateAudio": {}, "videoWatermark": {}, "videoArkPrivateAssetUpload": {},
 	"seedreamMode": {}, "seedreamMaxImages": {}, "seedreamOutputFormat": {}, "seedreamOptimize": {}, "seedreamWatermark": {},

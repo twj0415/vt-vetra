@@ -1,12 +1,16 @@
 import { Button, Tooltip } from "antd";
 import { FileText, Film, ImageIcon, Music2, RotateCcw } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { VideoMaterialTools, VideoSoundtrackButton, type VideoMaterialActions, type VideoModeProps } from "@/components/video-mode-picker";
+import { activeVideoMode, supportsEndFrame, videoFramePair } from "@/lib/video-mode";
+import { creationMediaId } from "./creation-upload";
 import { AssistantCompactAttachment, AttachmentPreview } from "@/components/assistant/assistant-attachments";
 import { assistantAttachmentFileKind } from "@/lib/assistant-attachment-files";
 import type { AssistantAttachment } from "@/services/api/agent-assistant";
 import type { CreationInputUpload, useCreationInput } from "./use-creation-input";
 
-function InputAttachment({ attachment, upload, disabled, onRemove, onRetry }: {
+function InputAttachment({ attachment, upload, disabled, onRemove, onRetry, children }: {
+    children?: ReactNode;
     attachment?: AssistantAttachment;
     upload?: CreationInputUpload;
     disabled?: boolean;
@@ -46,17 +50,50 @@ function InputAttachment({ attachment, upload, disabled, onRemove, onRetry }: {
     </Tooltip> : undefined;
     return <AssistantCompactAttachment name={name} kind={kind} preview={preview} expanded={expanded} feedback={<>
         {feedback}
+        {children}
         {upload?.error ? <span className="sr-only" role="alert">{name} 上传失败：{upload.error}，可重试或移除。</span> : null}
     </>} onRemove={onRemove} removeDisabled={disabled} />;
 }
 
-export function CreationInputAttachments({ input, disabled }: { input: Pick<ReturnType<typeof useCreationInput>, "attachments" | "uploads" | "attachmentPosition" | "setAttachments" | "retry" | "removeUpload">; disabled?: boolean }) {
+export function CreationInputAttachments({ input, disabled, video, ...actions }: VideoMaterialActions & {
+    input: Pick<ReturnType<typeof useCreationInput>, "attachments" | "uploads" | "attachmentPosition" | "setAttachments" | "retry" | "removeUpload">;
+    disabled?: boolean;
+    video?: VideoModeProps;
+}) {
+    const mode = video && activeVideoMode(video.profile, video.input, video.selection);
+    const images = input.attachments.filter(item => item.kind === "image");
+    const pair = video && mode === "image_to_video" ? videoFramePair(video.selection, images.map(creationMediaId), supportsEndFrame(video.profile)) : undefined;
+    const visible = input.attachments.filter(item => !pair || item.kind !== "image" || ![pair.first, pair.last].includes(creationMediaId(item)));
     const items = [
-        ...input.attachments.map(attachment => ({ order: input.attachmentPosition(attachment.resourceId), attachment, upload: undefined as CreationInputUpload | undefined })),
+        ...visible.map(attachment => ({ order: input.attachmentPosition(attachment.resourceId), attachment, upload: undefined as CreationInputUpload | undefined })),
         ...input.uploads.map(upload => ({ order: upload.order, attachment: undefined as AssistantAttachment | undefined, upload })),
     ].sort((left, right) => left.order - right.order);
-    if (!items.length) return null;
-    return <div className="canvas-assistant-attachments assistant-attachments-compact thin-scrollbar creation-input-attachments">{items.map(item => <InputAttachment key={item.order} attachment={item.attachment} upload={item.upload} disabled={disabled}
-        onRemove={() => { if (disabled) return; if (item.upload) input.removeUpload(item.upload.id); else input.setAttachments(attachments => attachments.filter(attachment => attachment.resourceId !== item.attachment!.resourceId)); }}
-        onRetry={() => { if (!disabled && item.upload) input.retry(item.upload.id); }} />)}</div>;
+    if (!items.length && (!video || mode === "text_to_video")) return null;
+    const remove = (id: string) => input.setAttachments(attachments => attachments.filter(item => creationMediaId(item) !== id));
+    const referenceLabel = (item?: AssistantAttachment) => {
+        if (!video || mode !== "reference_to_video" || !item || item.kind === "file") return null;
+        const index = input.attachments.filter(entry => entry.kind === item.kind).indexOf(item);
+        const label = { image: "图片", video: "视频", audio: "音频" }[item.kind];
+        return <>
+            <span className="video-reference-label">{label}{index + 1}</span>
+            {item.kind === "video" && video.profile.videoSoundtrack && <VideoSoundtrackButton {...video} compact index={index} video={{ id: creationMediaId(item), name: item.name }} />}
+        </>;
+    };
+    return <div className="canvas-assistant-attachments assistant-attachments-compact thin-scrollbar creation-input-attachments">
+        {video && <VideoMaterialTools {...video} {...actions} onRemoveFrame={remove} images={images.map(item => ({
+            id: creationMediaId(item), name: item.name, thumbnail: <AttachmentPreview attachment={item} compact />, preview: <AttachmentPreview attachment={item} />,
+        }))} />}
+        {items.map(({ order, attachment, upload }) => <InputAttachment key={order} attachment={attachment} upload={upload} disabled={disabled}
+            onRemove={() => {
+                if (disabled) return;
+                if (upload) return input.removeUpload(upload.id);
+                if (!attachment) return;
+                const id = creationMediaId(attachment);
+                remove(id);
+                if (video?.selection.videoStartFrameNodeId === id) video.onChange({ videoStartFrameNodeId: undefined });
+                if (video?.selection.videoEndFrameNodeId === id) video.onChange({ videoEndFrameNodeId: undefined });
+                if (video?.selection.videoMutedInputs?.includes(id)) video.onChange({ videoMutedInputs: video.selection.videoMutedInputs.filter(key => key !== id) });
+            }}
+            onRetry={() => { if (!disabled && upload) input.retry(upload.id); }}>{referenceLabel(attachment)}</InputAttachment>)}
+    </div>;
 }

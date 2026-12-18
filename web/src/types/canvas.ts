@@ -396,6 +396,7 @@ export type CanvasNodeMetadata = {
     attemptGroupId?: string;
     taskStatus?: "queued" | "running" | "succeeded" | "failed" | "cancelled" | string;
     taskProgress?: number;
+    taskExecution?: import("@/services/api/task-center").GenerationTask["execution"];
     taskStage?: string;
     taskState?: import("@/services/api/task-center").GenerationTaskLifecycleState;
     taskResultState?: import("@/services/api/task-center").GenerationTaskResultState;
@@ -432,6 +433,8 @@ export type CanvasNodeMetadata = {
     };
     sessionId?: string;
     videoEditOperation?: CanvasVideoEditOperation;
+    videoMode?: import("@/lib/video-mode").VideoMode;
+    videoMutedInputs?: string[];
     videoMergeSourceNodeIds?: string[];
     arkPrivateAssetUpload?: string;
     videoCameraMoveId?: string;

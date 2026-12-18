@@ -1002,7 +1002,7 @@ export function useCanvasUpload({
         return batch;
     }, [createAssetPayloadNode, getCanvasView, nodesRef]);
 
-    const insertAssetPayloads = useCallback(async (payloads: InsertAssetPayload[], origin: Position, failureMessage: string, expectedScope?: CapturedUserScope): Promise<CanvasNodeData[]> => {
+    const insertAssetPayloads = useCallback(async (payloads: InsertAssetPayload[], origin: Position, failureMessage: string, expectedScope?: CapturedUserScope, referenceTargetId?: string): Promise<CanvasNodeData[]> => {
         if (expectedScope) assertUserScope(expectedScope);
         const owner = lifetime.capture(canvasId);
         let created: CanvasNodeData[] = [];
@@ -1017,6 +1017,17 @@ export function useCanvasUpload({
                     return created;
                 },
                 apply: (nodes) => {
+                    if (referenceTargetId) {
+                        const target = nodesRef.current.find(node => node.id === referenceTargetId);
+                        if (!target) return;
+                        const placed = [...nodesRef.current];
+                        for (const node of nodes) {
+                            placed.push({ ...node, position: connectedNodePosition(placed, target, node, "target") });
+                        }
+                        nodesRef.current = placed;
+                        setNodes(placed);
+                        return;
+                    }
                     revealNewNodes?.(nodes);
                     setNodes((current) => {
                         const next = [...current, ...nodes];
@@ -1060,8 +1071,8 @@ export function useCanvasUpload({
     }, [getCanvasCenter, insertAssetPayloads]);
 
     /** 资产面板的点击和拖放：不经过素材库弹窗的插入位置，缺省放在可见区域中央。 */
-    const insertAssetsAt = useCallback(async (payloads: InsertAssetPayload[], position?: Position, expectedScope?: CapturedUserScope): Promise<CanvasNodeData[]> => {
-        return insertAssetPayloads(payloads, position || getCanvasCenter(), "素材插入失败", expectedScope);
+    const insertAssetsAt = useCallback(async (payloads: InsertAssetPayload[], position?: Position, expectedScope?: CapturedUserScope, referenceTargetId?: string): Promise<CanvasNodeData[]> => {
+        return insertAssetPayloads(payloads, position || getCanvasCenter(), "素材插入失败", expectedScope, referenceTargetId);
     }, [getCanvasCenter, insertAssetPayloads]);
 
     dropDraggedAssetsRef.current = (token, position) => {

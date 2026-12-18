@@ -67,7 +67,7 @@ func RouteFailureCode(info FailureInfo) string {
 		return fmt.Sprintf("upstream_%d", info.StatusCode)
 	}
 	// Image recovery means an earlier send may have landed; its code must not claim otherwise.
-	if info.RequestNotSent && !info.ImageRecovery {
+	if (info.PreparationFailed || info.RequestNotSent) && !info.ImageRecovery {
 		return "request_not_sent"
 	}
 	return "submission_unknown"

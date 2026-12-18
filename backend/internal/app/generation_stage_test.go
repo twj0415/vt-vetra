@@ -8,9 +8,67 @@ import (
 
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
+	"infinite-canvas/backend/internal/database"
 	"infinite-canvas/backend/internal/model"
 	"infinite-canvas/backend/internal/repository"
 )
+
+func TestExecutionProgressTaskAndSummary(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sqlDB.Close()
+	sqlDB.SetMaxOpenConns(1)
+	if err := database.MigrateLocalSchema(db); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewLocal(repository.New(db), t.TempDir())
+	expires := time.Now().Add(time.Minute)
+	task := model.Task{ID: "execution", UserID: "local", Type: "canvas_video", Status: model.TaskStatusRunning, Attempts: 1, LeaseOwner: "worker", LeaseExpiresAt: &expires}
+	if err := db.Create(&task).Error; err != nil {
+		t.Fatal(err)
+	}
+	port := appTaskStagePort{service: svc, task: task}
+	for _, tc := range []struct {
+		execution model.TaskExecutionProgress
+		state     string
+		percent   int
+	}{
+		{model.TaskExecutionProgress{Phase: "queued", Ahead: 2}, "queued", 0},
+		{model.TaskExecutionProgress{Phase: "sampling", Step: 6, Steps: 20}, "upstream_processing", 30},
+		{model.TaskExecutionProgress{Phase: "sampling", Step: 20, Steps: 20}, "upstream_processing", 30},
+		{model.TaskExecutionProgress{Phase: "combining"}, "upstream_processing", 30},
+	} {
+		if err := port.SetExecution(t.Context(), tc.execution); err != nil {
+			t.Fatal(err)
+		}
+		got, err := svc.Task(task.UserID, task.ID)
+		if err != nil || got.State != tc.state || got.Status != model.TaskStatusRunning || got.Execution == nil || *got.Execution != tc.execution || got.Progress != tc.percent {
+			t.Fatalf("detail for %s: %+v %v", tc.execution.Phase, got, err)
+		}
+		list, err := svc.Tasks(task.UserID, 5)
+		if err != nil || len(list) != 1 || string(list[0].State) != tc.state || list[0].Execution == nil || *list[0].Execution != tc.execution || list[0].Progress != tc.percent {
+			t.Fatalf("list for %s: %+v %v", tc.execution.Phase, list, err)
+		}
+	}
+	if _, err := svc.Task("other", task.ID); err == nil {
+		t.Fatal("progress accessible to another workspace")
+	}
+	port.task.LeaseOwner = "stale"
+	if err := port.SetExecution(t.Context(), model.TaskExecutionProgress{Phase: "queued"}); !errors.Is(err, repository.ErrTaskStateConflict) {
+		t.Fatal("stale worker updated progress", err)
+	}
+	task.Stage = "upstream_processing"
+	task.Attempts++
+	if svc.taskExecutionProgress(task) != nil {
+		t.Fatal("new attempt inherited previous progress")
+	}
+}
 
 func TestGenerationStageLeaseAndCancellation(t *testing.T) {
 	for _, tc := range []struct {

@@ -74,6 +74,7 @@ test("answered groups are summarised together and the message pairs each questio
     const answers = [{ turnId: "origin", questionId: question.id, text: "竖版" }, { turnId: "origin", questionId: second.id, text: "一只猫" }];
     const html = group({ answers });
     expect(html).toContain("已回答 2 个问题"); expect(html).toContain("一只猫"); expect(html).not.toContain("<button");
+    expect(group({ answers, collapseAnswers: true })).toContain('<details class="creation-question-history-group"><summary>已回答 2 个问题');
     expect(questionGroupMessage([{ question, answer: answers[0] }, { question: second, answer: answers[1] }])).toBe("采用什么尺寸？\n竖版\n\n画面主体是什么？\n一只猫");
     expect(questionGroupMessage([{ question, answer: answers[0] }])).toBe("竖版");
 });

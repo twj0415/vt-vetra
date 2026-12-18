@@ -79,23 +79,32 @@ func opCanvasTimelineUpdate(ctx *Context, params json.RawMessage) (any, error) {
 }
 
 func timelineSources(ctx *Context, doc map[string]any, project *editing.Project) ([]editing.SourceMeta, error) {
-	nodes := map[string]map[string]any{}
+	currentByNode := map[string]string{}
+	referencesByNode := map[string]map[string]bool{}
 	allowed := map[string]bool{}
 	assetForResource := map[string]string{}
 	for _, raw := range canvasNodes(doc) {
-		if node, ok := raw.(map[string]any); ok {
-			if id, ok := node["id"].(string); ok {
-				nodes[id] = node
-			}
-			collectMediaResourceIDs(node, allowed)
-			if metadata, ok := node["metadata"].(map[string]any); ok {
-				if assetID, ok := metadata["assetId"].(string); ok && assetID != "" {
-					ids := map[string]bool{}
-					collectMediaResourceIDs(node, ids)
-					for id := range ids {
-						assetForResource[id] = assetID
-					}
-				}
+		node, _ := raw.(map[string]any)
+		nodeID, _ := node["id"].(string)
+		ids := map[string]bool{}
+		collectMediaResourceIDs(node, ids)
+		referencesByNode[nodeID] = ids
+		current := currentMediaResourceID(node, ids)
+		metadata, _ := node["metadata"].(map[string]any)
+		versions, _ := metadata["mediaVersions"].([]any)
+		for id := range ids {
+			allowed[id] = true
+		}
+		currentByNode[nodeID] = current
+		if assetID, _ := metadata["assetId"].(string); current != "" && assetID != "" {
+			assetForResource[current] = assetID
+		}
+		for _, version := range versions {
+			item, _ := version.(map[string]any)
+			media, _ := item["media"].(map[string]any)
+			assetID, _ := media["assetId"].(string)
+			if id := primaryResourceID(media); id != "" && assetID != "" && assetForResource[id] == "" {
+				assetForResource[id] = assetID
 			}
 		}
 	}
@@ -107,7 +116,7 @@ func timelineSources(ctx *Context, doc map[string]any, project *editing.Project)
 			previousClips[clip.ID] = clip
 			if id, ok := editing.MediaResourceID(clip); ok {
 				allowed[id] = true
-				if clip.DirectMedia.AssetID != "" {
+				if clip.DirectMedia.AssetID != "" && assetForResource[id] == "" {
 					assetForResource[id] = clip.DirectMedia.AssetID
 				}
 			}
@@ -130,23 +139,17 @@ func timelineSources(ctx *Context, doc map[string]any, project *editing.Project)
 			return nil, PermissionDenied("timeline_source_not_authorized", "时间线只接受已关联的资源引用")
 		}
 		if clip.NodeID != "" {
-			node, ok := nodes[clip.NodeID]
+			current, ok := currentByNode[clip.NodeID]
 			if !ok {
 				return nil, PermissionDenied("node_not_in_canvas", "时间线节点不属于当前画布")
 			}
-			ids := map[string]bool{}
-			collectMediaResourceIDs(node, ids)
-			if direct {
-				if !ids[resourceID] {
-					return nil, PermissionDenied("timeline_source_not_authorized", "节点与时间线资源不一致")
-				}
-			} else {
-				if len(ids) != 1 {
+			if !direct {
+				if current == "" {
 					return nil, InvalidArg("timeline_resource_required", "时间线节点须明确关联一个资源")
 				}
-				for id := range ids {
-					resourceID = id
-				}
+				resourceID = current
+			} else if !referencesByNode[clip.NodeID][resourceID] {
+				return nil, PermissionDenied("timeline_source_not_authorized", "节点与时间线资源不一致")
 			}
 		} else if !direct {
 			return nil, InvalidArg("timeline_resource_required", "时间线片段需要节点或资源引用")

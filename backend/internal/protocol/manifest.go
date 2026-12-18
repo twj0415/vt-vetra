@@ -360,6 +360,12 @@ func normalizeManifestForProvider(manifest *Manifest, index int) error {
 	manifest.Metadata.Scopes = provider.Scopes
 	manifest.Metadata.Parameters = provider.Parameters
 	manifest.Metadata.ModelCapabilities = provider.ModelCapabilities
+	manifest.Metadata.Workflows = nil
+	for _, workflow := range manifest.Contributes.Workflows {
+		if workflow.ProviderID == provider.ID {
+			manifest.Metadata.Workflows = append(manifest.Metadata.Workflows, workflow)
+		}
+	}
 	manifest.Metadata.Create = operationSummary(provider.Create)
 	manifest.Metadata.Poll = operationSummaryPtr(provider.Poll)
 	manifest.Metadata.Cancel = operationSummaryPtr(provider.Cancel)

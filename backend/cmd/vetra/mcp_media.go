@@ -60,6 +60,24 @@ func operationMCPResult(name string, raw json.RawMessage) *mcp.CallToolResult {
 }
 
 func businessMCPResult(tool businessTool, raw json.RawMessage) *mcp.CallToolResult {
+	if tool.Path == "/creation-view" {
+		var view map[string]any
+		if err := json.Unmarshal(raw, &view); err != nil {
+			return toolError(err)
+		}
+		if image, ok := view["image"].(string); ok && image != "" {
+			block, err := mediaContent("image/jpeg", image)
+			if err != nil {
+				return toolError(err)
+			}
+			delete(view, "image")
+			metadata, err := json.Marshal(view)
+			if err != nil {
+				return toolError(err)
+			}
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(metadata)}, block}}
+		}
+	}
 	if tool.Method == "GET" && tool.Path == "/resources/:id/file" {
 		var file struct {
 			MIMEType string `json:"mimeType"`

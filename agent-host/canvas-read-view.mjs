@@ -6,7 +6,7 @@ const pointer = parts => parts.length ? '/' + parts.map(p => String(p).replace(/
 const bytes = value => Buffer.byteLength(JSON.stringify(value), 'utf8');
 const noisy = new Set(['taskFailureDiagnostics', 'generationFailureDiagnostics']);
 
-export function canvasDraftContext(data, selectedNodeIds = []) {
+export function canvasDraftContext(data, selectedNodeIds = [], instruction = '') {
   const canvas = data?.result?.canvas;
   if (!Number.isSafeInteger(canvas?.revision)) throw Error('canvas_read_revision_missing');
   const nodes = Array.isArray(canvas.nodes) ? canvas.nodes : [];
@@ -22,6 +22,7 @@ export function canvasDraftContext(data, selectedNodeIds = []) {
     const draft = {
       id: node.id, type: node.type, title: excerpt(node.title, 120),
       text: excerpt(body, 1000), textPartial: typeof body === 'string' && body.length > 1000 || undefined,
+      ...(typeof body === 'string' ? { fieldPath: node.metadata?.content == null ? '/content' : '/metadata/content' } : {}),
       ...(Array.isArray(storyboard?.rows) ? {
         rows: storyboard.rows.slice(0, 5).map(row => ({
           id: row.id, shot: row.shotNumber, dialogue: excerpt(row.dialogue, 240), plot: excerpt(row.plotDescription, 180),
@@ -33,7 +34,17 @@ export function canvasDraftContext(data, selectedNodeIds = []) {
     if (remaining < 0) break;
     drafts.push(draft);
   }
-  return { canvasId: data.result.canvasId ?? canvas.id, revision: canvas.revision, drafts, omittedDrafts: relevant.length - drafts.length };
+  const context = { canvasId: data.result.canvasId ?? canvas.id, revision: canvas.revision, drafts, omittedDrafts: relevant.length - drafts.length };
+  // Use the already-authorized snapshot for spatial edits. A partial index can
+  // misidentify a pair, so leave large canvases to the paginated layout tool.
+  if (nodes.length && nodes.length <= 96 && /左右|[左右上下](?:侧|边|面|方|列|排)|对应|逐个|每个节点|全部节点|所有.{0,6}节点|批量/u.test(instruction)) {
+    const layout = {
+      fields: ['id', 'type', 'titleExcerpt', 'x', 'y', 'parentId', 'locked'],
+      rows: nodes.map(node => [node.id, node.type, excerpt(node.title, 48), node.position?.x, node.position?.y, node.parentId, node.metadata?.locked === true]),
+    };
+    if (bytes(layout) <= 12000) context.layout = layout;
+  }
+  return context;
 }
 
 function readPage(request, values, budget, transform, offset, overflow) {
@@ -65,7 +76,8 @@ export const CANVAS_READ_VIEW_SCHEMA = {
   properties: {
     section: { type: 'string', enum: ['nodes', 'connections', 'canvas', 'layout'], description: 'layout 仅返回节点名称、类型、分组归属、位置和尺寸，适合批量排版和查找组内成员。' },
     nodeId: { type: 'string', description: '按真实节点 ID 定位；可搭配 fieldPath 读取完整字段' },
-    fieldPath: { type: 'string', description: 'JSON Pointer，例如 /metadata/prompt、/metadata/taskFailureDiagnostics；相对于指定节点或 section=canvas 的画布' },
+    nodeIds: { type: 'array', minItems: 1, maxItems: 32, uniqueItems: true, items: { type: 'string', minLength: 1 }, description: '按顺序批量读同一字段，例如 /metadata/composerContent。省略 fieldPath 时读取节点摘要。长字段沿每项的 readView 续读。' },
+    fieldPath: { type: 'string', description: '相对节点或 section=canvas 的 JSON Pointer。正文 /metadata/content，媒体编辑稿 /metadata/composerContent，原提示词 /metadata/prompt。/metadata 是对象，用 offset 和 limit 分页。' },
     offset: { type: 'integer', minimum: 0, description: '数组或对象字段分页起点' },
     limit: { type: 'integer', minimum: 1, maximum: MAX_ITEMS, description: '仅用于记录条数，最多 50 条。读取正文时省略。' },
     textLength: { type: 'integer', minimum: 1, maximum: MAX_TEXT, description: '原文字符数，默认 8000。首次读取正文只需 nodeId 和 fieldPath。' },
@@ -91,7 +103,8 @@ export function canvasReadView(data, request = {}) {
     if (request[key] !== undefined && (!Number.isSafeInteger(request[key]) || request[key] < (key === 'limit' ? 1 : 0))) throw Error('invalid_canvas_read_view');
   }
   if (request.limit > MAX_ITEMS || (request.section !== undefined && !CANVAS_READ_VIEW_SCHEMA.properties.section.enum.includes(request.section))) throw Error('invalid_canvas_read_view');
-  if (request.textLength !== undefined && (!Number.isSafeInteger(request.textLength) || request.textLength < 1 || request.textLength > MAX_TEXT || !request.fieldPath)) throw Error('invalid_canvas_read_view');
+  if (request.textLength !== undefined && (!Number.isSafeInteger(request.textLength) || request.textLength < 1 || request.textLength > MAX_TEXT)) throw Error('invalid_canvas_read_view');
+  if (!request.fieldPath && (request.textOffset || (request.textLength && !request.nodeId && !request.nodeIds))) throw Error('invalid_canvas_read_view');
   if (request.nodeId !== undefined && typeof request.nodeId !== 'string' || request.fieldPath !== undefined && typeof request.fieldPath !== 'string') throw Error('invalid_canvas_read_view');
   const doc = data?.result?.canvas;
   if (!doc || typeof doc !== 'object' || Array.isArray(doc)) throw Error('invalid_canvas_read_result');
@@ -119,7 +132,31 @@ export function canvasReadView(data, request = {}) {
   const page = (values, budget, transform, offset = request.offset ?? 0, overflow) =>
     readPage(request, values, budget, transform, offset, overflow);
   let output;
-  if (request.section === 'layout') {
+  const ids = request.nodeIds;
+  if (ids !== undefined) {
+    if (!Array.isArray(ids) || ids.length < 1 || ids.length > 32 || new Set(ids).size !== ids.length ||
+        ids.some(id => typeof id !== 'string' || !id.trim()) || request.nodeId !== undefined ||
+        (request.section && !['nodes', 'connections'].includes(request.section)) ||
+        (request.section === 'connections' && request.fieldPath !== undefined)) {
+      throw Error('invalid_canvas_read_view');
+    }
+  }
+  if (ids && request.section !== 'connections') {
+    const singleView = nodeId => ({ nodeId, fieldPath: request.fieldPath, expectedRevision: revision,
+      textOffset: request.textOffset, textLength: request.textLength });
+    const result = page(ids, 30000, nodeId => {
+      const view = singleView(nodeId);
+      const { value, readView } = canvasReadView(data, view).result;
+      if (readView.complete) return { nodeId, value };
+      if (!request.fieldPath) return { nodeId, value, complete: false, readView: view };
+      if (request.textLength && readView.nextTextOffset !== undefined) {
+        return { nodeId, value, complete: false, readView: { ...view, textOffset: readView.nextTextOffset } };
+      }
+      return { nodeId, complete: false, readView: view };
+    }, request.offset ?? 0, nodeId => ({ nodeId, complete: false, readView: singleView(nodeId) }));
+    const complete = result.page.recordsComplete && result.items.every(item => item.complete !== false);
+    output = { ...base, values: result.items, readView: { fieldPath: request.fieldPath, ...result.page, complete } };
+  } else if (request.section === 'layout') {
     if (request.nodeId || request.fieldPath !== undefined || request.textOffset !== undefined) throw Error('invalid_canvas_read_view');
     const result = page(nodes, 30000, node => ({
       id: node.id, type: node.type, title: typeof node.title === 'string' ? node.title.slice(0, 120) : undefined,
@@ -132,16 +169,27 @@ export function canvasReadView(data, request = {}) {
   } else if (request.nodeId || request.fieldPath !== undefined || request.section === 'canvas') {
     let selected = request.nodeId ? nodes.find(node => node?.id === request.nodeId) : doc;
     if (!selected) throw Error('canvas_read_node_missing');
-    const parts = request.fieldPath === undefined || request.fieldPath === '' ? [] : request.fieldPath.split('/').slice(1).map(p => p.replace(/~1/g, '/').replace(/~0/g, '~'));
     if (request.fieldPath && !request.fieldPath.startsWith('/')) throw Error('invalid_canvas_field_path');
     const optionalError = request.nodeId && request.fieldPath === '/metadata/errorDetails';
-    for (const part of parts) {
-      if (optionalError && !Object.hasOwn(selected ?? {}, part)) {
-        selected = null;
-        break;
+    const fallbackDraft = request.nodeId && request.fieldPath === '/metadata/composerContent' &&
+      ['image', 'video', 'audio'].includes(selected.type) && selected.metadata?.composerContent == null;
+    const parts = (request.fieldPath ?? '').split('/').slice(1).map(p => p.replace(/~1/g, '/').replace(/~0/g, '~'));
+    if (fallbackDraft) {
+      // Match the editor without mutating the canvas or restoring an explicitly cleared draft.
+      selected = selected.metadata?.prompt ?? '';
+    } else {
+      for (const part of parts) {
+        if (optionalError && !Object.hasOwn(selected ?? {}, part)) {
+          selected = null;
+          break;
+        }
+        if (!selected || typeof selected !== 'object' || !Object.hasOwn(selected, part)) {
+          const hint = request.nodeId && ['/text', '/content'].includes(request.fieldPath) && typeof selected?.metadata?.content === 'string'
+            ? ': 正文请读取 /metadata/content' : '';
+          throw Error(`canvas_read_field_missing${hint}`);
+        }
+        selected = selected[part];
       }
-      if (!selected || typeof selected !== 'object' || !Object.hasOwn(selected, part)) throw Error('canvas_read_field_missing');
-      selected = selected[part];
     }
     let value, pagination;
     if (optionalError && selected == null) {
@@ -154,8 +202,9 @@ export function canvasReadView(data, request = {}) {
       // UTF-8 can use four bytes per character, safely below official 50KiB.
       const next = offset + value.length;
       pagination = { textOffset: offset, characters: selected.length, recordsComplete: next >= selected.length,
+        ...(fallbackDraft ? { note: '节点没有独立草稿，按编辑器规则读取 metadata.prompt，缺省为空。' } : {}),
         ...(next < selected.length ? { nextTextOffset: next } : {}) };
-    } else if (request.textLength !== undefined) {
+    } else if (request.textLength !== undefined && (request.textOffset || !selected || typeof selected !== 'object')) {
       throw Error('canvas_read_text_expected: 非字符串字段请用 offset 和 limit 分页');
     } else if (selected && typeof selected === 'object' && request.fieldPath !== undefined) {
       const entries = Array.isArray(selected) ? selected.map((v, i) => [i, v]) : Object.entries(selected);
@@ -171,15 +220,18 @@ export function canvasReadView(data, request = {}) {
       complete: pagination.recordsComplete && partialFields === 0, partialFields } };
   } else {
     const section = request.section ?? 'nodes';
-    const values = section === 'connections' ? (doc.connections ?? []) : nodes;
+    const connections = doc.connections ?? [];
+    const values = section === 'nodes' ? nodes : ids
+      ? connections.filter(edge => ids.includes(edge.fromNodeId) || ids.includes(edge.toNodeId)) : connections;
+    const edgePath = index => ['connections', ids ? connections.indexOf(values[index]) : index];
     const result = page(values, section === 'nodes' ? 21000 : 28000, (value, index) => {
       if (section === 'nodes') {
         rootRead.nodeId = value.id; delete rootRead.section;
         return compact(value);
       }
       rootRead.section = 'canvas'; delete rootRead.nodeId;
-      return compact(value, ['connections', index]);
-    }, request.offset ?? 0, (value, index) => shortened(value, section === 'nodes' ? [] : ['connections', index]));
+      return compact(value, edgePath(index));
+    }, request.offset ?? 0, (value, index) => shortened(value, section === 'nodes' ? [] : edgePath(index)));
     let edges, nodeIndex;
     if (section === 'nodes') {
       nodeIndex = page(nodes, 7000, node => ({ id: node.id, type: node.type,

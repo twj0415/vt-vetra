@@ -131,13 +131,14 @@ func openVideoDownloadResponse(req *http.Request, limit int64) (*http.Response, 
 	if !SameProviderOrigin(credentials.Origin, req.URL.String()) {
 		stripVideoCredentialQuery(req.URL, credentials.Values)
 	}
-	if _, err := outbound.ValidateOutboundURL(req.URL.String()); err != nil {
+	client, err := generationHTTPClient(req, 0)
+	if err != nil {
 		return nil, err
 	}
 	runtime, _ := RuntimeFromContext(req.Context())
 	observation := TransportObservation{Request: req, StartedAt: time.Now(), ResponseLimitBytes: limit}
 	trace := &transportTrace{}
-	response, err := videoDownloadHTTPClient(req, 0).Do(trace.attach(req))
+	response, err := client.Do(trace.attach(req))
 	observation.Dispatched, observation.TransportPhase = trace.result()
 	if err != nil {
 		observation.Err = err
@@ -149,7 +150,7 @@ func openVideoDownloadResponse(req *http.Request, limit int64) (*http.Response, 
 	observation.StatusCode, observation.HTTPStatus = response.StatusCode, response.StatusCode
 	observation.DeclaredResponseBytes = response.ContentLength
 	observation.RequestID = firstNonEmpty(response.Header.Get("X-Request-Id"), response.Header.Get("Request-Id"))
-	if transport, ok := outbound.OutboundHTTPClient(0).Transport.(*http.Transport); ok {
+	if transport, ok := client.Transport.(*http.Transport); ok {
 		observation.TransportRoute = "direct"
 		if transport.Proxy != nil {
 			if proxy, proxyErr := transport.Proxy(response.Request); proxyErr == nil && proxy != nil {

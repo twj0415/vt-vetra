@@ -4,6 +4,9 @@ import { ChevronDown, SlidersHorizontal, Volume2, VolumeX } from "lucide-react";
 import { ChannelModelSelect } from "@/components/channel-model-select";
 import { GenerationParameterFields } from "@/components/generation-parameter-fields";
 import { MetasoVideoUpgrade } from "@/components/metaso-video-tools";
+import { VideoModePicker, type VideoModeProps } from "@/components/video-mode-picker";
+import { creationVideoSelection, type VideoSelection } from "@/lib/video-mode";
+import { withVideoSelection } from "./creation-upload";
 import type { AssistantAttachment } from "@/services/api/agent-assistant";
 import { ChoiceGroup } from "@/components/choice-group";
 import { RatioIcon, VideoSettingsPanel, videoResolutionLabel, videoSecondsLabel, videoSizeLabel } from "@/components/video-settings-panel";
@@ -23,7 +26,27 @@ export function defaultCreationSettings(config: AiConfig): CreationInputSettings
 }
 
 
-export function CreationMediaControls({ config, settings, onChange, onMissingConfig, tools, disabled = false, prompt, onPrompt, attachments = [] }: { config: AiConfig; settings: CreationInputSettings; onChange: (value: CreationInputSettings) => void; onMissingConfig: () => void; tools?: ReactNode; disabled?: boolean; prompt?: string; onPrompt?: (value: string) => void; attachments?: AssistantAttachment[] }) {
+export function creationVideoControls(config: AiConfig, settings: CreationInputSettings, attachments: AssistantAttachment[], disabled: boolean, onChange: (value: CreationInputSettings) => void): VideoModeProps | undefined {
+    if (settings.mode !== "video") return;
+    const { options, model } = settings.video;
+    const live = creationGenerationConfig(config, "video", options, model);
+    const profile = modelCapabilityConfigFor(live, model).video;
+    if (!profile || isMetasoVideoUpgrade(live)) return;
+    let selection: VideoSelection;
+    try {
+        selection = creationVideoSelection(options.videoIntent);
+    } catch {
+        return;
+    }
+    const count = (kind: AssistantAttachment["kind"]) => attachments.filter(item => item.kind === kind).length;
+    return {
+        profile, selection, disabled,
+        input: { imageCount: count("image"), videoCount: count("video"), audioCount: count("audio") },
+        onChange: patch => onChange(withVideoSelection(settings, { ...selection, ...patch })),
+    };
+}
+
+export function CreationMediaControls({ config, settings, onChange, onMissingConfig, tools, disabled = false, prompt, onPrompt, attachments = [], videoProps }: { config: AiConfig; settings: CreationInputSettings; onChange: (value: CreationInputSettings) => void; onMissingConfig: () => void; tools?: ReactNode; disabled?: boolean; prompt?: string; onPrompt?: (value: string) => void; attachments?: AssistantAttachment[]; videoProps?: VideoModeProps }) {
     const [open, setOpen] = useState(false), [modelNotice, setModelNotice] = useState("");
     const trigger = useRef<HTMLButtonElement>(null), panel = useRef<HTMLDivElement>(null);
     const kind = settings.mode === "video" ? "video" : "image", image = kind === "image", state = settings[kind];
@@ -33,6 +56,7 @@ export function CreationMediaControls({ config, settings, onChange, onMissingCon
     const groups = channelModelOptions(config, selectableModelsByCapability(config, kind));
     const update = (patch: Partial<typeof state>) => onChange({ ...settings, [kind]: { ...state, ...patch } });
     const option = (patch: Record<string, string>) => update({ options: { ...state.options, ...patch } });
+    const invalidIntent = !image && !upgrade && profile.video && !videoProps && state.options.videoIntent;
     const animationSupported = image && imageAnimatedGifSupported(profile.image);
     const animated = animationSupported && live.imageOutputFormat === "gif";
     // 摘要写全关键参数，发送按钮因此只需写"生成"。
@@ -48,7 +72,7 @@ export function CreationMediaControls({ config, settings, onChange, onMissingCon
     useEffect(() => { if (open) requestAnimationFrame(() => (panel.current?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]') || panel.current?.querySelector<HTMLElement>("button, input"))?.focus({ preventScroll: true })); }, [open]);
     const chooseModel = (model: string) => {
         const options = creationOptionsForModelSwitch(config, kind, state.options, state.model, model);
-        update({ model, options });
+        update({ model, options: !image && state.options.videoIntent ? { ...options, videoIntent: state.options.videoIntent } : options });
         // 只有当前参数在新模型下不可用、被换成默认值时才提示，避免每次切换都显示。
         const changed = Object.entries(options).some(([key, value]) => String((live as unknown as Record<string, unknown>)[key] ?? "") !== String(value ?? ""));
         setModelNotice(changed ? "已按所选模型更新可用参数" : "");
@@ -90,6 +114,8 @@ export function CreationMediaControls({ config, settings, onChange, onMissingCon
     return <div className="creation-media-toolbar">
         {tools}
         {groups.length ? <ChannelModelSelect className="canvas-assistant-model creation-media-model" aria-label={image ? "图片模型" : "视频模型"} size="small" variant="borderless" placement="topLeft" value={state.model} placeholder="选择模型" groups={groups} popupClassName="creation-popup-surface" disabled={disabled} onChange={chooseModel} onOpenChange={value => { if (value) setOpen(false); }} /> : <Button type="text" size="small" disabled={disabled} onClick={onMissingConfig}>配置生成模型</Button>}
+        {invalidIntent && <button type="button" className="underline" disabled={disabled} onClick={() => option({ videoIntent: "" })}>重置失效的视频模式</button>}
+        {videoProps && <VideoModePicker {...videoProps} creation />}
         <Popover trigger="click" placement="topLeft" align={{ overflow: { adjustY: true, shiftX: true, shiftY: true } }} arrow={false} open={open && !disabled} onOpenChange={next => setOpen(next && !disabled)} content={content} classNames={{ root: "creation-parameter-popover creation-popup-surface" }}>
             <button ref={trigger} type="button" className="creation-footer-chip creation-parameter-trigger" title="生成设置" aria-label={(image ? "图片参数 " : "视频参数 ") + accessibleSummary} aria-haspopup="dialog" aria-expanded={open && !disabled} disabled={disabled || !state.model}>
                 {image || upgrade ? <SlidersHorizontal size={14} aria-hidden /> : <RatioIcon value={live.size} />}

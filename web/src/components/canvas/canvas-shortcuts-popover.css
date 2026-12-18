@@ -1,25 +1,14 @@
 .canvas-shortcuts-popover {
-    position: absolute;
-    left: 0;
-    bottom: var(--canvas-dock-popover-offset);
-    width: min(320px, calc(100vw - 24px));
+    width: min(320px, calc(100vw - 104px));
     overflow: hidden;
-    border: 1px solid;
-    border-radius: var(--r-xl);
-    padding: var(--space-2);
-    box-shadow: var(--elevation-overlay);
 }
 
 .canvas-shortcuts-scroll {
-    max-height: min(264px, calc(100dvh - 140px));
+    max-height: min(528px, calc(100dvh - 140px));
     overflow-x: hidden;
     overflow-y: auto;
     overscroll-behavior: contain;
-    scrollbar-width: none;
-}
-
-.canvas-shortcuts-scroll::-webkit-scrollbar {
-    display: none;
+    scrollbar-width: thin;
 }
 
 .canvas-shortcuts-scroll:focus-visible {

@@ -11,6 +11,7 @@ import { CanvasCreateMenu, type CanvasCreateCommand } from "@/components/canvas/
 import { useCanvasCreateCommands } from "@/components/canvas/use-canvas-create-commands";
 import { ToolbarSettingsModal } from "@/components/canvas/toolbars/toolbar-settings-modal";
 import { CanvasAppearanceControls } from "@/components/canvas/canvas-appearance-controls";
+import { useCanvasViewControls, type CanvasViewControls } from "./canvas-zoom-controls";
 import { aceternityMotion } from "@/lib/aceternity-motion";
 import { canvasDockCommandStyle, canvasDockStyle } from "@/lib/canvas/canvas-aceternity-style";
 import type { CanvasAppearance } from "@/lib/canvas/canvas-appearance";
@@ -19,8 +20,14 @@ import { defaultToolbarPrefs, readToolbarPrefs, resolveToolbarEntries, type Tool
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 import type { CanvasNodeTypeId, CanvasToolMode, CanvasWorkspaceMode } from "@/types/canvas";
 
+type ToolbarPanel = "add" | "mode" | "appearance" | "zoom" | "arrange" | "settings";
+
 export function CanvasToolbar({
     addSlot,
+    view,
+    readOnly = false,
+    isMiniMapOpen,
+    onMiniMapChange,
     selectedCount,
     workspaceMode,
     canvasTool,
@@ -30,7 +37,6 @@ export function CanvasToolbar({
     canRedo,
     appearance,
     backgroundMode,
-    showImageInfo,
     onAddImage,
     onAddVideo,
     onAddAudio,
@@ -60,6 +66,10 @@ export function CanvasToolbar({
     onOpenGenerationHistory,
 }: {
     addSlot?: HTMLDivElement | null;
+    view?: CanvasViewControls;
+    readOnly?: boolean;
+    isMiniMapOpen: boolean;
+    onMiniMapChange: (open: boolean) => void;
     selectedCount: number;
     workspaceMode: CanvasWorkspaceMode;
     canvasTool: CanvasToolMode;
@@ -69,7 +79,6 @@ export function CanvasToolbar({
     canRedo: boolean;
     appearance: CanvasAppearance;
     backgroundMode: CanvasBackgroundMode;
-    showImageInfo: boolean;
     onAddImage: () => void;
     onAddVideo: () => void;
     onAddAudio: () => void;
@@ -106,47 +115,61 @@ export function CanvasToolbar({
     const dockRef = useRef<HTMLDivElement>(null);
     const colorTheme = useActiveTheme();
     const theme = canvasThemes[colorTheme];
-    const [addOpen, setAddOpen] = useState(false);
-    const [appearanceOpen, setAppearanceOpen] = useState(false);
-    const [modeMenuOpen, setModeMenuOpen] = useState(false);
-    const [settingsOpen, setSettingsOpen] = useState(false);
+    const [panel, setPanel] = useState<ToolbarPanel | null>(null);
+    const addOpen = panel === "add";
+    const appearanceOpen = panel === "appearance";
+    const modeMenuOpen = panel === "mode";
+    const settingsOpen = panel === "settings";
     const [panelX, setPanelX] = useState(0);
     const [prefs, setPrefs] = useState<ToolbarPrefs | null>(() => readToolbarPrefs("main"));
 
     useEffect(() => {
-        if (addOpen || modeMenuOpen || appearanceOpen) bringToFront();
-    }, [addOpen, modeMenuOpen, appearanceOpen, bringToFront]);
+        if (panel) bringToFront();
+    }, [panel, bringToFront]);
 
     // 设置面板关闭后重新读取偏好（用户可能调整了排序/显隐）
     useEffect(() => {
         if (!settingsOpen) setPrefs(readToolbarPrefs("main"));
     }, [settingsOpen]);
 
-    const placePanel = (event: ReactMouseEvent<HTMLElement>) => setPanelX(getPanelX(dockRef.current, event.currentTarget));
+    const togglePanel = (next: ToolbarPanel, event: ReactMouseEvent<HTMLElement>) => {
+        setPanelX(getPanelX(dockRef.current, event.currentTarget));
+        setPanel((current) => current === next ? null : next);
+    };
     const runAddAction = (action: () => void) => {
         action();
-        setAddOpen(false);
+        setPanel(null);
     };
 
     // 点击外部关闭浮层面板
     useEffect(() => {
-        if (!addOpen && !modeMenuOpen && !appearanceOpen) return;
+        if (!panel || panel === "settings") return;
         const closeFloatingPanels = (event: PointerEvent) => {
             const target = event.target instanceof Node ? event.target : null;
             if (target && (rootRef.current?.contains(target) || addSlot?.contains(target))) return;
             const element = event.target instanceof Element ? event.target : null;
             if (element?.closest(".ant-color-picker,.ant-popover")) return;
-            setAddOpen(false);
-            setModeMenuOpen(false);
-            setAppearanceOpen(false);
+            setPanel(null);
+        };
+        const onEscape = (event: KeyboardEvent) => {
+            if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+            if (event.target instanceof Element && event.target.closest(".ant-color-picker,.ant-popover")) return;
+            event.preventDefault();
+            setPanel(null);
+            dockRef.current?.querySelector<HTMLButtonElement>('button[aria-expanded="true"]')?.focus({ preventScroll: true });
         };
         document.addEventListener("pointerdown", closeFloatingPanels, true);
-        return () => document.removeEventListener("pointerdown", closeFloatingPanels, true);
-    }, [addOpen, modeMenuOpen, appearanceOpen, addSlot]);
+        document.addEventListener("keydown", onEscape);
+        return () => {
+            document.removeEventListener("pointerdown", closeFloatingPanels, true);
+            document.removeEventListener("keydown", onEscape);
+        };
+    }, [panel, addSlot]);
 
     // Keep tool shortcuts consistent across the canvas. Ignore editable surfaces so typing a
     // prompt never changes the canvas interaction mode.
     useEffect(() => {
+        if (readOnly) return;
         const handleToolShortcut = (event: KeyboardEvent) => {
             if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
             const target = event.target instanceof HTMLElement ? event.target : null;
@@ -155,11 +178,11 @@ export function CanvasToolbar({
             if (key !== "v" && key !== "h") return;
             event.preventDefault();
             onToolChange(key === "h" ? "move" : "box-select");
-            setModeMenuOpen(false);
+            setPanel(null);
         };
         window.addEventListener("keydown", handleToolShortcut);
         return () => window.removeEventListener("keydown", handleToolShortcut);
-    }, [onToolChange]);
+    }, [onToolChange, readOnly]);
 
     // 构建 handlers（主工具栏只需要部分回调，其余用 no-op 占位满足类型）
     const handlers: ToolbarHandlers = {
@@ -183,9 +206,9 @@ export function CanvasToolbar({
         onOpenGenerationHistory,
         onBackgroundModeChange,
         onShowImageInfoChange,
-        onToggleAddPanel: (event: ReactMouseEvent<HTMLElement>) => { placePanel(event); setAppearanceOpen(false); setModeMenuOpen(false); setSettingsOpen(false); setAddOpen((value) => !value); },
-        onToggleAppearancePanel: (event: ReactMouseEvent<HTMLElement>) => { placePanel(event); setAddOpen(false); setModeMenuOpen(false); setSettingsOpen(false); setAppearanceOpen((value) => !value); },
-        onToggleSettingsPanel: () => { setAddOpen(false); setAppearanceOpen(false); setModeMenuOpen(false); setSettingsOpen((value) => !value); },
+        onToggleAddPanel: (event) => togglePanel("add", event),
+        onToggleAppearancePanel: (event) => togglePanel("appearance", event),
+        onToggleSettingsPanel: () => setPanel("settings"),
         onDeleteSelected: onDelete,
         // 以下为多选/节点悬停工具栏回调，主工具栏不使用，用 no-op 占位
         onArrange: () => {}, onCreateStoryboard: () => {}, onCreateReferenceGroup: () => {}, onBatchConnect: () => {}, onMergeVideos: () => {},
@@ -216,24 +239,28 @@ export function CanvasToolbar({
     };
 
     const mainPrefs = prefs ?? defaultToolbarPrefs("main");
-    const railAdd = addSlot && !mainPrefs.hidden.includes("tool-add");
+    const railAdd = !readOnly && addSlot && !mainPrefs.hidden.includes("tool-add");
     const resolvedMainItems = resolveToolbarEntries("main", ctx, railAdd ? { ...mainPrefs, hidden: [...mainPrefs.hidden, "tool-add"] } : mainPrefs);
-    const items = resolvedMainItems.map((item) => item.id === "tool-canvas-mode"
-        ? createCanvasModeDockCommand(canvasTool, modeMenuOpen, (event) => {
-            placePanel(event);
-           
-            setAddOpen(false);
-            setAppearanceOpen(false);
-            setSettingsOpen(false);
-            setModeMenuOpen((value) => !value);
-        })
+    const items = resolvedMainItems.filter(item => !readOnly || item.id === "tool-appearance").map((item) => item.id === "tool-canvas-mode"
+        ? createCanvasModeDockCommand(canvasTool, modeMenuOpen, (event) => togglePanel("mode", event))
         : item);
+    const controls = useCanvasViewControls({
+        view, theme, hasSelection: selectedCount > 0, panelX,
+        menu: panel === "zoom" || panel === "arrange" ? panel : null,
+        toggle: togglePanel, close: () => setPanel(null),
+    });
+    if (controls.items.length) {
+        const insertAt = items.findIndex(item => item.id === "tool-canvas-mode-trigger") + 1;
+        if (insertAt > 0) controls.items.unshift({ kind: "separator", id: "mode-separator" });
+        if (items[insertAt] && items[insertAt].kind !== "separator") controls.items.push({ kind: "separator", id: "view-separator" });
+        items.splice(insertAt, 0, ...controls.items);
+    }
 
     // 中央空白起点与主工具栏共用同一份命令解析，避免素材类型和插件节点逐渐分叉。
     const createCommands = useCanvasCreateCommands({ ...ctx, handlers: { ...handlers, onAddCharacter } }, runAddAction);
 
     return (
-        <div ref={rootRef} data-canvas-no-zoom className={`canvas-main-toolbar pointer-events-none absolute inset-x-[var(--canvas-inset-x)] bottom-[var(--canvas-inset-y)] flex ${addSlot ? "justify-start" : "justify-center"}`} style={{ zIndex }} onPointerDownCapture={bringToFront} onFocusCapture={bringToFront}>
+        <div ref={rootRef} data-canvas-no-zoom className={`canvas-main-toolbar pointer-events-none absolute inset-x-[var(--canvas-inset-x)] bottom-[var(--canvas-inset-y)] flex ${view ? "justify-start" : "justify-center"}`} style={{ zIndex }} onPointerDownCapture={bringToFront} onFocusCapture={bringToFront} onWheel={(event) => event.stopPropagation()}>
             {railAdd && addSlot ? createPortal(
                 <Popover
                     trigger="click"
@@ -241,11 +268,7 @@ export function CanvasToolbar({
                     arrow={false}
                     destroyOnHidden
                     open={addOpen}
-                    onOpenChange={(open) => {
-                        setAppearanceOpen(false);
-                        setModeMenuOpen(false);
-                        setAddOpen(open);
-                    }}
+                    onOpenChange={(open) => setPanel(current => open ? "add" : current === "add" ? null : current)}
                     styles={{ container: { background: theme.node.fill, color: theme.node.text, padding: "var(--space-2)" } }}
                     content={<div data-canvas-no-zoom data-canvas-wheel-scroll className="canvas-create-menu-surface thin-scrollbar max-h-[calc(100dvh-48px)] w-[216px] max-w-[calc(100vw-104px)] overflow-y-auto" onWheel={event => event.stopPropagation()}><CanvasCreateMenu commands={createCommands} layout="list" /></div>}
                 >
@@ -259,7 +282,7 @@ export function CanvasToolbar({
                         x={panelX}
                         onSelect={(tool) => {
                             onToolChange(tool);
-                            setModeMenuOpen(false);
+                            setPanel(null);
                         }}
                     />
                 ) : null}
@@ -275,10 +298,15 @@ export function CanvasToolbar({
                 ) : null}
             </AnimatePresence>
 
+            {controls.panel}
             {appearanceOpen ? (
-                <div role="dialog" aria-label="画布外观" className="pointer-events-auto absolute bottom-[var(--canvas-dock-popover-offset)] w-[288px] max-w-[calc(100vw-24px)] max-h-[70vh] overflow-y-auto rounded-[var(--r-2xl)] border p-4 shadow-xl" style={{ left: `clamp(0px, ${panelX - 144}px, 100% - 288px)`, background: theme.node.fill, borderColor: theme.toolbar.border, color: theme.node.text }} onWheel={(event) => event.stopPropagation()}>
-                    <div className="text-sm font-semibold">画布外观</div>
-                    <CanvasAppearanceControls appearance={appearance} backgroundMode={backgroundMode} colorTheme={colorTheme} theme={theme} onAppearanceChange={onAppearanceChange} onSaveAppearanceDefault={onSaveAppearanceDefault} onBackgroundModeChange={onBackgroundModeChange} snapToGrid={snapToGrid} onSnapToGridChange={onSnapToGridChange} showConnections={showConnections} onShowConnectionsChange={onShowConnectionsChange} />
+                <div role="dialog" aria-label="画布设置" data-canvas-wheel-scroll className="pointer-events-auto absolute bottom-[var(--canvas-dock-popover-offset)] w-[288px] max-w-full max-h-[70dvh] overflow-y-auto overscroll-contain rounded-[var(--r-2xl)] border p-4 shadow-xl" style={{ left: `clamp(0px, ${panelX - 144}px, 100% - 288px)`, background: theme.node.fill, borderColor: theme.toolbar.border, color: theme.node.text }}>
+                    <div className="text-sm font-semibold">画布设置</div>
+                    <CanvasAppearanceControls appearance={appearance} backgroundMode={backgroundMode} colorTheme={colorTheme} theme={theme}
+                        onAppearanceChange={onAppearanceChange} onSaveAppearanceDefault={onSaveAppearanceDefault} onBackgroundModeChange={onBackgroundModeChange}
+                        readOnly={readOnly} snapToGrid={snapToGrid} onSnapToGridChange={onSnapToGridChange}
+                        showConnections={showConnections} onShowConnectionsChange={onShowConnectionsChange}
+                        isMiniMapOpen={isMiniMapOpen} onMiniMapChange={view ? onMiniMapChange : undefined} />
                 </div>
             ) : null}
 
@@ -291,7 +319,7 @@ export function CanvasToolbar({
                 style={canvasDockStyle(theme)}
             />}
 
-            <ToolbarSettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} toolbar="main" />
+            <ToolbarSettingsModal open={settingsOpen} onClose={() => setPanel(null)} toolbar="main" />
         </div>
     );
 }
@@ -350,7 +378,6 @@ export function CanvasModeMenu({ canvasTool, x, onSelect }: {
                     </button>
                 );
             })}
-            <span className="canvas-mode-menu-caret" aria-hidden />
         </motion.div>
     );
 }

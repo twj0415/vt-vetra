@@ -14,8 +14,11 @@ const protocols = [
     ["volcengine-ark-video", "video"], ["openai-video", "video"], ["minimax-video", "video"],
 ].map(([value, capability]) => ({ value, capability, enabled: true } as ModelProtocolDefinition));
 
+test("add channel offers only the four default service presets", () => {
+    expect(MODEL_SERVICE_PRESETS.map(({ name }) => name)).toEqual(["第三方模型服务", "OpenAI", "Google Gemini", "火山方舟"]);
+});
+
 test("Metaso protocol remains available without a Metaso service preset", () => {
-    expect(MODEL_SERVICE_PRESETS.some((preset) => preset.id === "metaso")).toBe(false);
     const protocol = { value: "metaso-video", capability: "video", enabled: true } as ModelProtocolDefinition;
     const channel = createModelChannel({
         baseUrl: "https://api.example.com/v1",

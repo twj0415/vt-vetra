@@ -24,7 +24,10 @@ func (e RequestNotSentError) Unwrap() error { return e.Cause }
 
 // RequestPreparationError proves that the create request was not dispatched.
 // Reference downloads may fail after their own HTTP calls, before a paid POST.
-type RequestPreparationError struct{ Cause error }
+type RequestPreparationError struct {
+	Cause         error
+	ChannelConfig bool
+}
 
 func (e RequestPreparationError) Error() string {
 	return fmt.Sprintf("本次请求准备失败：%v", e.Cause)

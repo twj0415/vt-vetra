@@ -22,6 +22,7 @@ func (s *Service) processTask(ctx context.Context, task model.Task) (map[string]
 	}
 	task.InputJSON = decryptedInput
 	ctx = s.taskGenerationContext(ctx, task)
+	defer s.taskExecutions.Delete(taskExecutionKey{task.ID, task.Attempts})
 	if result, recovered, err := s.recoverImageSubmission(ctx, task); recovered {
 		return result, nil, err
 	}

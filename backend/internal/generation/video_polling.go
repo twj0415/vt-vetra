@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -246,6 +247,12 @@ func RetryableVideoPollError(ctx context.Context, err error) (retry bool, notFou
 		return true, false
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
+		return true, false
+	}
+	// A forwarded port may disappear briefly. Only retry reads of an accepted
+	// task here, as this classifier is also used for submission errors.
+	var requestErr *url.Error
+	if errors.As(err, &requestErr) && strings.EqualFold(requestErr.Op, http.MethodGet) && outbound.IsConnectionRefused(requestErr.Err) {
 		return true, false
 	}
 	var httpErr HTTPError

@@ -47,34 +47,18 @@ func DecideExistingAttempt(task *model.Task, attempts []model.RouteAttempt, imag
 	switch existing.DispatchState {
 	case "not_sent":
 		return ExistingAttemptDecision{Action: AttemptReuse, Attempt: existing}
-	case "accepted":
+	case "accepted", "submission_unknown":
 		if existing.ProviderRequestID != "" || task.ProviderRequestID != "" {
-			return ExistingAttemptDecision{Action: AttemptReuseAccepted, Attempt: existing, SyncProviderRequest: task.ProviderRequestID == ""}
+			return ExistingAttemptDecision{Action: AttemptReuseAccepted, Attempt: existing, SyncProviderRequest: task.ProviderRequestID == "", MarkAccepted: existing.DispatchState == "submission_unknown"}
 		}
-		// 新增: accepted 状态也检查是否真的发出了请求
-		if task.Type == "canvas_image" {
-			if image.Err == nil && image.Found {
-				// 有提交记录,若 send_count = 0 则允许重试
-				if image.SendCount == 0 {
-					return ExistingAttemptDecision{Action: AttemptReuse, Attempt: existing}
-				}
-			} else if image.Err == nil {
-				// 无提交记录,允许重试
-				return ExistingAttemptDecision{Action: AttemptReuse, Attempt: existing}
-			}
+		// 只有持久化的图片请求能沿用原幂等键和发送预算恢复。
+		if task.Type == "canvas_image" && image.Err == nil && image.Found {
+			return ExistingAttemptDecision{Action: AttemptReuse, Attempt: existing}
 		}
-		return ExistingAttemptDecision{Action: AttemptUncertain, Error: DispatchUncertainError{Message: "上游已接受请求，但没有可恢复的任务 ID"}}
-	case "submission_unknown":
-		if existing.ProviderRequestID != "" || task.ProviderRequestID != "" {
-			return ExistingAttemptDecision{Action: AttemptReuseAccepted, Attempt: existing, SyncProviderRequest: task.ProviderRequestID == "", MarkAccepted: true}
+		if existing.DispatchState == "accepted" {
+			return ExistingAttemptDecision{Action: AttemptUncertain, Error: DispatchUncertainError{Message: "上游已接受请求，但没有可恢复的任务 ID"}}
 		}
-		// 新增: 检查是否真的发出了请求。若图片任务有提交记录且 send_count > 0,
-		// 证明请求确实发出,保持保守策略;否则可能只是租约失效导致的 submission_unknown,允许重试。
-		if task.Type == "canvas_image" && image.Found && image.SendCount > 0 {
-			return ExistingAttemptDecision{Action: AttemptUncertain, Error: DispatchUncertainError{Message: "上一次提交结果不明确，为避免重复创建上游任务已停止自动重发"}}
-		}
-		// 无提交记录或 send_count = 0,说明请求未真正发出,允许重用此 attempt
-		return ExistingAttemptDecision{Action: AttemptReuse, Attempt: existing}
+		return ExistingAttemptDecision{Action: AttemptUncertain, Error: DispatchUncertainError{Message: "上一次提交结果不明确，为避免重复创建上游任务已停止自动重发"}}
 	case "rejected_no_job":
 		if task.Type == "canvas_image" && existing.FailureCode == "image_throttled" && existing.AttemptNumber < 3 {
 			return ExistingAttemptDecision{Action: AttemptRetryImage, Attempt: existing}

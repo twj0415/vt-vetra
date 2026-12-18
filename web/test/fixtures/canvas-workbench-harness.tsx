@@ -24,7 +24,7 @@ import { useCanvasRenderModel } from "../../src/pages/canvas/use-canvas-render-m
 import { CanvasNodeToolbar } from "../../src/components/canvas/canvas-node-toolbar";
 import { CanvasNodePromptPanel } from "../../src/components/canvas/canvas-node-prompt-panel";
 import { CanvasMediaVersionModal } from "../../src/components/canvas/canvas-media-version-modal";
-import { CanvasZoomControlsSurface } from "../../src/components/canvas/canvas-zoom-controls-surface";
+import type { CanvasViewControls } from "../../src/components/canvas/canvas-zoom-controls";
 import { CanvasNodeContextMenu } from "../../src/components/canvas/canvas-context-menu";
 import { CanvasOverlayLayerProvider } from "../../src/components/canvas/canvas-overlay-layer";
 import { CanvasConnectionCreateMenu, CanvasNodePanelOverlay } from "../../src/components/canvas/canvas-workspace-overlays";
@@ -151,6 +151,21 @@ const localPreviewKey = "image:canvas-window-a:group-preview";
 
 type FixtureMenu = ContextMenuState & Partial<Pick<ComponentProps<typeof CanvasNodeContextMenu>, "node" | "onUngroup">>;
 
+function FixtureToolbar({ view, selectedCount = 0, ...overrides }: Partial<React.ComponentProps<typeof CanvasToolbar>> & { view: CanvasViewControls }) {
+    const theme = useCanvasThemeStore(state => state.theme);
+    const [snap, setSnap] = useState(false);
+    const [connections, setConnections] = useState(true);
+    const [map, setMap] = useState(false);
+    return <CanvasToolbar view={view} selectedCount={selectedCount} workspaceMode="professional" canvasTool="move" onToolChange={noop}
+        isProjectLinked={false} canUndo={false} canRedo={false} appearance={{ mode: theme }} backgroundMode="dots"
+        onAddImage={noop} onAddVideo={noop} onAddText={noop} onAddAudio={noop} onAddCharacter={noop} onChooseStyle={noop}
+        onAddFolder={noop} onAddDrawing={noop} onAddExtensionNode={noop} onAddWorkflow={noop} onUndo={noop} onRedo={noop}
+        onUpload={noop} onDelete={noop} onClear={noop} onDeselect={noop} onAppearanceChange={noop} onSaveAppearanceDefault={noop}
+        onBackgroundModeChange={noop} snapToGrid={snap} onSnapToGridChange={setSnap} showConnections={connections}
+        onShowConnectionsChange={setConnections} isMiniMapOpen={map} onMiniMapChange={setMap} onShowImageInfoChange={noop}
+        onOpenMyAssets={noop} onOpenProjectCharacters={noop} onOpenGenerationHistory={noop} {...overrides} />;
+}
+
 function SelectionFixture({ openMenu }: { openMenu: (menu: FixtureMenu) => void }) {
     const resourceImages = query.has("resourceImages") ? [
         { storageKey: "resource:group-preview", content: "/api/resources/group-preview/file" },
@@ -250,11 +265,10 @@ function SelectionFixture({ openMenu }: { openMenu: (menu: FixtureMenu) => void 
             {bounds && <div ref={anchorRef} style={{ position: "absolute", pointerEvents: "none", left: bounds.left, top: bounds.top, width: bounds.width, height: bounds.height }} />}
         </div>
         {query.has("placement") && <button style={{ position: "absolute", right: 10, top: 10 }} onClick={() => ops.createNode(CanvasNodeType.Image)}>新建图片</button>}
-        {query.has("autoArrange") && <div className="canvas-view-controls absolute left-[var(--canvas-inset-x)] flex items-end">
-            <CanvasZoomControlsSurface colorTheme="dark" scale={viewport.k} onScaleChange={noop} onFitContent={fitCanvasContent}
-                onAutoArrange={ops.autoArrangeCanvasNodes} hasSelection={selectedNodeIds.size > 0} assistantNodeIds={nodes.map(node => node.id)}
-                snapToGrid={false} onSnapToGridChange={noop} showConnections onToggleConnections={noop} isMiniMapOpen={false} onToggleMiniMap={noop} containerRef={containerRef} />
-        </div>}
+        {query.has("autoArrange") && <FixtureToolbar selectedCount={selectedNodeIds.size} view={{
+            scale: viewport.k, onScaleChange: noop, onFitContent: fitCanvasContent, containerRef,
+            onAutoArrange: ops.autoArrangeCanvasNodes, assistantNodeIds: nodes.map(node => node.id),
+        }} />}
         {bounds && <CanvasProjectSelectionToolbar key={group?.id ?? "selection"} anchorRef={anchorRef} containerRef={containerRef} nodes={members} group={group}
             selectedVideoCount={0} mergingVideos={false} savingSelection={false} onArrange={ops.arrangeSelectedNodes} onGroup={ops.createGroup}
             onDuplicateSelection={ops.duplicateSelection} onChangeBackground={(value) => group && ops.changeGroupBackground(group.id, value)}
@@ -397,6 +411,9 @@ function Harness() {
     });
     const connectionNodesRef = useRef([node]);
     connectionNodesRef.current = [node];
+    const [shortcutRequestNonce, setShortcutRequestNonce] = useState(0);
+    useCanvasKeyboard({ ...keyboardDefaults, enabled: query.has("shortcuts"), setShortcutRequestNonce,
+        nodesRef: connectionNodesRef, selectedNodeIdsRef: { current: noSelection }, setSelectedNodeIds: noop });
     const connectionsRef = useRef<CanvasConnection[]>([]);
     const viewportRef = useRef(viewport);
     viewportRef.current = viewport;
@@ -447,9 +464,13 @@ function Harness() {
                 <div data-canvas-editor style={{ position: "relative", flex: 1, minWidth: 0 }}>
                     {query.has("selection") && <SelectionFixture openMenu={setContextMenu} />}
                     {query.has("chrome") ? <>
-                        <CanvasTopBar workspaceView="workflow" onWorkspaceViewChange={noop} versionsOpen={false} onToggleVersions={noop} title="未命名工作区" titleDraft="未命名工作区" isTitleEditing={false} onTitleDraftChange={noop} onStartTitleEditing={noop} onFinishTitleEditing={noop} onCancelTitleEditing={noop} canUndo={false} canRedo={false} onCreateCanvas={noop} onDeleteProject={noop} onSave={noop} onForceSave={noop} onImportImage={noop} onImportLibTV={noop} onImportTapNow={noop} onUndo={noop} onRedo={noop} mediaPerformanceMode="auto" onMediaPerformanceModeChange={noop} onOpenSearch={noop} onOpenVersions={() => setCreated("canvas-versions")} onEnterFocusMode={noop} localOnly />
-                        <CanvasToolbar addSlot={addSlot} selectedCount={0} workspaceMode="professional" canvasTool={canvasTool} onToolChange={setCanvasTool} isProjectLinked={false} canUndo={false} canRedo={false} appearance={{ mode: theme }} backgroundMode="dots" showImageInfo={false} onAddImage={() => setCreated("image")} onAddVideo={() => setCreated("video")} onAddText={() => setCreated("text")} onAddAudio={() => setCreated("audio")} onAddCharacter={openCharacterEditor} onChooseStyle={noop} onAddFolder={noop} onAddDrawing={noop} onAddExtensionNode={noop} onAddWorkflow={noop} onUndo={noop} onRedo={noop} onUpload={noop} onDelete={noop} onClear={noop} onDeselect={noop} onAppearanceChange={noop} onSaveAppearanceDefault={noop} onBackgroundModeChange={noop} snapToGrid={false} onSnapToGridChange={noop} showConnections onShowConnectionsChange={noop} onShowImageInfoChange={noop} onOpenMyAssets={noop} onOpenProjectCharacters={noop} onOpenGenerationHistory={noop} />
-                        <CanvasSidePanels addSlotRef={setAddSlot} onChooseStyle={() => setStyleOpen(true)} panel={sidePanel} onPanelChange={setSidePanel} compact={false} theme={theme} projectId="workbench-fixture" nodes={[]} selectedNodeIds={noSelection} activeTasks={[]} personalAssets={[]} readOnly={false} actions={sidePanelActions} />
+                        <CanvasTopBar workspaceView="workflow" onWorkspaceViewChange={noop} title="未命名工作区" titleDraft="未命名工作区" isTitleEditing={false} onTitleDraftChange={noop} onStartTitleEditing={noop} onFinishTitleEditing={noop} onCancelTitleEditing={noop} canUndo={false} canRedo={false} onCreateCanvas={noop} onSave={noop} onForceSave={noop} onImportImage={noop} onImportLibTV={noop} onImportTapNow={noop} onUndo={noop} onRedo={noop} mediaPerformanceMode="auto" onMediaPerformanceModeChange={noop} onOpenSearch={noop} onEnterFocusMode={noop} localOnly />
+                        <FixtureToolbar addSlot={addSlot} canvasTool={canvasTool} onToolChange={setCanvasTool} readOnly={query.has("readonly")}
+                            onAddImage={() => setCreated("image")} onAddVideo={() => setCreated("video")} onAddText={() => setCreated("text")}
+                            onAddAudio={() => setCreated("audio")} onAddCharacter={openCharacterEditor}
+                            view={{ scale: viewport.k, containerRef, onScaleChange: k => setViewport(value => ({ ...value, k })),
+                                onFitContent: noop, onAutoArrange: query.has("readonly") ? undefined : noop }} />
+                        <CanvasSidePanels addSlotRef={setAddSlot} onChooseStyle={() => setStyleOpen(true)} panel={sidePanel} onPanelChange={setSidePanel} compact={false} theme={theme} projectId="workbench-fixture" nodes={[]} selectedNodeIds={noSelection} activeTasks={[]} personalAssets={[]} readOnly={query.has("readonly")} actions={sidePanelActions} onToggleVersions={() => setCreated("canvas-versions")} shortcutRequestNonce={shortcutRequestNonce} />
                         {styleOpen && <CanvasStylePickerModal open onClose={() => setStyleOpen(false)} onSelect={preset => { setCreated(preset.title); setStyleOpen(false); }} />}
                     </> : null}
                     {query.has("chrome") ? <InfiniteCanvas
@@ -487,9 +508,6 @@ function Harness() {
                                 )}
                             </CanvasNodePanelOverlay>
                         ) : null}
-                        <div className="canvas-view-controls absolute left-[var(--canvas-inset-x)] flex items-end" style={{ zIndex: 12 }}>
-                            <CanvasZoomControlsSurface colorTheme={theme} scale={viewport.k} onScaleChange={k => setViewport(value => ({ ...value, k }))} onFitContent={noop} snapToGrid={false} onSnapToGridChange={noop} showConnections onToggleConnections={noop} isMiniMapOpen={false} onToggleMiniMap={noop} containerRef={containerRef} />
-                        </div>
                     </> : null}
                     <CanvasMediaVersionModal node={showMediaVersions ? imageNode : null} onClose={() => setShowMediaVersions(false)} onAdopt={async () => true} onExtract={async () => true} onDelete={() => true} />
                     {contextMenu ? <CanvasNodeContextMenu

@@ -238,20 +238,30 @@ test("回答受理即收起问题卡，写入进度合并刷新，整轮结束�
     await page.goto(server.url.toString());
     await page.getByRole("radio", { name: "横向排列" }).click();
     await page.getByRole("button", { name: "发送回答" }).click();
-    await page.getByText("已回答：横向排列", { exact: true }).waitFor();
-    await page.locator(".assistant-process-progress").getByText(/已新建 1 个节点/).waitFor();
+    const answered = page.locator("details.creation-question-history-group");
+    await answered.getByText("已回答追问", { exact: true }).waitFor();
     await page.waitForFunction(() => (window as any).assistantInputFixture.changedCanvases().length > 0);
+    const progress = page.locator('.assistant-process[data-state="running"]');
+    const head = progress.locator('.assistant-process-head[aria-expanded="false"]');
+    await head.waitFor();
+    expect(await progress.innerText()).not.toContain("已新建 1 个节点");
+    await head.click();
+    await progress.getByText("已新建 1 个节点，删除 1 个节点，删除 1 条线", { exact: true }).waitFor();
     expect(await page.evaluate(() => (window as any).assistantInputFixture.changedCanvases())).toEqual(["input-canvas"]);
-    expect(await page.getByText("横向排列", { exact: true }).count()).toBe(0);
+    expect(await answered.locator("li").filter({ hasText: "横向排列" }).count()).toBe(1);
+    expect(await answered.locator("li").isVisible()).toBe(false);
     expect(await page.getByRole("button", { name: /发送回答|撤销/ }).count()).toBe(0);
     finishAnswer!();
     await page.getByText("已完成排版。", { exact: true }).waitFor();
+    expect(await page.locator(".assistant-process-head").last().getAttribute("aria-expanded")).toBe("false");
     await page.getByRole("button", { name: /撤销/ }).waitFor();
-    expect(await page.getByText("已回答：横向排列", { exact: true }).count()).toBe(1);
-    expect(await page.getByText("横向排列", { exact: true }).count()).toBe(0);
+    expect(await answered.count()).toBe(1);
+    expect(await answered.locator("li").isVisible()).toBe(false);
+    await answered.locator("summary").press("Enter");
+    await answered.locator("li").filter({ hasText: "横向排列" }).waitFor();
 }, 15000);
 
-test("重开画布时已提交的整组回答折叠为一行，进度始终在操作详情上方", async () => {
+test("重开画布时整组回答和执行过程各自折叠，展开后任务步骤位于执行记录上方", async () => {
     const page = await browser.newPage({ viewport: { width: 400, height: 800 }, reducedMotion: "reduce" });
     page.setDefaultTimeout(5000);
     const questions = ["视频时长怎么设置？", "光影和运镜规则用哪种来源？"].map((question, i) => ({ id: `q${i}`, question, options: [] }));
@@ -279,10 +289,19 @@ test("重开画布时已提交的整组回答折叠为一行，进度始终在�
     await disclosure.press("Enter");
     await answer.waitFor();
     await disclosure.press("Enter");
-    await page.locator(".assistant-process-head").last().press("Enter");
-    const first = page.locator(".assistant-process-row").first();
-    await first.waitFor();
-    expect((await page.locator("progress").boundingBox())!.y).toBeLessThan((await first.boundingBox())!.y);
+    const activeTurn = page.locator(".canvas-assistant-turn").last();
+    const head = activeTurn.locator(".assistant-process-head");
+    expect(await head.getAttribute("aria-expanded")).toBe("false");
+    expect(await activeTurn.innerText()).not.toContain("正在读取最新结果");
+    await head.press("Enter");
+    const plan = page.getByRole("list", { name: "任务步骤" });
+    const actions = page.getByRole("list", { name: "执行记录" });
+    await actions.waitFor();
+    expect(await activeTurn.innerText()).toContain("正在读取最新结果");
+    expect((await plan.boundingBox())!.x).toBeCloseTo((await head.locator(".assistant-process-label").boundingBox())!.x, 0);
+    expect(await page.locator(".assistant-process progress").count()).toBe(0);
+    expect(await plan.getByRole("listitem").count()).toBe(3);
+    expect((await plan.boundingBox())!.y).toBeLessThan((await actions.boundingBox())!.y);
 }, 15000);
 
 test("助手标题可以搜索和切换历史对话，保留输入草稿", async () => {
@@ -477,11 +496,21 @@ test("canvas history keeps inline references, the process and the reply together
         await bubble.getByRole("button", { name: "定位 毛毛.jpeg" }).waitFor();
         expect(await bubble.locator(".canvas-ref-chip").count()).toBe(4);
         const process = page.locator(".assistant-process");
-        await process.getByText("思考过程").click();
+        const head = process.getByRole("button", { name: /已完成.*耗时 8 秒/ });
+        await head.waitFor();
+        const reply = page.locator(".canvas-assistant-reply");
+        const typography = await reply.evaluate(node => {
+            const style = getComputedStyle(node);
+            return [style.fontSize, style.lineHeight];
+        });
+        expect(typography).toEqual(["14px", "24px"]);
+        const box = (await process.boundingBox())!;
+        expect((await reply.boundingBox())!.y - box.y - box.height).toBe(12);
+        await head.click();
         await process.getByText("调整节点位置").waitFor();
         await process.getByText("已新建 4 个节点", { exact: true }).waitFor();
         await bubble.locator("img").nth(3).waitFor();
-        await process.getByText("思考过程").click();
+        await head.click();
         await process.locator(".assistant-process-body").waitFor({ state: "hidden" });
         await bubble.getByRole("button", { name: "定位 毛毛.jpeg" }).click();
         expect(await page.evaluate(() => (window as any).assistantInputFixture.locatedNodes())).toEqual([["pic0"]]);
@@ -1087,7 +1116,7 @@ test("sent canvas attachments share one bubble and a stopped write keeps its com
         await result.getByRole("button", { name: "定位新增节点" }).click();
         expect(await result.getByRole("button", { name: "撤销这一轮" }).isVisible()).toBe(true);
         expect(await page.getByText("未能修改画布", { exact: false }).isVisible()).toBe(false);
-        await page.getByRole("button", { name: /思考过程/ }).click();
+        await page.getByRole("button", { name: /已停止/ }).click();
         await page.locator(".assistant-process").getByText("未能修改画布", { exact: false }).waitFor();
     } finally { await page.close(); }
 }, 15000);

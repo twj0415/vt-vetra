@@ -1,6 +1,6 @@
 import type { GenerationFailureExplanation } from "@/lib/generation-error";
 import { generationTaskPendingDelivery, GENERATION_RESULT_FETCH_STAGE, type GenerationDeliveryProgressView } from "@/lib/generation-delivery-progress";
-import { canRetrieveProviderResult, formatGenerationElapsed, generationTaskStageLabel, isGenerationTaskSubmissionUncertain } from "@/lib/generation-task-display";
+import { canRetrieveProviderResult, formatGenerationElapsed, generationExecutionLabel, generationTaskStageLabel, isGenerationTaskSubmissionUncertain } from "@/lib/generation-task-display";
 import { explainGenerationTaskFailure, generationTaskRetryBlockReason, generationTaskCancellationPending } from "@/lib/generation-task-error";
 import type { GenerationTask } from "@/services/api/task-center";
 
@@ -178,6 +178,7 @@ export function generationFailureState(explanation: GenerationFailureExplanation
         case "context_too_long":
             return generationStateView("invalid_input", { title, action: "details", explanation });
         case "auth":
+        case "channel_address":
         case "permission":
         case "model_missing":
         case "quota_user":
@@ -208,6 +209,8 @@ export type GenerationRunningInput = {
     status?: GenerationTask["status"];
     stage?: string;
     lifecycleState?: GenerationTask["state"];
+    execution?: GenerationTask["execution"];
+    now?: number;
     providerRequestId?: string;
     /** 已校验可信的百分比。 */
     progress?: number | null;
@@ -236,10 +239,26 @@ export function generationRunningState(input: GenerationRunningInput): Generatio
     if (input.fetchingResult) return generationStateView("saving", { title: "正在取回作品", description: "作品已生成，不会重新生成", bar: "indeterminate" });
     if (!input.hasTask) return generationStateView("submitting", { title: "正在提交", description: used });
     const stage = input.stage?.trim() || "";
-    if (input.status === "queued" || stage === "queued" || stage === "等待队列调度" || input.lifecycleState === "queued" || UPSTREAM_QUEUE_STAGE.test(stage)) {
+    const execution = input.execution;
+    if (execution?.phase === "queued" || input.status === "queued" || stage === "queued" || stage === "等待队列调度" || input.lifecycleState === "queued" || UPSTREAM_QUEUE_STAGE.test(stage)) {
         const waited = elapsed ? `已等 ${elapsed}` : "";
-        const hint = input.providerRequestId ? "轮到后自动开始" : "等待提交给模型";
+        const hint = execution?.phase === "queued" ? generationExecutionLabel(execution) : input.providerRequestId ? "轮到后自动开始" : "等待提交给模型";
         return generationStateView("queued", { title: "排队中", description: [hint, waited].filter(Boolean).join(" · ") });
+    }
+    if (execution) {
+        const title = generationExecutionLabel(execution);
+        if (execution.phase === "syncing") return generationStateView("processing", { title, bar: "indeterminate" });
+        const startedAt = Date.parse(execution.startedAt || "");
+        const duration = Number.isFinite(startedAt) ? Math.max(0, (input.now ?? Date.now()) - startedAt) : null;
+        const description = duration === null ? "" : `已执行 ${formatGenerationElapsed(duration)}`;
+        const step = execution.step ?? 0;
+        const steps = execution.steps ?? 0;
+        const percent = execution.phase === "sampling" && !input.progressStalled && step < steps ? Math.floor(step * 100 / steps) : null;
+        return generationStateView("generating", {
+            title, description, percent,
+            badge: percent !== null ? `采样 ${percent}%` : undefined,
+            bar: percent === null ? "indeterminate" : "determinate",
+        });
     }
     // Once the provider has accepted a request, stale host lifecycle fields must
     // not keep the visible task in "preparing" until the next provider poll.
@@ -294,6 +313,8 @@ export function generationStateFromTask(task: GenerationTask, options: { mediaKi
         status: task.status,
         stage: task.stage,
         lifecycleState: task.state,
+        execution: task.execution,
+        now,
         providerRequestId: task.providerRequestId,
         progress: options.progress,
         progressStalled: options.progressStalled,

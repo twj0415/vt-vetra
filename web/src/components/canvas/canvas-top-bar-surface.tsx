@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Link } from "react-router";
-import { Check, ChevronDown, ChevronUp, CloudUpload, CopyPlus, Focus, FolderKanban, Gauge, History, Home, LayoutGrid, MoreHorizontal, Pencil, Plus, Redo2, Save, Search, Trash2, Undo2, Upload } from "lucide-react";
+import { Check, ChevronDown, ChevronUp, CloudUpload, CopyPlus, Focus, FolderKanban, Gauge, Home, LayoutGrid, MoreHorizontal, Pencil, Plus, Redo2, Save, Search, Trash2, Undo2, Upload } from "lucide-react";
 import { Button, Dropdown, Tooltip, type MenuProps } from "antd";
 
 import { canvasDockStyle } from "@/lib/canvas/canvas-aceternity-style";
@@ -41,7 +41,6 @@ export type CanvasTopBarSurfaceProps = {
     mediaPerformanceMode: CanvasMediaPerformanceMode;
     onMediaPerformanceModeChange: (mode: CanvasMediaPerformanceMode) => void;
     onOpenSearch: () => void;
-    onOpenVersions?: () => void;
     projectContext?: CanvasContextSummary & { projectId: string; projectName: string };
     onEnterFocusMode: () => void;
     localOnly?: boolean;
@@ -81,7 +80,6 @@ export function CanvasTopBarSurface({ colorTheme,
     mediaPerformanceMode,
     onMediaPerformanceModeChange,
     onOpenSearch,
-    onOpenVersions,
     projectContext,
     onEnterFocusMode,
     localOnly = false,
@@ -317,11 +315,6 @@ export function CanvasTopBarSurface({ colorTheme,
                     <CanvasTopBarTooltip label="搜索画布节点（Ctrl/Cmd + F）">
                         <Button type="text" className="canvas-topbar-action !h-9 !w-9 !min-w-9 !rounded-xl !p-0" style={{ color: theme.node.text }} icon={<Search className="size-4" />} onClick={onOpenSearch} aria-label="搜索画布节点" />
                     </CanvasTopBarTooltip>
-                    {onOpenVersions ? (
-                        <CanvasTopBarTooltip label="画布版本记录">
-                            <Button type="text" className="canvas-topbar-action !h-9 !w-9 !min-w-9 !rounded-xl !p-0" style={{ color: theme.node.text }} icon={<History className="size-4" />} onClick={onOpenVersions} aria-label="打开画布版本记录" />
-                        </CanvasTopBarTooltip>
-                    ) : null}
                     <CanvasTopBarTooltip label="更多">
                         <Dropdown trigger={["click"]} placement="bottomRight" menu={{ items: moreMenuItems, selectable: true, selectedKeys: [`performance:${mediaPerformanceMode}`], onClick: handleMoreMenuClick }}>
                             <Button type="text" className="canvas-topbar-action !h-9 !w-9 !min-w-9 !rounded-xl !p-0" style={{ color: theme.node.text }} icon={<MoreHorizontal className="size-4" />} aria-label="更多画布操作" />

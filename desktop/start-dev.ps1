@@ -185,6 +185,8 @@ $profile = if ($TestSessionId -eq [guid]::Empty) { 'desktop-dev' } else { "deskt
 $fixture = Join-Path $repo ".local/$profile"
 $sidecar = Join-Path $fixture 'vetra-sidecar.exe'
 $nextSidecar = Join-Path $fixture 'vetra-sidecar.next.exe'
+$cli = Join-Path $fixture 'cli/vetra.exe'
+$nextCli = Join-Path $fixture 'cli/vetra.next.exe'
 $tauri = Join-Path $PSScriptRoot 'src-tauri'
 $desktopExe = Join-Path $fixture 'vetra-desktop.exe'
 $cargoTarget = Join-Path $tauri 'target/dev-host'
@@ -209,7 +211,7 @@ if (-not (Test-Path -LiteralPath $viteEntry -PathType Leaf)) {
     if (-not (Test-Path -LiteralPath $viteEntry -PathType Leaf)) { throw '前端依赖安装后仍未找到 Vite 入口。' }
 }
 
-foreach ($directory in @('workspace', 'webview', 'storage-targets')) {
+foreach ($directory in @('workspace', 'webview', 'storage-targets', 'cli')) {
     [void][IO.Directory]::CreateDirectory((Join-Path $fixture $directory))
 }
 Set-Content -LiteralPath (Join-Path $fixture '.vetra-p2-fixture') -Value 'Vetra desktop development'
@@ -220,6 +222,8 @@ function Build-Desktop([string[]] $Components) {
         try {
             & $go build -ldflags "-X main.desktopDevOrigin=$origin" -o $nextSidecar ./cmd/desktop-sidecar
             if ($LASTEXITCODE -ne 0) { throw 'Go 桌面后端构建失败。' }
+            & $go build -o $nextCli ./cmd/vetra
+            if ($LASTEXITCODE -ne 0) { throw 'Vetra MCP 命令行工具构建失败。' }
         } finally {
             Pop-Location
         }
@@ -253,13 +257,18 @@ function Build-Desktop([string[]] $Components) {
     }
 }
 
+function Install-DesktopExecutable([string] $Source, [string] $Destination) {
+    if (Test-Path -LiteralPath $Destination -PathType Leaf) {
+        [IO.File]::Replace($Source, $Destination, [System.Management.Automation.Language.NullString]::Value)
+    } else {
+        [IO.File]::Move($Source, $Destination)
+    }
+}
+
 function Use-DesktopBuild([string[]] $Components) {
     if ($Components -contains 'Go') {
-        if (Test-Path -LiteralPath $sidecar -PathType Leaf) {
-            [IO.File]::Replace($nextSidecar, $sidecar, [System.Management.Automation.Language.NullString]::Value)
-        } else {
-            [IO.File]::Move($nextSidecar, $sidecar)
-        }
+        Install-DesktopExecutable $nextCli $cli
+        Install-DesktopExecutable $nextSidecar $sidecar
     }
     if ($Components -contains 'Rust') {
         Copy-Item -LiteralPath (Join-Path $cargoTarget 'debug/vetra-desktop.exe') -Destination $desktopExe -Force

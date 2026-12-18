@@ -14,7 +14,7 @@ var ErrAPICallLogInUse = errors.New("request log is still required by its task")
 
 func (r *Repository) AssistantRequestFailure(userID, turnID string) (*model.ApiCallLog, error) {
 	var item model.ApiCallLog
-	err := r.db.Select("status", "error_code", "error_reason", "error_action").
+	err := r.db.Select("status", "error_code", "error_reason", "error_action", "provider_error_message").
 		Where("user_id = ? AND turn_id = ? AND source = ? AND capability = ?", userID, turnID, "assistant-runtime", "text").
 		Order("started_at DESC, created_at DESC, id DESC").First(&item).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {

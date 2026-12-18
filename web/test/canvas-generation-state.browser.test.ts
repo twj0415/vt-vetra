@@ -26,7 +26,7 @@ beforeAll(async () => {
                 const { dark, scale = 1, width = 320, height = 220 } = window.fixture;
                 const theme = canvasThemes[dark ? "dark" : "light"];
                 const states = [
-                    { status: "queued", progress: 65 },
+                    { status: "running", state: "queued", execution: { phase: "queued", ahead: 3 }, progress: 65 },
                     { status: "running", progress: 42 },
                     { status: "failed", errorCode: "submission_uncertain" },
                     { status: "failed", errorCode: "download_failed" },
@@ -77,6 +77,7 @@ for (const dark of [true, false]) test(`canvas state colors, progress and recove
         expect(await queued.locator('[data-tone="neutral"]').count()).toBe(1);
         expect(await queued.getByRole("progressbar").count()).toBe(0);
         expect(await queued.textContent()).not.toContain("65%");
+        expect(await queued.textContent()).toContain("前面还有 3 条");
         expect(await page.getByTestId("state-1").getByRole("progressbar").getAttribute("aria-valuenow")).toBe("42");
         for (const index of [2, 5]) {
             const card = page.getByTestId(`state-${index}`);

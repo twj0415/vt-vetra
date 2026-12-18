@@ -18,7 +18,7 @@ beforeAll(async () => {
     if (!build.success) throw new Error(build.logs.join("\n"));
     const script = await build.outputs.find(file => file.path.endsWith(".js"))!.text();
     const css = await productCss() + (await Promise.all(build.outputs.filter(file => file.path.endsWith(".css")).map(file => file.text()))).join("\n");
-    const health = { channelId: "a", recentResults: [true, true, true, true, true, true, true, false, false, false], sampleCount24h: 10, successCount24h: 7 };
+    const health = { channelId: "a", recentResults: [true, true, true, true, true, true, true, false, false, false], sampleCount24h: 10, successCount24h: 7, lastFailureCode: "permission" };
     server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(req) {
         const url = new URL(req.url);
         if (url.pathname === "/harness.js") return new Response(script, { headers: { "Content-Type": "application/javascript" } });
@@ -43,12 +43,13 @@ async function inspectHealth(page: Page, badge: Locator, menu: Locator) {
     await page.waitForFunction(() => {
         const element = document.querySelector(".model-call-health-popover-root:not(.ant-popover-hidden)");
         const rows = element?.querySelectorAll(".model-call-health-popover-head,.model-call-health-popover-meta");
-        return rows?.length === 4 && [...rows].every(row => {
+        return rows?.length === 5 && [...rows].every(row => {
             const box = row.getBoundingClientRect();
             return [0.25, 0.5, 0.75].every(ratio => element!.contains(document.elementFromPoint(box.left + box.width * ratio, box.top + box.height / 2)));
         });
     }, undefined, { timeout: 5000 });
     expect(await popup.textContent()).toContain("7 成功 / 3 失败");
+    expect(await popup.textContent()).toContain("无模型权限");
     expect(await popup.textContent()).toContain("70%");
     expect(await popup.textContent()).toContain("24 小时内 10 次");
     const bounds = (await popup.boundingBox())!;

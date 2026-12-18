@@ -277,6 +277,21 @@ func DoBinaryWithDispatchAdmission(req *http.Request, admit func() error) ([]byt
 	return doBinaryWithAdmission(req, nil, admit)
 }
 
+// 同源预检和正式请求共用渠道路由。仅已核验的渠道可以把域名解析交给代理。
+func generationHTTPClient(req *http.Request, timeout time.Duration) (*http.Client, error) {
+	route := outbound.ChannelRouteFor(req.Context(), req.URL)
+	if route.Active() {
+		if route.Local() && strings.TrimSpace(req.Header.Get("Authorization")) == "Bearer" {
+			req.Header.Del("Authorization")
+		}
+		return route.Client(timeout), nil
+	}
+	if _, err := outbound.ValidateOutboundURL(req.URL.String()); err != nil {
+		return nil, err
+	}
+	return videoDownloadHTTPClient(req, timeout), nil
+}
+
 func doBinaryWithAdmission(req *http.Request, onChunk func(string, []byte), admit func() error) (responseData []byte, responseMime string, resultErr error) {
 	startedAt := time.Now()
 	observation := TransportObservation{Request: req, StartedAt: startedAt, ResponseLimitBytes: MaxResponseBytes}
@@ -329,18 +344,9 @@ func doBinaryWithAdmission(req *http.Request, onChunk func(string, []byte), admi
 	if videoIdleTimeout > 0 && !SameProviderOrigin(credentials.Origin, req.URL.String()) {
 		stripVideoCredentialQuery(req.URL, credentials.Values)
 	}
-	route := outbound.ChannelRouteFor(req.Context(), req.URL)
-	var client *http.Client
-	if route.Active() {
-		client = route.Client(requestTimeout)
-		if route.Local() && strings.TrimSpace(req.Header.Get("Authorization")) == "Bearer" {
-			req.Header.Del("Authorization")
-		}
-	} else {
-		if _, err := outbound.ValidateOutboundURL(req.URL.String()); err != nil {
-			return nil, "", err
-		}
-		client = videoDownloadHTTPClient(req, requestTimeout)
+	client, err := generationHTTPClient(req, requestTimeout)
+	if err != nil {
+		return nil, "", err
 	}
 	outbound.ApplyDefaultOutboundHeaders(req)
 	if noRedirect, _ := req.Context().Value(binaryNoRedirectContext{}).(bool); noRedirect {

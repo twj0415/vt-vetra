@@ -35,6 +35,9 @@ func canvasNodeFieldBaselines(node map[string]any) map[string]string {
 		}
 		value, present := parent[keys[len(keys)-1]]
 		basis := []any{node["id"], kind, name, present, value}
+		if path == "metadata.composerContent" && value == nil {
+			basis = append(basis, parent["prompt"])
+		}
 		if name == "size" && (kind == "image" || kind == "video") {
 			basis = append(basis, node["width"], node["height"])
 		}
