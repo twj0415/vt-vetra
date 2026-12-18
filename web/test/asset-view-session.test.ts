@@ -270,7 +270,8 @@ describe("asset page and picker wiring", () => {
         expect(insert).toContain("onInsert={async (payloads, expected) =>");
         expect(insert).toContain("assertUserScope(expected)");
         expect(insert).toContain("libraryConversation.current !== selectedRef.current");
-        expect(insert).toContain("input.setAttachments(value =>");
+        expect(insert).toContain("insertCreationMaterial(attachments, creation, item, libraryFrame)");
+        expect(insert).toContain("input.setAttachments(attachments)");
 
         const canvasPicker = read("../src/components/canvas/asset-picker-modal.tsx");
         expect(canvasPicker).toContain("onInsert: (payloads: InsertAssetPayload[], expectedScope: CapturedUserScope)");

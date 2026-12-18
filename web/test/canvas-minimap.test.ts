@@ -8,13 +8,13 @@ describe("LibTV canvas minimap contract", () => {
     test("persists the minimap preference in the scoped canvas store", () => {
         const project = readFileSync(resolve(root, "src/pages/canvas/project.tsx"), "utf8");
         expect(project).toContain('scopedLocalStorage.getItem(STORAGE_KEYS.canvasMinimap)');
-        expect(project).toContain('scopedLocalStorage.setItem(STORAGE_KEYS.canvasMinimap, next ? "1" : "0")');
+        expect(project).toContain('scopedLocalStorage.setItem(STORAGE_KEYS.canvasMinimap, open ? "1" : "0")');
     });
 
     test("exposes a stable accessible minimap surface", () => {
         const minimap = readFileSync(resolve(root, "src/components/canvas/canvas-mini-map.tsx"), "utf8");
         expect(minimap).toContain("data-canvas-minimap");
         expect(minimap).toContain('aria-label="画布小地图"');
-        expect(minimap).toContain("borderColor: theme.toolbar.border");
+        expect(minimap).toContain("borderColor: theme.minimap.border");
     });
 });

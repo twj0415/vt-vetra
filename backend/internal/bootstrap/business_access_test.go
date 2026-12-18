@@ -34,14 +34,29 @@ func TestExternalBusinessRealUploadRenderAndIsolation(t *testing.T) {
 		t.Fatal(listing.Code, listing.Body.String())
 	}
 	data, _ := decodeEnvelope(t, listing)
-	var catalog struct{ Tools []struct{ ID, Path string } }
+	var catalog struct{ Tools []struct{ ID, Method, Path string } }
 	if json.Unmarshal([]byte(acceptanceJSON(t, data)), &catalog) != nil || len(catalog.Tools) < 80 {
 		t.Fatalf("incomplete business discovery: %s", data)
 	}
+	creationRoutes := map[string]bool{
+		"GET /creation-conversations/:id/assistant/history":           true,
+		"POST /creation-conversations/:id/assistant/messages":         true,
+		"POST /creation-conversations/:id/assistant/supplements":      true,
+		"POST /creation-conversations/:id/assistant/stop":             true,
+		"POST /creation-conversations/:id/assistant/questions/cancel": true,
+	}
 	for _, tool := range catalog.Tools {
+		route := tool.Method + " " + tool.Path
+		if creationRoutes[route] {
+			delete(creationRoutes, route)
+			continue
+		}
 		if strings.Contains(tool.Path, "assistant") || strings.Contains(tool.Path, "clients") || strings.Contains(tool.Path, "/auth") || tool.Path == "/ai/custom" {
 			t.Fatal("sensitive tool", tool.Path)
 		}
+	}
+	if len(creationRoutes) != 0 {
+		t.Fatal("missing creation routes", creationRoutes)
 	}
 	var picture bytes.Buffer
 	if err := png.Encode(&picture, image.NewRGBA(image.Rect(0, 0, 32, 32))); err != nil {

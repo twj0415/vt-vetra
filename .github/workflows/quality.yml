@@ -41,6 +41,8 @@ jobs:
         run: powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\assert-windows-dwarf5-cgo.ps1
       - name: Verify open desktop migration and rollback
         working-directory: backend
+        env:
+          MSYSTEM_PREFIX: ${{ steps.storage-msys2.outputs.msys2-location }}\ucrt64
         shell: pwsh
         run: |
           & ../scripts/assert-windows-dwarf5-cgo.ps1
