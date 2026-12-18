@@ -3,7 +3,7 @@ module infinite-canvas/backend
 go 1.25.0
 
 require (
-	github.com/aws/aws-sdk-go-v2 v1.47.3
+	github.com/aws/aws-sdk-go-v2 v1.50.0
 	github.com/coder/websocket v1.8.15
 	github.com/gin-gonic/gin v1.12.0
 	github.com/goccy/go-yaml v1.19.2
@@ -19,7 +19,7 @@ require (
 )
 
 require (
-	github.com/aws/smithy-go v1.28.5 // indirect
+	github.com/aws/smithy-go v1.30.1 // indirect
 	github.com/bytedance/gopkg v0.1.4 // indirect
 	github.com/bytedance/sonic v1.15.2 // indirect
 	github.com/bytedance/sonic/loader v0.5.1 // indirect
